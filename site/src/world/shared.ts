@@ -1,0 +1,79 @@
+import * as THREE from 'three'
+
+export const PLACE_SLOTS = 3
+const slots = <T,>(make: () => T) => Array.from({ length: PLACE_SLOTS }, make)
+
+/** One set of uniforms shared by terrain, route, markers and sky, so everything moves together. */
+export const U = {
+  uTime: { value: 0 },
+  uExag: { value: 1 },
+  uDist: { value: 300000 },
+  uFog: { value: 1 / 90000 },
+  uProgress: { value: 0 },
+  uView: { value: new THREE.Vector2(1, 1) },
+  /** Real direction to the sun, and 0 (night, dusk) to 1 (full daylight) */
+  uSun: { value: new THREE.Vector3(0, 1, 0) },
+  uDay: { value: 0 },
+  /** Colours of the air in the order of Air in light.ts, without tint */
+  uAir: { value: Array.from({ length: 9 }, () => new THREE.Vector3()) },
+  /** x, z (relative to the rendering origin), radius, strength: small captures standing on the land */
+  uPlace: { value: slots(() => new THREE.Vector4(0, 0, 1, 0)) },
+  uPlaceColor: { value: slots(() => new THREE.Vector3(0.4, 0.38, 0.35)) },
+  uPlaceGone: { value: slots(() => 0) },
+  /** x, z, half width, strength: land drawn by a detailed patch instead */
+  uCut: { value: slots(() => new THREE.Vector4(0, 0, 0, 0)) },
+  /** 1 inside a capture that replaces its surroundings */
+  uInside: { value: 0 },
+}
+
+export const GLSL = /* glsl */ `
+#define SLOTS ${PLACE_SLOTS}
+uniform float uTime, uExag, uDist, uFog, uInside, uProgress, uDay;
+uniform vec2 uView;
+uniform vec3 uSun, uAir[9];
+uniform vec4 uPlace[SLOTS];
+uniform vec3 uPlaceColor[SLOTS];
+uniform float uPlaceGone[SLOTS];
+
+// The sky and all haze. Its bright side follows the real sun.
+vec3 sky(vec3 d) {
+  vec2 h = normalize(d.xz + vec2(1e-5));
+  float w = clamp(dot(h, normalize(uSun.xz + vec2(1e-5))) * 0.5 + 0.5, 0.0, 1.0);
+  // With the sun high its direction along the horizon matters less.
+  float high = smoothstep(0.25, 0.95, uSun.y);
+  float w1 = mix(pow(w, 3.5), 0.5, high), w2 = mix(w * w, 0.5, high);
+  vec3 horizon = mix(uAir[1], uAir[0], w1);
+  vec3 band = mix(uAir[3], uAir[2], w2);
+  vec3 c = mix(horizon, band, smoothstep(0.0, 0.20, d.y));
+  c = mix(c, uAir[4], smoothstep(0.10, 0.75, d.y));
+  vec3 below = mix(uAir[5], uAir[0], w2 * 0.14);
+  c = mix(c, below, smoothstep(0.0, 0.42, -d.y));
+  c = mix(c, uAir[6], smoothstep(0.35, 1.0, -d.y));
+  float s = max(dot(d, uSun), 0.0);
+  float up = smoothstep(-0.10, 0.02, uSun.y) * smoothstep(-0.12, 0.03, d.y);
+  return c + min(uAir[7], vec3(1.4)) * up * (pow(s, 12.0) * 0.07 + pow(s, 180.0) * 0.16);
+}
+// Light on land and towns. Photographs hold far less colour in their light than a painted sky does,
+// so what stands beside a scan takes only part of it.
+vec3 toned(vec3 c, float keep) { return mix(vec3(dot(c, vec3(0.30, 0.55, 0.15))), c, keep); }
+vec3 sunLight() { return toned(uAir[7], 0.62) * 0.92; }
+vec3 skyFill() { return toned(uAir[8], 0.45); }
+float hash12(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+// Captures shown as miniatures rest in a shallow hollow exactly their own size. The land around them
+// is left as surveyed.
+float settle(float h, vec2 xz) {
+  for (int k = 0; k < SLOTS; k++) {
+    float q = length(xz - uPlace[k].xy) / uPlace[k].z;
+    h -= uPlace[k].w * (1.0 - smoothstep(0.7, 1.1, q)) * 0.10 * uPlace[k].z / uExag;
+  }
+  return h;
+}
+float haze(float d, float h) {
+  float f = 1.0 - exp(-pow(d * uFog, 1.25));
+  return f * mix(1.0, 0.62, smoothstep(20.0, 420.0, h));
+}
+`

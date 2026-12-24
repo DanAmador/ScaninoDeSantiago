@@ -1,0 +1,206 @@
+{
+ "places": {
+  "drone-0015": {
+   "assets": [],
+   "display": "none"
+  },
+  "drone-0001": {
+   "view": {
+    "portrait": {
+     "distance": 142,
+     "focus": [
+      0,
+      6,
+      0
+     ]
+    }
+   }
+  },
+  "drone-0062": {
+   "view": {
+    "portrait": {
+     "distance": 66.7,
+     "focus": [
+      -9.4,
+      8,
+      -17.6
+     ]
+    }
+   }
+  },
+  "luma-vakner": {
+   "view": {
+    "azimuth": 0.15,
+    "pitch": 0,
+    "distance": 7.2,
+    "focus": [
+     -0.1,
+     2.4,
+     -1.6
+    ],
+    "portrait": {
+     "focus": [
+      0.89,
+      2.4,
+      -1.75
+     ]
+    }
+   }
+  },
+  "luma-villa-cha": {
+   "view": {
+    "azimuth": -1.2,
+    "pitch": 0.05,
+    "distance": 3,
+    "focus": [
+     -1,
+     1.5,
+     1
+    ]
+   }
+  },
+  "luma-fisherman-caminha": {
+   "view": {
+    "azimuth": 0.6,
+    "pitch": 0.05,
+    "distance": 5,
+    "focus": [
+     0.6,
+     1.4,
+     0.2
+    ]
+   }
+  },
+  "luma-lires-tractor-lookout": {
+   "view": {
+    "azimuth": 5.0,
+    "pitch": 0.12,
+    "distance": 7.5,
+    "focus": [
+     0.1,
+     1.7,
+     -0.1
+    ]
+   }
+  },
+  "luma-negreira": {
+   "view": {
+    "azimuth": 0.25,
+    "pitch": 0.08,
+    "distance": 7,
+    "focus": [
+     0.1,
+     2.2,
+     0.3
+    ],
+    "portrait": {
+     "focus": [
+      1.17,
+      2.2,
+      0.03
+     ]
+    }
+   }
+  },
+  "luma-abandoned-house": {
+   "view": {
+    "azimuth": 1.2,
+    "pitch": 0.12,
+    "distance": 4,
+    "focus": [
+     -2.8,
+     1.35,
+     0
+    ]
+   }
+  },
+  "luma-fiddler": {
+   "view": {
+    "portrait": {
+     "focus": [
+      0.05,
+      1.59,
+      -1.16
+     ]
+    }
+   }
+  },
+  "luma-pilgrim-statue": {
+   "view": {
+    "portrait": {
+     "focus": [
+      -0.93,
+      0.74,
+      -1.38
+     ]
+    }
+   }
+  },
+  "luma-piedras-do-caminho": {
+   "view": {
+    "portrait": {
+     "focus": [
+      0.43,
+      0.05,
+      -4.38
+     ]
+    }
+   }
+  },
+  "luma-fisterra-ancla": {
+   "view": {
+    "portrait": {
+     "focus": [
+      2.55,
+      0.84,
+      2.24
+     ]
+    }
+   }
+  },
+  "luma-plaza-8-de-marzo-dia-de-muller": {
+   "view": {
+    "portrait": {
+     "focus": [
+      -3.1,
+      1.31,
+      -3.36
+     ]
+    }
+   }
+  },
+  "luma-padron-church": {
+   "view": {
+    "portrait": {
+     "focus": [
+      3.68,
+      2.12,
+      -5.43
+     ]
+    }
+   }
+  },
+  "luma-goal-obelisk": {
+   "view": {
+    "portrait": {
+     "focus": [
+      -0.74,
+      0.58,
+      -1.18
+     ]
+    }
+   }
+  },
+  "luma-memory-grave": {
+   "view": {
+    "portrait": {
+     "focus": [
+      -1.38,
+      2.03,
+      -1.12
+     ]
+    }
+   }
+  }
+ }
+}

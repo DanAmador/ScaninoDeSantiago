@@ -1,0 +1,1651 @@
+{
+ "places": {
+  "luma-porto-angel": {
+   "transform": {
+    "rotation": [
+     -0.998837,
+     0.0,
+     -0.048208,
+     0.0
+    ],
+    "scale": 1.0675,
+    "offset": [
+     0.004,
+     1.556,
+     0.08
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.6879,
+    "pitch": -0.1,
+    "distance": 5.34,
+    "focus": [
+     -0.44,
+     1.23,
+     0.5
+    ]
+   }
+  },
+  "luma-scare-crow": {
+   "transform": {
+    "rotation": [
+     -0.991934,
+     0.0,
+     0.126754,
+     0.0
+    ],
+    "scale": 1.3164,
+    "offset": [
+     -0.192,
+     1.402,
+     -0.065
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.3111,
+    "pitch": 0.055,
+    "distance": 7.02,
+    "focus": [
+     -0.46,
+     1.41,
+     -1.99
+    ]
+   }
+  },
+  "luma-villa-cha": {
+   "transform": {
+    "rotation": [
+     -0.446663,
+     0.0,
+     -0.894702,
+     0.0
+    ],
+    "scale": 1.6626,
+    "offset": [
+     -0.128,
+     1.508,
+     0.065
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -1.1978,
+    "pitch": -0.088,
+    "distance": 8.52,
+    "focus": [
+     1.93,
+     2.39,
+     2.66
+    ]
+   }
+  },
+  "luma-caxinas-brunnen": {
+   "transform": {
+    "rotation": [
+     0.085707,
+     -0.0,
+     -0.99632,
+     0.0
+    ],
+    "scale": 2.6433,
+    "offset": [
+     1.086,
+     1.5,
+     0.215
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.0244,
+    "pitch": 0.08,
+    "distance": 7.53,
+    "focus": [
+     1.02,
+     1.28,
+     -0.89
+    ]
+   }
+  },
+  "luma-fiddler": {
+   "transform": {
+    "rotation": [
+     -0.821475,
+     0.0,
+     -0.570244,
+     0.0
+    ],
+    "scale": 0.9035,
+    "offset": [
+     0.128,
+     1.546,
+     -0.299
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.4612,
+    "pitch": -0.096,
+    "distance": 4.44,
+    "focus": [
+     -0.58,
+     1.59,
+     -0.85
+    ]
+   }
+  },
+  "luma-miguel-conch-tree": {
+   "transform": {
+    "rotation": [
+     -0.562529,
+     0.0,
+     -0.826778,
+     0.0
+    ],
+    "scale": 1.0029,
+    "offset": [
+     -0.078,
+     1.491,
+     -0.244
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.0413,
+    "pitch": 0.118,
+    "distance": 3.75,
+    "focus": [
+     0.3,
+     0.79,
+     -1.53
+    ]
+   }
+  },
+  "luma-tememos": {
+   "transform": {
+    "rotation": [
+     -0.94205,
+     0.0,
+     0.335474,
+     0.0
+    ],
+    "scale": 1.3161,
+    "offset": [
+     -0.315,
+     1.495,
+     -0.436
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.4172,
+    "pitch": 0.145,
+    "distance": 6.4,
+    "focus": [
+     -0.41,
+     0.28,
+     -1.3
+    ]
+   }
+  },
+  "luma-che-gue-bar-a": {
+   "transform": {
+    "rotation": [
+     -0.636823,
+     0.0,
+     -0.77101,
+     0.0
+    ],
+    "scale": 0.8178,
+    "offset": [
+     0.189,
+     1.49,
+     0.102
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.5743,
+    "pitch": -0.1,
+    "distance": 4.23,
+    "focus": [
+     1.34,
+     2.18,
+     -2.37
+    ]
+   }
+  },
+  "luma-memory-grave": {
+   "transform": {
+    "rotation": [
+     -0.014302,
+     0.0,
+     -0.999898,
+     0.0
+    ],
+    "scale": 1.756,
+    "offset": [
+     1.801,
+     1.416,
+     -0.111
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.2076,
+    "pitch": 0.019,
+    "distance": 5.48,
+    "focus": [
+     -1.2,
+     2.03,
+     -1.59
+    ]
+   }
+  },
+  "luma-salvation-outpost": {
+   "transform": {
+    "rotation": [
+     -0.639768,
+     0.0,
+     0.768569,
+     0.0
+    ],
+    "scale": 0.9971,
+    "offset": [
+     0.218,
+     1.46,
+     -0.218
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.6367,
+    "pitch": -0.1,
+    "distance": 14.0,
+    "focus": [
+     10.3,
+     2.96,
+     -11.49
+    ]
+   }
+  },
+  "luma-brunnen": {
+   "transform": {
+    "rotation": [
+     -0.863467,
+     0.0,
+     -0.504406,
+     -0.0
+    ],
+    "scale": 1.5412,
+    "offset": [
+     -0.38,
+     1.601,
+     -0.015
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.4988,
+    "pitch": 0.063,
+    "distance": 12.58,
+    "focus": [
+     -0.23,
+     2.87,
+     0.04
+    ]
+   }
+  },
+  "luma-fisherman-caminha": {
+   "transform": {
+    "rotation": [
+     0.67527,
+     0.0,
+     0.737571,
+     0.0
+    ],
+    "scale": 1.2357,
+    "offset": [
+     0.255,
+     1.577,
+     -0.163
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.534,
+    "pitch": 0.094,
+    "distance": 10.55,
+    "focus": [
+     3.33,
+     -0.01,
+     -0.94
+    ]
+   }
+  },
+  "luma-jalopi": {
+   "transform": {
+    "rotation": [
+     -0.392594,
+     0.0,
+     -0.919712,
+     0.0
+    ],
+    "scale": 1.2168,
+    "offset": [
+     0.323,
+     1.468,
+     -0.397
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.9982,
+    "pitch": 0.187,
+    "distance": 13.98,
+    "focus": [
+     2.78,
+     -0.11,
+     2.77
+    ]
+   }
+  },
+  "luma-fountain-roundabout": {
+   "transform": {
+    "rotation": [
+     -0.3732,
+     0.0,
+     0.927751,
+     0.0
+    ],
+    "scale": 0.8451,
+    "offset": [
+     0.239,
+     1.47,
+     0.038
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.7402,
+    "pitch": -0.05,
+    "distance": 3.99,
+    "focus": [
+     -0.3,
+     1.04,
+     -0.4
+    ]
+   }
+  },
+  "luma-piedras-do-caminho": {
+   "transform": {
+    "rotation": [
+     0.546041,
+     -0.0,
+     0.837759,
+     0.0
+    ],
+    "scale": 2.8,
+    "offset": [
+     0.397,
+     1.064,
+     -0.794
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.1093,
+    "pitch": 0.059,
+    "distance": 9.34,
+    "focus": [
+     -0.37,
+     0.05,
+     -4.47
+    ]
+   }
+  },
+  "luma-horsey": {
+   "transform": {
+    "rotation": [
+     -0.438288,
+     0.0,
+     -0.898835,
+     0.0
+    ],
+    "scale": 2.8,
+    "offset": [
+     0.071,
+     1.279,
+     -0.169
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.6849,
+    "pitch": 0.074,
+    "distance": 11.15,
+    "focus": [
+     0.86,
+     0.71,
+     0.41
+    ]
+   }
+  },
+  "luma-memorial": {
+   "transform": {
+    "rotation": [
+     0.870048,
+     0.0,
+     -0.492967,
+     0.0
+    ],
+    "scale": 0.8,
+    "offset": [
+     -1.002,
+     0.791,
+     -0.557
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.2996,
+    "pitch": 0.164,
+    "distance": 3.28,
+    "focus": [
+     -0.74,
+     1.35,
+     -1.1
+    ]
+   }
+  },
+  "luma-albergue-pontevedra": {
+   "transform": {
+    "rotation": [
+     -0.897774,
+     0.0,
+     -0.440457,
+     0.0
+    ],
+    "scale": 2.3996,
+    "offset": [
+     0.023,
+     1.456,
+     0.167
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -2.5777,
+    "pitch": 0.054,
+    "distance": 10.23,
+    "focus": [
+     1.69,
+     1.29,
+     2.16
+    ]
+   }
+  },
+  "luma-pontevedra-fountain": {
+   "transform": {
+    "rotation": [
+     -0.433582,
+     0.0,
+     -0.901114,
+     0.0
+    ],
+    "scale": 2.8,
+    "offset": [
+     0.423,
+     1.36,
+     -0.309
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.4738,
+    "pitch": 0.106,
+    "distance": 12.82,
+    "focus": [
+     -6.04,
+     -0.11,
+     -6.91
+    ]
+   }
+  },
+  "luma-wooden-statues": {
+   "transform": {
+    "rotation": [
+     -0.72619,
+     0.0,
+     0.687495,
+     0.0
+    ],
+    "scale": 2.8,
+    "offset": [
+     -0.148,
+     0.975,
+     2.535
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.2528,
+    "pitch": 0.098,
+    "distance": 7.56,
+    "focus": [
+     0.83,
+     0.41,
+     -0.57
+    ]
+   }
+  },
+  "luma-pilgrim-statue": {
+   "transform": {
+    "rotation": [
+     0.163472,
+     0.0,
+     -0.986548,
+     0.0
+    ],
+    "scale": 1.06,
+    "offset": [
+     0.019,
+     1.553,
+     0.118
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.7346,
+    "pitch": 0.242,
+    "distance": 4.84,
+    "focus": [
+     -0.37,
+     0.64,
+     -1.88
+    ]
+   }
+  },
+  "luma-pontesures": {
+   "transform": {
+    "rotation": [
+     -0.990353,
+     0.0,
+     0.138569,
+     0.0
+    ],
+    "scale": 2.6931,
+    "offset": [
+     -4.757,
+     -0.333,
+     -5.047
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.6213,
+    "pitch": -0.049,
+    "distance": 10.0,
+    "focus": [
+     -2.83,
+     2.49,
+     -4.45
+    ]
+   }
+  },
+  "luma-padron-square": {
+   "transform": {
+    "rotation": [
+     -0.624794,
+     -0.0,
+     0.780789,
+     0.0
+    ],
+    "scale": 2.8,
+    "offset": [
+     0.58,
+     0.976,
+     0.687
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.0458,
+    "pitch": -0.1,
+    "distance": 14.0,
+    "focus": [
+     3.34,
+     2.76,
+     -1.98
+    ]
+   }
+  },
+  "luma-padron-church": {
+   "transform": {
+    "rotation": [
+     0.090927,
+     -0.0,
+     -0.995858,
+     0.0
+    ],
+    "scale": 2.8,
+    "offset": [
+     2.527,
+     2.067,
+     -3.881
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -1.1552,
+    "pitch": 0.055,
+    "distance": 14.0,
+    "focus": [
+     3.68,
+     -0.08,
+     -5.43
+    ]
+   }
+  },
+  "luma-caga-tio": {
+   "transform": {
+    "rotation": [
+     -0.491212,
+     0.0,
+     0.87104,
+     0.0
+    ],
+    "scale": 0.8,
+    "offset": [
+     0.785,
+     4.719,
+     -1.481
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -1.9133,
+    "pitch": 0.055,
+    "distance": 10.19,
+    "focus": [
+     0.96,
+     3.31,
+     -2.44
+    ]
+   }
+  },
+  "luma-sanatorio-psiquaitrico": {
+   "transform": {
+    "rotation": [
+     -0.578669,
+     0.0,
+     -0.815562,
+     0.0
+    ],
+    "scale": 2.8,
+    "offset": [
+     -0.29,
+     0.816,
+     1.249
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.0358,
+    "pitch": 0.184,
+    "distance": 14.0,
+    "focus": [
+     -5.72,
+     -1.58,
+     3.18
+    ]
+   }
+  },
+  "luma-carts": {
+   "transform": {
+    "rotation": [
+     0.999983,
+     0.0,
+     0.005803,
+     0.0
+    ],
+    "scale": 1.9665,
+    "offset": [
+     0.012,
+     1.467,
+     0.237
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.3533,
+    "pitch": 0.29,
+    "distance": 7.66,
+    "focus": [
+     -1.1,
+     -0.48,
+     -0.42
+    ]
+   }
+  },
+  "luma-facistol": {
+   "transform": {
+    "rotation": [
+     -0.091791,
+     0.0,
+     0.995778,
+     0.0
+    ],
+    "scale": 0.8,
+    "offset": [
+     -0.174,
+     1.684,
+     0.13
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.2994,
+    "pitch": 0.005,
+    "distance": 4.12,
+    "focus": [
+     -0.46,
+     2.61,
+     -0.12
+    ]
+   }
+  },
+  "luma-baskets": {
+   "transform": {
+    "rotation": [
+     -0.106473,
+     -0.0,
+     -0.994316,
+     0.0
+    ],
+    "scale": 1.1711,
+    "offset": [
+     -0.358,
+     1.527,
+     0.183
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.3887,
+    "pitch": -0.1,
+    "distance": 6.17,
+    "focus": [
+     -3.47,
+     1.35,
+     -0.79
+    ]
+   }
+  },
+  "luma-galician-spring-costumes": {
+   "transform": {
+    "rotation": [
+     -0.426523,
+     0.0,
+     -0.904477,
+     0.0
+    ],
+    "scale": 0.8,
+    "offset": [
+     -3.754,
+     1.715,
+     -1.35
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.1749,
+    "pitch": 0.069,
+    "distance": 3.47,
+    "focus": [
+     -2.46,
+     1.29,
+     -2.1
+    ]
+   }
+  },
+  "luma-gallego-boats": {
+   "transform": {
+    "rotation": [
+     0.990107,
+     0.0,
+     0.140313,
+     0.0
+    ],
+    "scale": 2.8,
+    "offset": [
+     0.676,
+     1.272,
+     0.331
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.3382,
+    "pitch": -0.021,
+    "distance": 10.23,
+    "focus": [
+     -0.89,
+     0.96,
+     -0.38
+    ]
+   }
+  },
+  "luma-cathedral-santiago-side": {
+   "transform": {
+    "rotation": [
+     -0.048172,
+     0.192649,
+     -0.079143,
+     0.976884
+    ],
+    "scale": 2.4189,
+    "offset": [
+     -0.327,
+     1.499,
+     -0.36
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.864,
+    "pitch": -0.1,
+    "distance": 13.79,
+    "focus": [
+     -3.95,
+     1.51,
+     1.55
+    ]
+   }
+  },
+  "luma-compostela-stairs": {
+   "transform": {
+    "rotation": [
+     -0.825734,
+     0.0,
+     -0.56406,
+     -0.0
+    ],
+    "scale": 1.0687,
+    "offset": [
+     0.054,
+     1.483,
+     0.008
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.491,
+    "pitch": 0.166,
+    "distance": 5.27,
+    "focus": [
+     -0.71,
+     1.0,
+     0.85
+    ]
+   }
+  },
+  "luma-goal-obelisk": {
+   "transform": {
+    "rotation": [
+     -0.507786,
+     0.0,
+     0.861483,
+     0.0
+    ],
+    "scale": 0.9748,
+    "offset": [
+     0.014,
+     1.46,
+     0.014
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.8171,
+    "pitch": 0.137,
+    "distance": 6.65,
+    "focus": [
+     -1.22,
+     0.58,
+     -0.67
+    ]
+   }
+  },
+  "luma-heavy-water-stone-bridge": {
+   "transform": {
+    "rotation": [
+     -0.69826,
+     0.0,
+     -0.715845,
+     0.0
+    ],
+    "scale": 2.2216,
+    "offset": [
+     0.139,
+     1.458,
+     0.248
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 2.766,
+    "pitch": 0.01,
+    "distance": 13.03,
+    "focus": [
+     -2.67,
+     1.54,
+     4.89
+    ]
+   }
+  },
+  "luma-negreira": {
+   "transform": {
+    "rotation": [
+     -0.068209,
+     0.469921,
+     0.880066,
+     0.002419
+    ],
+    "scale": 1.6608,
+    "offset": [
+     0.266,
+     1.627,
+     0.337
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.6931,
+    "pitch": -0.015,
+    "distance": 14.0,
+    "focus": [
+     -5.4,
+     1.9,
+     2.34
+    ]
+   }
+  },
+  "luma-abandoned-house": {
+   "transform": {
+    "rotation": [
+     -0.850615,
+     0.0,
+     -0.525789,
+     0.0
+    ],
+    "scale": 1.1232,
+    "offset": [
+     -0.003,
+     1.503,
+     -0.247
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.5926,
+    "pitch": 0.18,
+    "distance": 5.38,
+    "focus": [
+     -2.38,
+     0.58,
+     -0.07
+    ]
+   }
+  },
+  "luma-vending-machine-of-hope": {
+   "transform": {
+    "rotation": [
+     0.306198,
+     -0.0,
+     -0.951968,
+     0.0
+    ],
+    "scale": 0.8,
+    "offset": [
+     -0.13,
+     1.746,
+     -0.259
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.5248,
+    "pitch": 0.147,
+    "distance": 12.85,
+    "focus": [
+     -5.54,
+     0.04,
+     -9.15
+    ]
+   }
+  },
+  "luma-stone-house": {
+   "transform": {
+    "rotation": [
+     -0.863729,
+     -0.030021,
+     0.495237,
+     -0.088377
+    ],
+    "scale": 2.2198,
+    "offset": [
+     -0.431,
+     1.558,
+     0.338
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 2.7004,
+    "pitch": 0.172,
+    "distance": 5.08,
+    "focus": [
+     -0.28,
+     0.71,
+     0.15
+    ]
+   }
+  },
+  "luma-corzon-grave": {
+   "transform": {
+    "rotation": [
+     -0.012045,
+     -0.011441,
+     -0.133468,
+     0.990914
+    ],
+    "scale": 2.8,
+    "offset": [
+     1.203,
+     0.916,
+     0.384
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.4007,
+    "pitch": 0.05,
+    "distance": 9.68,
+    "focus": [
+     -0.67,
+     -0.12,
+     -2.18
+    ]
+   }
+  },
+  "luma-conch-necklace-obelisk": {
+   "transform": {
+    "rotation": [
+     -0.156139,
+     0.0,
+     -0.987735,
+     0.0
+    ],
+    "scale": 1.4449,
+    "offset": [
+     -0.262,
+     1.484,
+     -1.284
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.8149,
+    "pitch": 0.004,
+    "distance": 12.5,
+    "focus": [
+     -1.67,
+     1.66,
+     -3.58
+    ]
+   }
+  },
+  "luma-vakner": {
+   "transform": {
+    "rotation": [
+     -0.562638,
+     0.0,
+     0.826703,
+     0.0
+    ],
+    "scale": 0.9744,
+    "offset": [
+     -0.462,
+     1.493,
+     -0.259
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.4369,
+    "pitch": -0.092,
+    "distance": 5.08,
+    "focus": [
+     -0.89,
+     1.71,
+     -1.56
+    ]
+   }
+  },
+  "luma-caravana-de-lys": {
+   "transform": {
+    "rotation": [
+     -0.984814,
+     0.0,
+     -0.17361,
+     0.0
+    ],
+    "scale": 0.8516,
+    "offset": [
+     -1.363,
+     0.469,
+     -0.025
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.4181,
+    "pitch": 0.285,
+    "distance": 5.07,
+    "focus": [
+     -0.82,
+     0.43,
+     1.12
+    ]
+   }
+  },
+  "luma-cruceiro-da-armada": {
+   "transform": {
+    "rotation": [
+     -0.910338,
+     0.0,
+     0.413866,
+     0.0
+    ],
+    "scale": 1.0637,
+    "offset": [
+     -0.297,
+     1.601,
+     -0.179
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 2.8414,
+    "pitch": 0.068,
+    "distance": 8.91,
+    "focus": [
+     0.17,
+     1.57,
+     4.52
+    ]
+   }
+  },
+  "luma-cee-no-camino": {
+   "transform": {
+    "rotation": [
+     -0.964286,
+     0.0,
+     0.264862,
+     0.0
+    ],
+    "scale": 1.192,
+    "offset": [
+     0.09,
+     0.354,
+     -0.618
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.5708,
+    "pitch": 0.175,
+    "distance": 7.54,
+    "focus": [
+     -1.09,
+     0.61,
+     -1.15
+    ]
+   }
+  },
+  "luma-plaza-8-de-marzo-dia-de-muller": {
+   "transform": {
+    "rotation": [
+     -0.500095,
+     0.0,
+     -0.865971,
+     0.0
+    ],
+    "scale": 1.1893,
+    "offset": [
+     -0.735,
+     1.13,
+     -0.132
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.8513,
+    "pitch": 0.046,
+    "distance": 9.09,
+    "focus": [
+     -4.55,
+     0.71,
+     -1.71
+    ]
+   }
+  },
+  "luma-os-defensores-das-liberdades": {
+   "transform": {
+    "rotation": [
+     -0.523297,
+     0.0,
+     -0.85215,
+     0.0
+    ],
+    "scale": 1.4511,
+    "offset": [
+     -0.207,
+     1.47,
+     -0.113
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -3.0073,
+    "pitch": 0.001,
+    "distance": 9.95,
+    "focus": [
+     1.3,
+     1.81,
+     3.74
+    ]
+   }
+  },
+  "luma-fisterra-way-sunrise": {
+   "transform": {
+    "rotation": [
+     0.410225,
+     -0.0,
+     0.911985,
+     0.0
+    ],
+    "scale": 1.0553,
+    "offset": [
+     0.047,
+     1.471,
+     0.029
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 2.7082,
+    "pitch": 0.22,
+    "distance": 8.8,
+    "focus": [
+     0.89,
+     -1.17,
+     2.58
+    ]
+   }
+  },
+  "luma-giuseppe-stand": {
+   "transform": {
+    "rotation": [
+     0.070059,
+     0.0,
+     -0.997543,
+     0.0
+    ],
+    "scale": 1.0286,
+    "offset": [
+     0.412,
+     1.577,
+     -0.316
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 1.712,
+    "pitch": 0.287,
+    "distance": 6.1,
+    "focus": [
+     -2.27,
+     -0.13,
+     1.13
+    ]
+   }
+  },
+  "luma-fisterra-beach": {
+   "transform": {
+    "rotation": [
+     -0.818302,
+     0.0,
+     -0.574788,
+     0.0
+    ],
+    "scale": 2.8,
+    "offset": [
+     0.846,
+     1.019,
+     2.007
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -2.7031,
+    "pitch": 0.18,
+    "distance": 9.97,
+    "focus": [
+     4.01,
+     -0.66,
+     8.94
+    ]
+   }
+  },
+  "luma-fisterra-roundabout": {
+   "transform": {
+    "rotation": [
+     -0.211328,
+     0.0,
+     0.977415,
+     0.0
+    ],
+    "scale": 1.5019,
+    "offset": [
+     0.499,
+     1.517,
+     -0.133
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -2.5389,
+    "pitch": 0.006,
+    "distance": 5.58,
+    "focus": [
+     1.64,
+     1.35,
+     -0.15
+    ]
+   }
+  },
+  "luma-alley-way": {
+   "transform": {
+    "rotation": [
+     -0.883273,
+     0.0,
+     -0.468859,
+     0.0
+    ],
+    "scale": 1.2493,
+    "offset": [
+     -0.085,
+     1.438,
+     -0.185
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -2.5568,
+    "pitch": 0.072,
+    "distance": 3.58,
+    "focus": [
+     -0.54,
+     0.08,
+     0.03
+    ]
+   }
+  },
+  "luma-fisterra-ancla": {
+   "transform": {
+    "rotation": [
+     -0.432245,
+     0.0,
+     -0.901756,
+     0.0
+    ],
+    "scale": 0.8,
+    "offset": [
+     0.267,
+     1.478,
+     -0.09
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -2.4332,
+    "pitch": 0.049,
+    "distance": 5.66,
+    "focus": [
+     2.02,
+     0.84,
+     2.7
+    ]
+   }
+  },
+  "luma-the-pilgrim": {
+   "transform": {
+    "rotation": [
+     -0.987512,
+     0.0,
+     0.157546,
+     0.0
+    ],
+    "scale": 1.9622,
+    "offset": [
+     -0.958,
+     1.512,
+     0.231
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -1.0972,
+    "pitch": 0.065,
+    "distance": 14.0,
+    "focus": [
+     4.8,
+     0.3,
+     -3.65
+    ]
+   }
+  },
+  "luma-postcard-alley": {
+   "transform": {
+    "rotation": [
+     -0.572452,
+     0.0,
+     -0.819938,
+     0.0
+    ],
+    "scale": 0.8174,
+    "offset": [
+     0.47,
+     2.287,
+     -1.563
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.3298,
+    "pitch": -0.1,
+    "distance": 6.57,
+    "focus": [
+     0.29,
+     0.61,
+     -2.53
+    ]
+   }
+  },
+  "luma-as-eiras-pilgrim-statue": {
+   "transform": {
+    "rotation": [
+     -0.580214,
+     0.0,
+     0.814464,
+     0.0
+    ],
+    "scale": 1.2623,
+    "offset": [
+     -0.071,
+     1.491,
+     -0.001
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -2.3354,
+    "pitch": -0.078,
+    "distance": 6.79,
+    "focus": [
+     2.19,
+     1.53,
+     -0.89
+    ]
+   }
+  },
+  "luma-weirdest-fucking-shower-ever": {
+   "transform": {
+    "rotation": [
+     0.184255,
+     0.0,
+     -0.982879,
+     0.0
+    ],
+    "scale": 0.8,
+    "offset": [
+     0.444,
+     4.349,
+     -0.045
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -1.977,
+    "pitch": 0.098,
+    "distance": 5.92,
+    "focus": [
+     2.23,
+     4.66,
+     0.88
+    ]
+   }
+  },
+  "luma-lires-tractor-lookout": {
+   "transform": {
+    "rotation": [
+     -0.600459,
+     0.0,
+     0.799655,
+     0.0
+    ],
+    "scale": 1.6422,
+    "offset": [
+     -0.101,
+     1.563,
+     0.187
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.1712,
+    "pitch": -0.1,
+    "distance": 14.0,
+    "focus": [
+     8.25,
+     0.85,
+     13.43
+    ]
+   }
+  },
+  "luma-sports-car": {
+   "transform": {
+    "rotation": [
+     -0.918594,
+     0.0,
+     -0.395203,
+     0.0
+    ],
+    "scale": 0.8,
+    "offset": [
+     0.17,
+     2.712,
+     -0.874
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": -0.3075,
+    "pitch": 0.169,
+    "distance": 3.66,
+    "focus": [
+     0.18,
+     2.84,
+     -0.83
+    ]
+   }
+  },
+  "luma-random-muxia-plaza": {
+   "transform": {
+    "rotation": [
+     0.989725,
+     0.0,
+     -0.142982,
+     0.0
+    ],
+    "scale": 2.232,
+    "offset": [
+     0.291,
+     1.432,
+     -0.237
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.2623,
+    "pitch": 0.093,
+    "distance": 12.08,
+    "focus": [
+     -3.18,
+     0.77,
+     -1.92
+    ]
+   }
+  },
+  "luma-muxia-albergue-rooftop": {
+   "transform": {
+    "rotation": [
+     -0.85138,
+     0.0,
+     0.524549,
+     -0.0
+    ],
+    "scale": 0.8,
+    "offset": [
+     -0.052,
+     2.529,
+     0.189
+    ]
+   },
+   "transformCertain": false,
+   "view": {
+    "azimuth": 0.4034,
+    "pitch": -0.064,
+    "distance": 2.92,
+    "focus": [
+     -1.28,
+     2.77,
+     -1.9
+    ]
+   }
+  }
+ }
+}

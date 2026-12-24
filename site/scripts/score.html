@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- Draws one splat from given camera poses, for pipeline/lab.py. Development only. -->
+<body style="margin:0;background:#000"><canvas id="c"></canvas>
+<script type="module">
+import * as THREE from 'three'
+import { SparkRenderer, SplatMesh, SplatFileType } from '@sparkjsdev/spark'
+const gl = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), preserveDrawingBuffer: true })
+gl.setPixelRatio(1)
+const scene = new THREE.Scene()
+scene.add(new SparkRenderer({ renderer: gl, maxStdDev: Math.sqrt(8) }))
+let mesh
+window.load = async (url) => {
+  if (mesh) { scene.remove(mesh); mesh.dispose() }
+  mesh = new SplatMesh({ fileBytes: new Uint8Array(await (await fetch(url)).arrayBuffer()), fileType: url.endsWith('.sog') ? SplatFileType.PCSOGSZIP : SplatFileType.SPZ })
+  await mesh.initialized
+  scene.add(mesh)
+}
+// q, t: COLMAP world to camera (w, x, y, z), y down, looking along +z.
+window.draw = async ({ q, t, fx, fy, cx, cy, w, h }) => {
+  gl.setSize(w, h)
+  const cam = new THREE.PerspectiveCamera()
+  const r = new THREE.Quaternion(q[1], q[2], q[3], q[0]).invert()
+  cam.position.set(-t[0], -t[1], -t[2]).applyQuaternion(r)
+  cam.quaternion.copy(r).multiply(new THREE.Quaternion(1, 0, 0, 0))
+  const n = 0.5, f = 5000
+  cam.projectionMatrix.set(2 * fx / w, 0, 1 - 2 * cx / w, 0, 0, 2 * fy / h, 2 * cy / h - 1, 0, 0, 0, -(f + n) / (f - n), -2 * f * n / (f - n), 0, 0, -1, 0)
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert()
+  cam.updateMatrixWorld()
+  // Sorting runs beside the drawing, so give it a few frames to catch up.
+  for (let i = 0; i < 14; i++) { gl.render(scene, cam); await new Promise((d) => setTimeout(d, 25)) }
+  return gl.domElement.toDataURL('image/png')
+}
+window.ready = true
+</script>

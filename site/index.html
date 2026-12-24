@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#1b2236" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Ccircle cx=%278%27 cy=%278%27 r=%274%27 fill=%27%23ffc078%27/%3E%3C/svg%3E" />
+    <title>Camino de Santiago: a walk in 3D scans</title>
+    <meta name="description" content="Walk the Camino de Santiago from Porto to Santiago, Fisterra and Muxía in 3D: real places along the way, scanned by phone and drone in August 2024." />
+    <link rel="canonical" href="https://camino.drevolan.com/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://camino.drevolan.com/" />
+    <meta property="og:title" content="Camino de Santiago" />
+    <meta property="og:description" content="Walk the Camino de Santiago from Porto to Santiago, Fisterra and Muxía in 3D: real places along the way, scanned by phone and drone in August 2024." />
+    <meta property="og:image" content="https://camino.drevolan.com/share.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The route as a line of light along the coast of Portugal and Galicia" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- The opening as a still picture (scripts/bake-opening.mjs), until the world itself stands. -->
+    <style>
+      html { background: #161d30; }
+      #still { position: fixed; inset: 0; z-index: 1; pointer-events: none; background: #161d30 url(/data/opening-wide.webp) center / cover; transition: opacity 0.4s, visibility 0s 0.4s; }
+      #still.plain, #still.lost { background: #161d30; }
+      #still.gone { opacity: 0; visibility: hidden; }
+      #still + #root > main { position: relative; z-index: 2; }
+      @media (max-aspect-ratio: 4/5) { #still { background-image: url(/data/opening-tall.webp); } }
+    </style>
+  </head>
+  <body>
+    <div id="still"></div>
+    <div id="root">
+      <!-- Shown until the walk has loaded, and read by search engines. App in main.tsx keeps it up while loading. -->
+      <main class="overview">
+        <header>
+          <h1>Camino de Santiago</h1>
+          <p class="about">Walk the Camino de Santiago from Porto to Santiago, Fisterra and Muxía in 3D: real places along the way, scanned by phone and drone in August 2024.</p>
+        </header>
+      </main>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

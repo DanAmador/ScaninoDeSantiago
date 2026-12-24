@@ -1,0 +1,313 @@
+"""Make every scan small enough for GitHub Pages and quick to appear.
+
+    python pipeline/compress.py                    all scans named in journey.json; run it again to carry on
+    python pipeline/compress.py --only luma-memory-grave drone-0062
+    python pipeline/compress.py --list             sizes so far, nothing is converted
+
+Each scan is thinned to the same number of points, sorted into a tree from coarse to fine and written
+as one .rad file, which the site reads piece by piece with Range requests: about 0.8 MB is enough for
+a first picture. Runs on the processor only. The originals are only ever read.
+"""
+import argparse, json, os, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SITE = os.path.join(ROOT, "site")
+WORK = os.path.join(os.environ.get("CAMINO_FOOTAGE", os.path.join(os.path.expanduser("~"), "Videos", "Camino")), "_work")
+OUT = os.path.join(WORK, "web", "splats")
+TEMP = os.path.join(WORK, "cache", "compress")
+MANIFEST = os.path.join(WORK, "web", "manifest.json")
+SOURCES = [os.path.join(ROOT, "public", "splats"), os.path.join(WORK, "splats")]
+THIN = os.path.join(WORK, "tools/splat-transform/node_modules/@playcanvas/splat-transform/bin/cli.mjs")
+if not os.path.exists(THIN):  # on GitHub, where the site brings its own copy
+    THIN = os.path.join(SITE, "node_modules/@playcanvas/splat-transform/bin/cli.mjs")
+SPARK = os.path.join(SITE, "node_modules/@sparkjsdev/spark/dist")
+DRONES, LIMIT, AIM = 41, 1000e6, 900e6
+VERSION = 1  # raise when ENCODER changes what it writes
+
+ENCODER = r'''
+// Written by pipeline/compress.py. Usage: node encode.mjs <spark dist> <in.ply> <out.rad> <base>
+import fs from 'node:fs'
+import path from 'node:path'
+import zlib from 'node:zlib'
+import { pathToFileURL } from 'node:url'
+
+/** Spark's own decoder and tree builder, taken from the package the site already uses. */
+async function sparkWasm(dist, cache) {
+  const js = fs.readFileSync(path.join(dist, 'spark.module.js'), 'utf8')
+  const b64 = js.match(/AGFzbQ[A-Za-z0-9+/]+=*/)[0]
+  const map = JSON.parse(fs.readFileSync(path.join(dist, 'spark.module.js.map'), 'utf8'))
+  const i = map.sources.findIndex((s) => s.endsWith('spark_rs.js'))
+  const glue = path.join(cache, `spark_rs-${process.pid}.mjs`)
+  fs.writeFileSync(glue, map.sourcesContent[i])
+  const m = await import(pathToFileURL(glue).href)
+  fs.unlinkSync(glue)
+  m.initSync({ module: new WebAssembly.Module(Buffer.from(b64, 'base64')) })
+  return m
+}
+
+const h2f = new Float32Array(65536)
+for (let i = 0; i < 65536; i++) {
+  const s = i & 0x8000 ? -1 : 1, e = (i >> 10) & 31, m = i & 1023
+  h2f[i] = e === 31 ? (m ? NaN : s * Infinity) : e ? s * 2 ** (e - 15) * (1 + m / 1024) : s * 2 ** -14 * (m / 1024)
+}
+const SIZE = 65536, MIN = 8192
+
+/** Order for streaming: each block of 65536 holds whole families, coarse ones first, then octants. */
+function blocks(n, tree, pos, size, group) {
+  const order = new Uint32Array(n), start = new Uint32Array(n)
+  let len = 1
+  order[0] = 0
+  const count = (i) => tree[i * 4 + 2] & 0xffff, kid = (i) => tree[i * 4 + 3]
+  const queue = [[0]]
+  while (queue.length) {
+    const heap = queue.shift().filter(count)
+    if (!heap.length) continue
+    const less = (a, b) => size[a] > size[b]
+    const down = (i) => { for (;;) { let c = 2 * i + 1; if (c >= heap.length) return; if (c + 1 < heap.length && less(heap[c + 1], heap[c])) c++; if (!less(heap[c], heap[i])) return; [heap[c], heap[i]] = [heap[i], heap[c]]; i = c } }
+    const up = (i) => { while (i) { const p = (i - 1) >> 1; if (!less(heap[i], heap[p])) return; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p } }
+    for (let i = heap.length >> 1; i-- > 0;) down(i)
+    const end = Math.ceil((len + MIN) / SIZE) * SIZE
+    const from = len, fam = []
+    while (heap.length) {
+      const p = heap[0], c = count(p)
+      if (len + c > end) break
+      fam.push(p); len += c
+      const last = heap.pop(); if (heap.length) { heap[0] = last; down(0) }
+      for (let k = 0; k < c; k++) if (count(kid(p) + k)) { heap.push(kid(p) + k); up(heap.length - 1) }
+    }
+    fam.sort((a, b) => group[a] - group[b])
+    let o = from
+    for (const p of fam) { start[p] = o; for (let k = 0; k < count(p); k++) order[o++] = kid(p) + k }
+    if (heap.length) {
+      const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]
+      for (const p of heap) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], pos[p * 3 + a]); hi[a] = Math.max(hi[a], pos[p * 3 + a]) }
+      const mid = lo.map((v, a) => (v + hi[a]) / 2), oct = Array.from({ length: 8 }, () => [])
+      for (const p of heap) oct[(pos[p * 3] > mid[0]) | ((pos[p * 3 + 1] > mid[1]) << 1) | ((pos[p * 3 + 2] > mid[2]) << 2)].push(p)
+      for (const k of [0, 1, 3, 2, 6, 7, 5, 4]) if (oct[k].length) queue.push(oct[k])
+    }
+  }
+  if (len !== n) throw new Error(`tree lost points: ${len} of ${n}`)
+  return { order, start }
+}
+
+const morton = (n, pos) => {
+  const out = new Float64Array(n), sp = (v) => { let r = 0; for (let b = 0; b < 16; b++) r += ((v >> b) & 1) * 2 ** (3 * b); return r }
+  const tab = Array.from({ length: 65536 }, (_, v) => sp(v))
+  // Signed square root spreads the cells towards the middle, where the subject is.
+  const q = (x) => Math.max(0, Math.min(65535, Math.round(32768 + Math.sign(x) * Math.sqrt(Math.abs(x)) * 2300)))
+  for (let i = 0; i < n; i++) out[i] = tab[q(pos[i * 3])] + 2 * tab[q(pos[i * 3 + 1])] + 4 * tab[q(pos[i * 3 + 2])]
+  return out
+}
+
+const pad = (b) => Buffer.concat([b, Buffer.alloc((8 - (b.length % 8)) % 8)])
+const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b }
+
+function encodeRad(e) {
+  const n = e.numSplats, { ext0, ext1, lodTree } = e
+  const f0 = new Float32Array(ext0.buffer, ext0.byteOffset, ext0.length)
+  const pos = new Float32Array(n * 3), size = new Float32Array(n)
+  for (let i = 0; i < n; i++) { for (let a = 0; a < 3; a++) pos[i * 3 + a] = f0[i * 4 + a]; size[i] = h2f[lodTree[i * 4 + 1] >>> 16] }
+  // Coarse points are refined by how large they look from the middle of the scan, not by true size:
+  // otherwise the first block goes to sky and far background, and the subject arrives as a blur.
+  const mids = [0, 1, 2].map((a) => { const v = []; for (let i = 0; i < n; i += 7) if (!(lodTree[i * 4 + 2] & 0xffff)) v.push(pos[i * 3 + a]); return v.sort((x, y) => x - y)[v.length >> 1] })
+  const away = new Float32Array(n)
+  for (let i = 0; i < n; i++) away[i] = Math.hypot(pos[i * 3] - mids[0], pos[i * 3 + 1] - mids[1], pos[i * 3 + 2] - mids[2])
+  const near = away.filter((_, i) => i % 7 === 0).sort()[Math.floor(n / 7 * 0.25)]
+  for (let i = 0; i < n; i++) size[i] /= Math.max(near, away[i])
+  const { order, start } = blocks(n, lodTree, pos, size, morton(n, pos))
+  const conv = new Float32Array(1), bits = new Uint32Array(conv.buffer)
+  const toHalf = (v) => {
+    conv[0] = v; const x = bits[0], s = (x >>> 16) & 0x8000; let ex = ((x >>> 23) & 255) - 112, m = x & 0x7fffff
+    if (ex >= 31) return s | 0x7bff
+    if (ex <= 0) return ex < -10 ? s : s | (((m | 0x800000) + (1 << (13 - ex))) >> (14 - ex))
+    return s + (ex << 10) + ((m + 0x1000) >> 13)
+  }
+  const splatEncoding = { rgbMin: 0, rgbMax: 1, lnScaleMin: -12, lnScaleMax: 9, sh1Max: 1, sh2Max: 1, sh3Max: 1, lodOpacity: true }
+  const out = []
+  for (let base = 0; base < n; base += SIZE) {
+    const c = Math.min(SIZE, n - base), props = [], data = []
+    let at = 0
+    const add = (property, encoding, raw, more = {}) => {
+      const z = zlib.deflateRawSync(raw, { level: 9 })
+      props.push({ offset: at, bytes: z.length, property, encoding, compression: 'gz', ...more })
+      const p = pad(z); data.push(p); at += p.length
+    }
+    const center = Buffer.alloc(c * 6), alpha = Buffer.alloc(c), rgb = Buffer.alloc(c * 3), scales = Buffer.alloc(c * 3), quat = Buffer.alloc(c * 3), cc = Buffer.alloc(c * 2), cs = Buffer.alloc(c * 4)
+    const prev = [0, 0, 0]
+    for (let i = 0; i < c; i++) {
+      const s = order[base + i], a = ext1[s * 4], b = ext1[s * 4 + 1], d = ext1[s * 4 + 2], q = ext1[s * 4 + 3]
+      for (let k = 0; k < 3; k++) { const h = toHalf(pos[s * 3 + k]); center[k * c + i] = h & 255; center[(3 + k) * c + i] = h >> 8 }
+      alpha[i] = Math.round(Math.max(0, Math.min(255, h2f[ext0[s * 4 + 3] & 0xffff] * 127.5)))
+      const col = [a & 0xffff, a >>> 16, b & 0xffff], ln = [b >>> 16, d & 0xffff, d >>> 16]
+      for (let k = 0; k < 3; k++) {
+        const v = Math.round(Math.max(0, Math.min(255, h2f[col[k]] * 255))); rgb[k * c + i] = v - prev[k]; prev[k] = v
+        const l = h2f[ln[k]]; scales[k * c + i] = l < -30 ? 0 : 1 + Math.round(Math.max(0, Math.min(254, ((l + 12) / 21) * 254)))
+      }
+      quat[i * 3] = Math.round((q & 1023) / 1023 * 255); quat[i * 3 + 1] = Math.round(((q >>> 10) & 1023) / 1023 * 255); quat[i * 3 + 2] = Math.round((q >>> 20) / 4095 * 255)
+      const kids = lodTree[s * 4 + 2] & 0xffff
+      cc.writeUInt16LE(kids, i * 2); cs.writeUInt32LE(kids ? start[s] : 0, i * 4)
+    }
+    add('center', 'f16_lebytes', center)
+    add('alpha', 'r8', alpha, { min: 0, max: 2 })
+    add('rgb', 'r8_delta', rgb, { min: 0, max: 1 })
+    add('scales', 'ln_0r8', scales, { min: -12, max: 9 })
+    add('orientation', 'oct88r8', quat)
+    add('child_count', 'u16', cc)
+    add('child_start', 'u32', cs)
+    const meta = Buffer.from(JSON.stringify({ version: 1, base, count: c, payloadBytes: at, maxSh: 0, lodTree: true, splatEncoding, properties: props }))
+    const pay = Buffer.alloc(8); pay.writeBigUInt64LE(BigInt(at))
+    out.push(Buffer.concat([Buffer.from('RADC'), u32(meta.length), pad(meta), pay, ...data]))
+  }
+  let offset = 0
+  const chunks = out.map((b) => { const r = { offset, bytes: b.length }; offset += b.length; return r })
+  const meta = Buffer.from(JSON.stringify({ version: 1, type: 'gsplat', count: n, maxSh: 0, lodTree: true, chunkSize: SIZE, allChunkBytes: offset, chunks, splatEncoding }) + '\n')
+  return { file: Buffer.concat([Buffer.from('RAD0'), u32(meta.length), pad(meta), ...out]), chunks }
+}
+
+const [, script, dist, src, out, base] = process.argv
+const wasm = await sparkWasm(dist, path.dirname(script))
+const reader = wasm.decode_to_gsplatarray('ply', undefined)
+reader.push(fs.readFileSync(src))
+const splats = reader.finish(), points = splats.len()
+splats.bhatt_lod(+base)
+const tree = splats.to_extsplats_lod(), { file, chunks } = encodeRad(tree)
+// Read it back the way the site will, block by block.
+const { meta, chunksStart } = wasm.decode_rad_header(file.subarray(0, 65536))
+let seen = 0
+for (const c of meta.chunks) {
+  const r = wasm.decode_to_packedsplats('rad', undefined, undefined)
+  r.push(file.subarray(chunksStart + c.offset, chunksStart + c.offset + c.bytes))
+  const back = r.finish()
+  if (!back.lodTree || !back.splatEncoding.lodOpacity) throw new Error('block has no tree')
+  seen += back.numSplats
+}
+if (seen !== tree.numSplats) throw new Error(`read back ${seen} of ${tree.numSplats}`)
+fs.writeFileSync(out, file)
+console.log(JSON.stringify({ points, nodes: tree.numSplats, bytes: file.length, first: chunksStart + chunks[0].bytes, blocks: chunks.length }))
+'''
+
+
+def scans():
+    journey = json.load(open(os.path.join(SITE, "public/data/journey.json"), encoding="utf8"))
+    found, missing = [], []
+    for p in journey["places"]:
+        splat = next((a for a in p.get("assets", []) if a["type"] == "splat"), None)
+        if not splat:
+            continue
+        name = os.path.basename(splat["url"])
+        path = next((f for f in (os.path.join(d, name) for d in SOURCES) if os.path.isfile(f)), None)
+        found.append((p["id"], path)) if path else missing.append((p["id"], name))
+    return found, missing
+
+
+def load():
+    try:
+        return json.load(open(MANIFEST, encoding="utf8"))
+    except FileNotFoundError:
+        return {}
+
+
+def save(done):
+    with open(MANIFEST + ".part", "w", encoding="utf8") as f:
+        json.dump(done, f, indent=1, sort_keys=True)
+    os.replace(MANIFEST + ".part", MANIFEST)
+
+
+def stale():
+    """Scans whose .rad was made from another version of the original. The site would draw those old points
+    with the new position and ground, so build_journey.py asks for this after every change."""
+    done = load()
+    old = lambda i, p: i in done and done[i]["stamp"].split()[1:3] != stamp(p, 0, 0).split()[1:3]
+    return [i for i, p in scans()[0] if old(i, p)]
+
+
+def stamp(path, points, base):
+    s = os.stat(path)
+    return f"v{VERSION} {s.st_size} {int(s.st_mtime)} {points} {base}"
+
+
+def run(*cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf8", errors="replace")
+    if r.returncode:
+        raise RuntimeError((r.stderr or r.stdout).strip()[-600:])
+    return r.stdout
+
+
+def convert(id, path, points, base):
+    ply, part = os.path.join(TEMP, id + ".ply"), os.path.join(TEMP, id + ".rad")
+    t = time.time()
+    try:
+        thin = lambda *how: run("node", THIN, "-w", "-g", "cpu", path, "-N", "-H", "0", *how, "--ply-logit-opacity", ply)
+        thin("--decimate-adaptive", str(points))
+        info = json.loads(run("node", os.path.join(TEMP, "encode.mjs"), SPARK, ply, part, str(base)).strip().splitlines()[-1])
+        os.replace(part, os.path.join(OUT, id + ".rad"))
+    finally:
+        for f in (ply, part):
+            if os.path.exists(f):
+                os.remove(f)
+    return {**info, "source": os.path.basename(path), "was": os.path.getsize(path), "seconds": round(time.time() - t)}
+
+
+def report(done, ids):
+    here = {i: done[i] for i in ids if i in done}
+    size = sum(d["bytes"] for d in here.values())
+    print(f"\n{len(here)} of {len(ids)} scans done, {size / 1e6:.0f} MB (were {sum(d['was'] for d in here.values()) / 1e6:.0f} MB)")
+    if not here:
+        return
+    mean = lambda drone: (lambda v: sum(v) / len(v) if v else size / len(here))([d["bytes"] for i, d in here.items() if i.startswith("drone-") == drone])
+    phones = sum(not i.startswith("drone-") for i in ids)
+    a, b = phones * mean(False), DRONES * mean(True)
+    print(f"projection: {phones} phone scans {a / 1e6:.0f} MB + {DRONES} drone scans {b / 1e6:.0f} MB = {(a + b) / 1e6:.0f} MB "
+          f"(aim {AIM / 1e6:.0f}, limit {LIMIT / 1e6:.0f})" + ("" if a + b <= AIM else "  OVER THE AIM: lower --points"))
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("--only", nargs="+", metavar="ID", help="place ids")
+    a.add_argument("--points", type=int, default=600_000, help="points kept per scan")
+    a.add_argument("--base", type=float, default=3, help="how much coarser each level is; higher is smaller but rougher from afar")
+    a.add_argument("--jobs", type=int, default=3, help="scans at a time, about 2 GB of memory each")
+    a.add_argument("--list", action="store_true")
+    a = a.parse_args()
+    found, missing = scans()
+    for id, name in missing:
+        print("no file for", id, name)
+    ids, done = [i for i, _ in found], load()
+    if a.list:
+        return report(done, ids)
+    if a.only:
+        for i in set(a.only) - set(ids):
+            sys.exit(f"unknown scan: {i}")
+    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(TEMP, exist_ok=True)
+    with open(os.path.join(TEMP, "encode.mjs"), "w", encoding="utf8", newline="\n") as f:
+        f.write(ENCODER)
+    todo = [(i, p) for i, p in found if (not a.only or i in a.only)
+            and not (done.get(i, {}).get("stamp") == stamp(p, a.points, a.base) and os.path.isfile(os.path.join(OUT, i + ".rad")))]
+    print(f"{len(todo)} to convert")
+    failed = 0
+
+    def one(job):
+        id, path = job
+        try:
+            mark = stamp(path, a.points, a.base)
+            return id, {**convert(id, path, a.points, a.base), "stamp": mark}, None
+        except Exception as e:
+            return id, None, e
+
+    with ThreadPoolExecutor(a.jobs) as pool:
+        for id, info, error in pool.map(one, todo):
+            if error:
+                failed += 1
+                print("FAILED", id, error, flush=True)
+                continue
+            done[id] = info
+            save(done)
+            print(f"{id:36} {info['was'] / 1e6:5.1f} -> {info['bytes'] / 1e6:4.1f} MB, first picture {info['first'] / 1e6:.2f} MB, {info['seconds']} s", flush=True)
+    report(done, ids)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
