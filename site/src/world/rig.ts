@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { PHONE, REDUCED_MOTION } from '../config'
+import { REDUCED_MOTION } from '../config'
 import type { PlaceNode, World } from '../journey'
 import { type Mode, get, set } from '../store'
 import { type Footing, enlarge, walk } from './splats'
@@ -19,8 +19,6 @@ interface Flight {
   to: () => Pose
   t: number
   dur: number
-  /** Below 1 it gets going sooner. */
-  lead: number
   done?: () => void
 }
 
@@ -85,8 +83,6 @@ export class Rig {
   private open = 0
   speed = 0
   inside = 0
-  /** Follows `inside` smoothly, because that jumps when a scan is entered from far away. */
-  private lens = 0
   private flight?: Flight
   /** How far the view is given over to a capture that replaces its surroundings. */
   taken = 0
@@ -247,37 +243,17 @@ export class Rig {
   }
 
   // ---- actions
-  private fly(to: () => Pose, done?: () => void, lead = 1) {
+  private fly(to: () => Pose, done?: () => void) {
     const a = this.pose
     const b = to()
     const D = Math.max(a.dist, b.dist)
     const travel = Math.hypot(a.x - b.x, a.z - b.z) / D
     const dur = REDUCED_MOTION ? 0.001 : clamp(1.4 + 0.5 * Math.abs(Math.log(a.dist / b.dist)) + 0.9 * Math.log1p(travel), 1.4, 6.5)
-    this.flight = { from: { ...a }, to, t: 0, dur: dur * (0.3 + 0.7 * lead), lead, done }
+    this.flight = { from: { ...a }, to, t: 0, dur, done }
   }
   begin() {
-    if (!get().ready) return set({ waiting: 'walk' })
     set({ mode: 'path' })
-    this.fly(() => this.along(this.u), undefined, PHONE ? 0.7 : 1)
-  }
-  /** Everything for the first stretch is there. Whoever pressed start before that sets off now. */
-  steady() {
-    const { waiting } = get()
-    set({ ready: true, progress: 1, waiting: undefined })
-    // The still picture fades first, or the route would be seen twice.
-    if (waiting) setTimeout(() => get().mode === 'overview' && (waiting === 'walk' ? this.begin() : this.togglePlay()), 350)
-  }
-  /** Goes on where the walk was when the page had to start afresh. */
-  resume(u: number) {
-    this.u = this.uGoal = clamp(u, 0, this.end)
-    this.s = this.spot(this.u).s
-    this.pose = this.along(this.u)
-    this.goal = { ...this.pose }
-    set({ mode: 'path' })
-  }
-  /** Where the camera will come down, or would if the walk began now: so that the land there is ready by then. */
-  landing(): Pose | undefined {
-    return get().mode === 'overview' ? this.along(this.u) : this.flight?.to()
+    this.fly(() => this.along(this.u))
   }
   toOverview() {
     if (get().mode === 'place') this.inside = 0
@@ -300,7 +276,7 @@ export class Rig {
   }
   /** The next scan in the direction of travel, so it can be fetched before you get there. */
   ahead() {
-    if (get().mode !== 'path' && get().mode !== 'overview') return
+    if (get().mode !== 'path') return
     const back = this.uGoal < this.u - 50
     const v = back ? [...this.visits].reverse().find((q) => q.u0 < this.u) : this.visits.find((q) => q.u0 + VISIT * 0.7 > this.u)
     return v && Math.abs(v.s - this.s) < 9000 ? v.p.id : undefined
@@ -324,7 +300,6 @@ export class Rig {
     this.move(this.uGoal + d)
   }
   togglePlay() {
-    if (!get().ready) return set({ waiting: 'play' })
     const { playing, mode } = get()
     if (!playing && mode !== 'path') this.begin()
     if (this.u > this.end - 10) this.jump(0)
@@ -472,7 +447,7 @@ export class Rig {
     if (this.flight) {
       const f = this.flight
       f.t = Math.min(1, f.t + dt / f.dur)
-      const e = ease(f.t ** f.lead)
+      const e = ease(f.t)
       const a = f.from
       const b = f.to()
       const far = Math.hypot(a.x - b.x, a.z - b.z)
@@ -505,8 +480,6 @@ export class Rig {
     // How far "inside" follows distance alone, so diving in and backing out are the same motion.
     this.inside = act ? 1 - clamp((Math.log(p.dist) - Math.log(entry * 1.7)) / Math.log(22), 0, 1) : 0
 
-    this.lens = REDUCED_MOTION ? this.inside : lerp(this.inside, this.lens, Math.exp(-dt * 4))
-
     // The land gives way only once there is a scan to take its place.
     this.taken = foot && !foot.metric ? this.inside * clamp((this.formed(this.world.byId.get(act!)!) - 0.2) / 0.5, 0, 1) : 0
     const ex = exagAt(p.dist)
@@ -520,9 +493,9 @@ export class Rig {
     cy = Math.max(cy, lerp(floor, y - p.lift * 0.75, this.taken > 0.5 ? 1 : 0))
     camera.position.set(cx - origin.x, cy, cz - origin.z)
     camera.up.set(0, 1, 0)
-    camera.lookAt(p.x - origin.x, y + p.dist * 0.05 * (mode === 'path' ? 1 - this.lens : 0), p.z - origin.z)
+    camera.lookAt(p.x - origin.x, y + p.dist * 0.05 * (mode === 'path' ? 1 - this.inside : 0), p.z - origin.z)
     // On upright screens the words fill the lower half, so the subject moves up, and the view widens.
-    const tall = camera.aspect < 0.8 ? smooth(0, 1, this.lens) : 0
+    const tall = camera.aspect < 0.8 ? smooth(0, 1, this.inside) : 0
     camera.fov = lerp(42, 56, tall)
     if (tall) camera.setViewOffset(camera.aspect * 1000, 1000, 0, 170 * tall, camera.aspect * 1000, 1000)
     else if (camera.view?.enabled) camera.clearViewOffset()

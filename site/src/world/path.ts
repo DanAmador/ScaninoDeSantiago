@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { PlaceNode, Route } from '../journey'
-import type { Box, Terrain } from './terrain'
+import type { Terrain } from './terrain'
 import { GLSL, U } from './shared'
 
 /** Alpha 0 adds light, alpha 1 covers; the shaders slide between the two with daylight. */
@@ -164,19 +164,15 @@ export class PathRibbon {
     }
   }
 
-  /** Lays the line on the land, only where that has changed if this is known. */
-  drape(where?: Box[]) {
+  drape() {
     for (const p of this.parts) {
       const a = p.geo.getAttribute('aH') as THREE.BufferAttribute
-      let any = false
       for (let i = 0; i < p.x.length; i++) {
-        if (where && !where.some((b) => p.x[i] >= b[0] && p.x[i] <= b[2] && p.z[i] >= b[1] && p.z[i] <= b[3])) continue
-        any = true
         const h = this.terrain.height(p.x[i], p.z[i])
         a.setX(i * 2, h)
         a.setX(i * 2 + 1, h)
       }
-      if (any) a.needsUpdate = true
+      a.needsUpdate = true
     }
   }
 

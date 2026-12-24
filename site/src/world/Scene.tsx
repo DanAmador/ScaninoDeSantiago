@@ -1,17 +1,15 @@
-import { useFrame, useStore as useCanvas, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useState } from 'react'
 import * as THREE from 'three'
 import { DEFAULT_METRES_PER_UNIT, PHONE } from '../config'
 import type { PlaceNode, World } from '../journey'
-import { later } from '../net'
-import { remember, resumeAt, watch } from '../recover'
 import { get, set } from '../store'
 import { Light } from './light'
 import { Markers, PathRibbon, makeSky } from './path'
 import { Rig } from './rig'
 import { U } from './shared'
 import { Splats } from './splats'
-import { type Box, Terrain } from './terrain'
+import { Terrain } from './terrain'
 import { Towns } from './towns'
 
 const ss = (a: number, b: number, x: number) => {
@@ -26,17 +24,10 @@ const exaggeration = (d: number) => {
 }
 
 export const rigRef: { current?: Rig } = {}
-/** For the end of some work, but not for ever, and hardly at all once start has been pressed. */
-const bide = async (work: Promise<unknown>) => {
-  let over = false
-  void work.finally(() => (over = true))
-  for (let ms = 0; !over && ms < (get().waiting ? 1500 : 8000); ms += 50) await new Promise((r) => setTimeout(r, 50))
-}
 
 export function Scene({ world, labels }: { world: World; labels: React.RefObject<HTMLDivElement | null> }) {
   const { gl, scene, camera, size } = useThree()
   const [ready, setReady] = useState(false)
-  const canvas = useCanvas()
   const w = useMemo(() => {
     const terrain = new Terrain(world.terrain)
     const ribbon = new PathRibbon(world.route, terrain)
@@ -54,58 +45,25 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
 
   useEffect(() => {
     rigRef.current = w.rig
-    if (resumeAt !== undefined) w.rig.resume(resumeAt)
-    const drape = (where?: Box[]) => {
-      w.ribbon.drape(where)
+    const drape = () => {
+      w.ribbon.drape()
       w.markers.drape()
     }
     w.terrain.onChange = drape
-    let over = false
-    // Everything heavy happens behind the still picture of the opening.
-    const prepare = async () => {
-      set({ progress: 0.1 })
-      const all = new THREE.Group().add(w.sky, w.terrain.group, w.towns.group, w.ribbon.group, w.markers.group, w.splats.group)
-      const samples = [...w.terrain.samples(), ...w.towns.samples()]
-      all.add(...samples)
-      const shaders = gl.compileAsync(all, camera).catch(() => {})
-      const cover = w.terrain.loadCover().catch((e) => console.warn('no ground types', e))
-      while (!over)
-        try {
-          await w.terrain.loadCoarse()
-          break
-        } catch (e) {
-          console.warn('no land', e)
-          set({ offline: true })
-          await later(5000)
-        }
-      set({ offline: false, progress: 0.35 })
-      await bide(shaders)
-      if (over) return
-      set({ progress: 0.5 })
-      await bide(cover)
-      if (over) return
-      all.remove(...samples)
+    w.terrain.loadCover().catch((e) => console.warn('no ground types', e))
+    void w.terrain.loadCoarse().then(() => {
       drape()
-      scene.add(...all.children)
-      begun.current = performance.now()
+      scene.add(w.sky, w.terrain.group, w.towns.group, w.ribbon.group, w.markers.group, w.splats.group)
       setReady(true)
-      set({ progress: 0.6 })
-      // Towns are extra and may be missing.
-      w.towns.load().then((c) => c && set({ townCredit: c }), (e) => console.warn('no towns', e)).finally(() => (begun.towns = true))
-    }
-    void prepare()
-    const unwatch = watch(gl.domElement)
+      // Towns are extra: they come after the first view and may be missing.
+      w.towns.load().then((c) => c && set({ townCredit: c }), (e) => console.warn('no towns', e))
+    })
     if (import.meta.env.DEV) Object.assign(window, { camino: { ...w, world, get, set, gl, camera, U, DEFAULT_METRES_PER_UNIT } })
     return () => {
-      over = true
-      unwatch()
       scene.remove(w.sky, w.terrain.group, w.towns.group, w.ribbon.group, w.markers.group, w.splats.group)
       w.splats.dispose()
     }
   }, [w, world, scene, gl, camera])
-
-  // A canvas that changes size is emptied. It is drawn again at once, or it would be dark for a frame.
-  useEffect(() => canvas.subscribe((a, b) => a.size !== b.size && ready && gl.render(scene, camera)), [canvas, ready, gl, scene, camera])
 
   // ---- pointer, wheel, keys
   useEffect(() => {
@@ -130,7 +88,6 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       return { d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
     }
     const down = (e: PointerEvent) => {
-      if (!get().ready) return
       el.setPointerCapture(e.pointerId)
       ptr.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (ptr.size === 1) moved = 0
@@ -196,7 +153,6 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     const wheel = (e: WheelEvent) => {
       if ((e.target as HTMLElement).closest?.('nav, details')) return
       e.preventDefault()
-      if (!get().ready) return
       const d = e.deltaY * (e.deltaMode === 1 ? 33 : 1)
       const { mode } = get()
       // On the path the wheel walks; with Ctrl, Shift or a pinch, or off the path, it zooms.
@@ -205,7 +161,6 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       w.rig.zoom(Math.exp(z * (e.ctrlKey && Math.abs(z) < 40 ? 0.012 : 0.0016)), under(e.clientX, e.clientY))
     }
     const keys = (e: KeyboardEvent) => {
-      if (!get().ready) return
       if ((e.target as HTMLElement).closest?.('input, dialog')) return
       const { mode } = get()
       if (e.key === 'Escape') {
@@ -250,7 +205,6 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     const act = get().active
     const anchor = act ? world.byId.get(act)! : rig.pose
     if (Math.hypot(anchor.x - origin.x, anchor.z - origin.z) > (act ? 1 : 4000)) {
-      splats.rebase(anchor.x - origin.x, anchor.z - origin.z)
       origin.x = anchor.x
       origin.z = anchor.z
     }
@@ -270,18 +224,14 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     U.uView.value.set(size.width / 2, size.height / 2)
     ribbon.px.value = PHONE ? 8 : 10
     markers.dpr.value = gl.getPixelRatio()
-    const next = rig.landing()
-    terrain.update(dt, rig.pose.x, rig.pose.z, rig.pose.dist, origin.x, origin.z, next)
-    w.towns.update(dt, rig.pose.x, rig.pose.z, rig.pose.dist, origin.x, origin.z, next)
+    terrain.update(dt, rig.pose.x, rig.pose.z, rig.pose.dist, origin.x, origin.z)
+    w.towns.update(rig.pose.x, rig.pose.z, rig.pose.dist, origin.x, origin.z)
     ribbon.update(origin.x, origin.z, rig.pose.dist, rig.pose.x, rig.pose.z)
     world.places.forEach((p, i) => {
       markers.fade[i] = 1 - ss(0.3, 0.8, splats.formOf(p.id))
     })
     markers.update(origin.x, origin.z, world.route.at(rig.s))
     splats.update(dt, { fx: rig.pose.x, fz: rig.pose.z, dist: rig.pose.dist, ox: origin.x, oz: origin.z, speed: rig.speed, ground: height, inside: rig.inside, eye: camera.position, tint: w.light.tint, ahead: rig.ahead() })
-
-    if (!get().ready) settle(w)
-    remember(get().mode === 'overview' ? undefined : rig.u)
 
     // Interface state, only when it visibly changes.
     const here = world.route.at(rig.s)
@@ -311,20 +261,6 @@ export const api: { screen: (p: PlaceNode) => { x: number; y: number } | undefin
 let hovered: string | undefined
 /** The last day whose title was shown. */
 let announced = -1
-
-const begun = { current: 0, towns: false, calm: 0 }
-/** Before the walk can start: is the first stretch in place, and has the picture come to rest? */
-function settle({ rig, terrain, splats }: { rig: Rig; terrain: Terrain; splats: Splats }) {
-  const at = rig.landing() ?? rig.pose
-  const id = rig.ahead()
-  const scan = !id || get().failed[id] || get().loading[id] === 1 ? 1 : (get().loading[id] ?? 0)
-  const done = 0.6 + 0.4 * (0.5 * terrain.laid(at.x, at.z) + 0.35 * scan + 0.15 * +begun.towns)
-  // On a slow connection the rest comes on the way, sooner so if somebody is waiting.
-  const all = done > 0.999 || performance.now() - begun.current > (get().waiting ? 2500 : 6000)
-  begun.calm = all ? begun.calm + 1 : 0
-  if (Math.floor(done * 50) !== Math.floor(get().progress * 50)) set({ progress: Math.min(0.99, done) })
-  if (begun.calm > 3) rig.steady()
-}
 
 /** Names appear only for the few places that matter right now. */
 function layoutLabels(world: World, root: HTMLDivElement | null, rig: Rig, splats: Splats) {

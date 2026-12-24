@@ -24,16 +24,6 @@ interface State {
   stagesOpen: boolean
   /** The day being announced. A new object for every showing. */
   title?: { stage: number }
-  /** The first stretch is in place and nothing heavy is left to do: the walk can start. */
-  ready: boolean
-  /** How much of that is done, 0 to 1. */
-  progress: number
-  /** Start was pressed before that. */
-  waiting?: 'walk' | 'play'
-  /** No connection while the land was loading. It is tried again and again. */
-  offline?: boolean
-  /** The device took the picture away: it comes back by itself, or when asked. */
-  lost?: 'soon' | 'ask'
 }
 
 export const useStore = create<State>(() => ({
@@ -50,8 +40,6 @@ export const useStore = create<State>(() => ({
   townCredit: '',
   zoom: 0,
   stagesOpen: false,
-  ready: false,
-  progress: 0,
 }))
 export const set = useStore.setState
 export const get = useStore.getState

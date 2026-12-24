@@ -1,9 +1,7 @@
 import * as THREE from 'three'
 import { DATA_BASE, PHONE } from '../config'
 import { GLSL, PLACE_SLOTS, U } from './shared'
-import { ask, file, final, later, patient } from '../net'
-import { inflate } from './inflate'
-import type { Terrain } from './terrain'
+import { type Terrain, inflate } from './terrain'
 
 interface TownsMeta {
   attribution: string
@@ -53,8 +51,7 @@ float grown() {
     d = mix(max(d - min(wide, 0.35 * R), 0.0) / R + (r - 0.5) * 0.12, d / R * 1.6, stays);
     rise *= 1.0 - uClear[k].w * (1.0 - smoothstep(0.92, 1.12, d));
   }
-  // A block that has just been built rises too: its mesh is stretched from flat to full height.
-  return rise * modelMatrix[1][1] * (1.0 - smoothstep(0.0, 0.30, uInside));
+  return rise * (1.0 - smoothstep(0.0, 0.30, uInside));
 }`
 const cut = /* glsl */ `
 uniform vec4 uClear[SLOTS];
@@ -336,7 +333,7 @@ export class Towns {
     cast.w = 0.94 * up * (1 - THREE.MathUtils.smoothstep(dist, 3400, 4600)) * (1 - U.uInside.value)
     if (cast.w <= 0.01) return
     const [fx, fz, R] = this.reach()
-    const key = [fx, fz, R, ox, oz, U.uExag.value.toFixed(3), sun.x.toFixed(3), sun.y.toFixed(3), sun.z.toFixed(3), this.blocks.reduce((n, b) => n + (b.mesh?.scale.y ?? 0), 0),
+    const key = [fx, fz, R, ox, oz, U.uExag.value.toFixed(3), sun.x.toFixed(3), sun.y.toFixed(3), sun.z.toFixed(3), this.blocks.reduce((n, b) => n + (b.mesh ? 1 : 0), 0),
       ...this.clear.value.map((c) => (c.w > 0 ? `${c.w.toFixed(2)} ${c.z.toFixed(0)}` : ''))].join()
     // On the walk the sun moves all the time; eight new pictures a second are plenty.
     const now = performance.now()
@@ -393,9 +390,9 @@ export class Towns {
 
   /** Returns the credit line, or undefined where there is no town data. */
   async load() {
-    const res = await patient((turn) => ask(DATA_BASE + 'towns.json', { turn }))
-    if (!res.type.includes('json')) return
-    const m: TownsMeta = JSON.parse(new TextDecoder().decode(res.body))
+    const res = await fetch(DATA_BASE + 'towns.json')
+    if (!res.ok || !res.headers.get('content-type')?.includes('json')) return
+    const m: TownsMeta = await res.json()
     this.meta = m
     this.blocks = m.blocks.map(([bx, bz]) => ({ bx, bz, state: 'empty' }))
     this.tint(m)
@@ -440,11 +437,7 @@ export class Towns {
     this.terrain.setAreas(tex, x0, z0, c.width * px, c.height * px)
   }
 
-  /** Something of each kind, so that the shaders can be prepared before the first town. */
-  samples = () => [this.mat, this.shadeMat].map((m) => new THREE.Mesh(new THREE.BufferGeometry(), m))
-
-  /** `next`: where a flight is going to land. */
-  update(dt: number, fx: number, fz: number, dist: number, ox: number, oz: number, next_?: { x: number; z: number; dist: number }) {
+  update(fx: number, fz: number, dist: number, ox: number, oz: number) {
     const m = this.meta
     if (!m) return
     this.focus = { x: fx, z: fz, dist, ox, oz }
@@ -453,21 +446,19 @@ export class Towns {
       const shown = dist < 4600 && U.uSun.value.y > 0 && U.uInside.value < 0.99
       this.lay(x, z, shown ? R : -1e9, ox, oz)
     }
-    const range = (d: number) => (d > 7000 ? 0 : PHONE ? 3500 : 5500)
-    const reach = range(dist)
-    const landing = next_ ? range(next_.dist) : 0
-    const from = (b: Block, x: number, z: number) => Math.hypot(Math.max(0, Math.abs((b.bx + 0.5) * m.block - x) - m.block / 2), Math.max(0, Math.abs((b.bz + 0.5) * m.block - z) - m.block / 2))
+    const reach = dist > 7000 ? 0 : PHONE ? 3500 : 5500
     let next: Block | undefined
     let best = Infinity
     for (const b of this.blocks) {
-      const d = from(b, fx, fz)
-      const e = landing ? from(b, next_!.x, next_!.z) : Infinity
-      if (b.state === 'empty' && (d < reach || e < landing) && Math.min(d, e) < best && this.terrain.settled(b.bx, b.bz)) {
-        best = Math.min(d, e)
+      const dx = Math.max(0, Math.abs((b.bx + 0.5) * m.block - fx) - m.block / 2)
+      const dz = Math.max(0, Math.abs((b.bz + 0.5) * m.block - fz) - m.block / 2)
+      const d = Math.hypot(dx, dz)
+      if (b.state === 'empty' && d < reach && d < best && this.terrain.settled(b.bx, b.bz)) {
+        best = d
         next = b
       }
       if (b.state === 'ready' && b.mesh) {
-        if ((!(e < landing) && (d > 11000 || dist > 30000)) || !this.terrain.settled(b.bx, b.bz)) {
+        if (d > 11000 || dist > 30000 || !this.terrain.settled(b.bx, b.bz)) {
           for (const q of [b.mesh, b.shade]) {
             if (!q) continue
             this.group.remove(q)
@@ -477,10 +468,8 @@ export class Towns {
           b.state = 'empty'
         } else {
           b.mesh.position.set(b.bx * m.block - ox, 0, b.bz * m.block - oz)
-          b.mesh.scale.y = Math.min(1, b.mesh.scale.y + dt / 1.2)
           if (b.shade) {
             b.shade.position.copy(b.mesh.position)
-            b.shade.scale.y = b.mesh.scale.y
             b.shade.visible = d < 3200 && dist < 3600
           }
         }
@@ -488,7 +477,7 @@ export class Towns {
     }
     if (next && !this.busy) void this.fetch(next)
     // Building the shapes takes a few milliseconds of each frame until done.
-    const end = performance.now() + (dist > 45000 && next_ ? 8 : 3)
+    const end = performance.now() + 3
     while (this.job && performance.now() < end) if (this.job.next().done) this.job = undefined
   }
 
@@ -496,11 +485,12 @@ export class Towns {
     this.busy = true
     b.state = 'loading'
     try {
-      this.job = this.build(b, await inflate(await file(`${DATA_BASE}towns/t_${b.bx}_${b.bz}.bin`)))
+      const res = await fetch(`${DATA_BASE}towns/t_${b.bx}_${b.bz}.bin`)
+      if (!res.ok) throw new Error(String(res.status))
+      this.job = this.build(b, await inflate(new Uint8Array(await res.arrayBuffer())))
     } catch (e) {
       console.warn('town block missing', b.bx, b.bz, e)
       b.state = 'none'
-      if (!final(e)) void later(15000).then(() => (b.state = 'empty'))
       this.busy = false
     }
   }
@@ -736,9 +726,7 @@ export class Towns {
       for (const [k, [a, n, norm]] of Object.entries(parts)) g.setAttribute(k, new THREE.BufferAttribute(a as THREE.TypedArray, n, norm))
       g.setIndex(new THREE.BufferAttribute(ix, 1))
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(m.block / 2, top / 2, m.block / 2), m.block * 0.95 + top)
-      const q = new THREE.Mesh(g, mat)
-      q.scale.y = 1e-3
-      return q
+      return new THREE.Mesh(g, mat)
     }
     b.mesh = mesh(this.mat, { position: [pos.done(), 3, false], aFace: [face.done(), 4, true], aSeat: [seat.done(), 4, false], aSpan: [span.done(), 2, false] }, index.done())
     yield

@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "progress", "runtimeExecutable": "python", "runtimeArgs": ["pipeline/start_page.py"], "port": 5230 }
+  ]
+}

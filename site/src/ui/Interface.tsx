@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PHONE, timeZoneAt } from '../config'
-import { countEvent } from '../count'
 import type { PlaceNode, World } from '../journey'
 import { set, useStore } from '../store'
 import { api, rigRef } from '../world/Scene'
@@ -10,7 +9,7 @@ const day = (t: number | string, tz: string, long = true) =>
 const clock = (t: number, tz: string) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz }).format(new Date(t))
 
 export function Interface({ world }: { world: World }) {
-  const { mode, playing, stage, km, time, lat, active, loading, failed, zoom, brightSky, townCredit, stagesOpen, title, ready, progress, waiting, offline, lost } = useStore()
+  const { mode, playing, stage, km, time, lat, active, loading, failed, zoom, brightSky, townCredit, stagesOpen, title } = useStore()
   const { route, journey } = world
   const rig = () => rigRef.current
   /** The world takes a moment to stand; an early click waits for it. */
@@ -31,7 +30,7 @@ export function Interface({ world }: { world: World }) {
   }
 
   return (
-    <div className={`ui ${mode} ${inside ? 'inside' : ''} ${brightSky && !inside ? 'sky' : ''} ${ready ? '' : 'early'}`}>
+    <div className={`ui ${mode} ${inside ? 'inside' : ''} ${brightSky && !inside ? 'sky' : ''}`}>
       <header>
         <h1>{journey.title}</h1>
         <p>{new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(new Date(route.stages[0].start))}</p>
@@ -39,20 +38,10 @@ export function Interface({ world }: { world: World }) {
 
       {mode === 'overview' && (
         <div className='opening'>
-          <button className='primary' onClick={() => { countEvent('camino-start'); begin() }} style={{ '--done': `${progress * 100}%` } as React.CSSProperties}>
+          <button className='primary' onClick={begin}>
             Start walking
           </button>
-          <p className='progress' role='status'>{ready ? '' : offline ? 'No connection. Trying again…' : waiting ? `Setting off in a moment… ${Math.round(progress * 100)}%` : `Preparing the land… ${Math.round(progress * 100)}%`}</p>
-          <p className='by'>
-            <a href='https://drevolan.com/'>By Dan Amador</a>
-            <a href='https://drevolan.com/privacy.html'>Privacy</a>
-          </p>
         </div>
-      )}
-      {(lost || (!ready && mode !== 'overview')) && (
-        <p className='moment' role='status'>
-          {lost === 'ask' ? <button onClick={() => location.reload()}>The picture was lost. Load it again</button> : offline ? 'No connection. Trying again…' : 'One moment…'}
-        </p>
       )}
 
       {inside && (

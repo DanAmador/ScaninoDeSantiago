@@ -1,9 +1,7 @@
 import { type PagedSplatsFetcher, SparkRenderer, SplatAccumulator, SplatFileType, SplatMesh, PagedSplats, dyno } from '@sparkjsdev/spark'
 import * as THREE from 'three'
-import { HttpError, ask, file, final, later, patient } from '../net'
-import { inflate } from './inflate'
-import type { Terrain } from './terrain'
-import { DATA_BASE, DEFAULT_METRES_PER_UNIT, DEFAULT_ROTATION, MAX_LIVE, MAX_PREVIEWS, REDUCED_MOTION, PHONE, SPLAT_BLOCKS, SPLAT_BUDGET, STANDING_RADIUS, splatUrl } from '../config'
+import { inflate, type Terrain } from './terrain'
+import { DATA_BASE, DEFAULT_METRES_PER_UNIT, DEFAULT_ROTATION, MAX_PREVIEWS, REDUCED_MOTION, PHONE, SPLAT_BUDGET, STANDING_RADIUS, splatUrl } from '../config'
 import type { PlaceNode, Route, SplatInfo } from '../journey'
 import { get, set } from '../store'
 import { PLACE_SLOTS, U } from './shared'
@@ -314,6 +312,26 @@ interface Live {
   settled: string
 }
 
+class HttpError extends Error {
+  constructor(readonly status: number, url: string) {
+    super(`${status} ${url}`)
+  }
+}
+/** An answer that asking again will not change, unlike a lost connection or a busy server. */
+const final = (e: unknown) => e instanceof HttpError && e.status < 500 && ![408, 425, 429].includes(e.status)
+/** Phones lose their connection for a moment all the time, so every request is tried three times. */
+async function patient<T>(signal: AbortSignal, ask: () => Promise<T>): Promise<T> {
+  for (let wait = 700; ; wait *= 3) {
+    try {
+      return await ask()
+    } catch (e) {
+      if (signal.aborted || final(e) || wait > 3000) throw e
+      await new Promise((r) => setTimeout(r, wait))
+      signal.throwIfAborted()
+    }
+  }
+}
+
 const HEADER = 65536
 /** Reads one .rad file piece by piece, coarse pieces first (see pipeline/compress.py). A host that ignores
  *  Range requests sends the whole file at once; then it is kept and cut up here instead. */
@@ -332,13 +350,16 @@ class Pieces implements PagedSplatsFetcher {
     }
     return new TextDecoder().decode(this.head.subarray(0, 4)) === 'RAD0'
   }
-  fetchRange = (signal: AbortSignal, offset: number, bytes: number) => patient((turn) => this.ask(signal, offset, bytes, turn), signal)
-  private async ask(signal: AbortSignal, offset: number, bytes: number, turn: number) {
+  fetchRange = (signal: AbortSignal, offset: number, bytes: number) => patient(signal, () => this.ask(signal, offset, bytes))
+  private async ask(signal: AbortSignal, offset: number, bytes: number) {
     if (this.head && offset === 0 && bytes === HEADER) return this.head.slice()
     if (!this.whole) {
-      const res = await ask(this.url, { signal, range: [offset, offset + bytes - 1], turn })
-      if (res.status === 206) return res.body
-      this.whole = Promise.resolve(res.body)
+      const res = await fetch(this.url, { signal, headers: { Range: `bytes=${offset}-${offset + bytes - 1}` } })
+      if (!res.ok) throw new HttpError(res.status, this.url)
+      const body = res.arrayBuffer().then((b) => new Uint8Array(b))
+      if (res.status === 206) return body
+      this.whole = body
+      body.catch(() => (this.whole = undefined))
     }
     return (await this.whole).slice(offset, offset + bytes)
   }
@@ -376,7 +397,7 @@ export class Splats {
 
   constructor(gl: THREE.WebGLRenderer, private terrain: Terrain, private places: PlaceNode[], private info: Record<string, SplatInfo>) {
     // One pool of blocks for all streamed scans. A scan has 11 of them, of 65536 points each.
-    this.spark = new SparkRenderer({ renderer: gl, lodSplatCount: SPLAT_BUDGET, maxStdDev: Math.sqrt(6.5), maxPagedSplats: SPLAT_BLOCKS * 65536 })
+    this.spark = new SparkRenderer({ renderer: gl, lodSplatCount: SPLAT_BUDGET, maxStdDev: Math.sqrt(6.5), maxPagedSplats: PLACE_SLOTS * 13 * 65536 })
     this.spark.renderOrder = 4
     this.group.add(this.spark)
   }
@@ -400,7 +421,11 @@ export class Splats {
       const pieces = new Pieces(splatUrl(`${p.id}.rad`))
       const streams = await pieces.exists(l.abort.signal)
       if (foot.metric && patch) {
-        const data = await inflate(await file(`${DATA_BASE}patches/${encodeURIComponent(p.id)}.bin`, l.abort.signal))
+        const data = await patient(l.abort.signal, async () => {
+          const r = await fetch(`${DATA_BASE}patches/${encodeURIComponent(p.id)}.bin`, { signal: l.abort.signal })
+          if (!r.ok) throw new HttpError(r.status, r.url)
+          return inflate(new Uint8Array(await r.arrayBuffer()))
+        })
         if (l.abort.signal.aborted) return
         const cover = new THREE.DataTexture(data.slice(0, patch.n * patch.n * 4), patch.n, patch.n)
         cover.magFilter = cover.minFilter = THREE.LinearFilter
@@ -416,7 +441,7 @@ export class Splats {
         report(0.3)
       } else {
         const url = p.splat!.url
-        const fileBytes = await patient(() => original(splatUrl(url), l.abort.signal, this.info[url]?.bytes || 15e6, report), l.abort.signal)
+        const fileBytes = await patient(l.abort.signal, () => original(splatUrl(url), l.abort.signal, this.info[url]?.bytes || 15e6, report))
         if (l.abort.signal.aborted) return
         l.mesh = new SplatMesh({ fileBytes, fileType: /\.sog$/.test(url) ? SplatFileType.PCSOGSZIP : SplatFileType.SPZ, lod: true, objectModifier: fx.modifier })
       }
@@ -431,21 +456,19 @@ export class Splats {
       console.warn('could not load', p.name, e)
       set((s) => ({ failed: { ...s.failed, [p.id]: true } }))
       this.drop(l)
-      if (!final(e)) void later(15000).then(() => set((s) => ({ failed: { ...s.failed, [p.id]: false } })))
+      if (!final(e)) this.later(p.id)
     }
   }
 
-  /** The rendering origin moved by dx, dz. Spark goes on drawing its last sorted picture for some frames, so
-   *  that has to move along, or the scan would be drawn kilometres away until the next one is sorted. */
-  rebase(dx: number, dz: number) {
-    const s = this.spark as unknown as { display: SplatAccumulator; current: SplatAccumulator; accumulators: SplatAccumulator[]; sortedCenter: THREE.Vector3; lastLod?: { pos: THREE.Vector3 } }
-    for (const a of new Set([s.display, s.current, ...s.accumulators])) {
-      a.viewOrigin.x -= dx
-      a.viewOrigin.z -= dz
-      a.viewToWorld.elements[12] -= dx
-      a.viewToWorld.elements[14] -= dz
+  /** After a lost connection the scan may be asked for again in a while, or as soon as there is one. */
+  private later(id: string) {
+    const again = () => {
+      clearTimeout(timer)
+      removeEventListener('online', again)
+      set((s) => ({ failed: { ...s.failed, [id]: false } }))
     }
-    for (const v of [s.sortedCenter, s.lastLod?.pos]) if (v) v.set(v.x - dx, v.y, v.z - dz)
+    const timer = setTimeout(again, 15000)
+    addEventListener('online', again)
   }
 
   private drop(l: Live) {
@@ -493,8 +516,8 @@ export class Splats {
       if (this.live.has(id) || failed[id]) continue
       const p = this.places.find((q) => q.id === id)
       if (!p?.splat) continue
-      if (id !== active && (v.speed > 2500 || this.cooldown > 0 || this.live.size >= MAX_LIVE)) continue
-      if (this.live.size >= MAX_LIVE) {
+      if (id !== active && (v.speed > 2500 || this.cooldown > 0 || this.live.size >= PLACE_SLOTS)) continue
+      if (this.live.size >= PLACE_SLOTS) {
         const victim = [...this.live.values()].find((l) => !want.has(l.place.id))
         if (victim) this.drop(victim)
       }
@@ -524,8 +547,7 @@ export class Splats {
       const E = enlarge(l.foot, v.dist)
       const { x, z } = l.place
       // Loading only opens the door. How far the scan has come through it depends on where you are.
-      // From high up nothing stands, also when it is only being fetched for a landing.
-      l.held = v.dist > 14000 ? 1 : Math.min(1, Math.max(0, l.held + (walk.on ? dt : -dt) / 0.8))
+      l.held = Math.min(1, Math.max(0, l.held + (walk.on ? dt : -dt) / 0.8))
       const rise = REDUCED_MOTION ? 1 : 1 + (risen(l.foot, v.dist, Math.hypot(x - v.fx, z - v.fz)) - 1) * smooth(0, 1, l.held)
       const t = Math.min(l.form, rise)
       if (l.foot.metric) {

@@ -1,5 +1,4 @@
 import { DATA_BASE } from './config'
-import { file } from './net'
 
 export type Vec3 = [number, number, number]
 export interface Stage {
@@ -86,7 +85,11 @@ export interface TerrainMeta {
   fine: TerrainLevel<[number, number]>
 }
 
-const json = async <T,>(name: string): Promise<T> => JSON.parse(new TextDecoder().decode(await file(DATA_BASE + name)))
+const json = async <T,>(name: string): Promise<T> => {
+  const res = await fetch(DATA_BASE + name)
+  if (!res.ok) throw new Error(`${name}: ${res.status}`)
+  return res.json()
+}
 
 export interface PlaceNode extends Place {
   x: number

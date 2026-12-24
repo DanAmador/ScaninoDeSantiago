@@ -1,0 +1,113 @@
+<!doctype html>
+<!-- Compares ways of storing and streaming one scan. Development only; driven by the scripts in _work/lab/lod.
+     By hand: /scripts/lod-test.html?file=/lab/x.rad&mode=rad   (mode: plain, lod or rad) -->
+<meta charset="utf-8"><title>Level of detail test</title>
+<body style="margin:0;background:#000;overflow:hidden"><canvas id="c"></canvas>
+<pre id="hud" style="position:fixed;left:8px;top:0;color:#fff;font:12px monospace;text-shadow:0 0 3px #000"></pre>
+<script type="module">
+import * as THREE from 'three'
+import { SparkRenderer, SplatMesh, SplatFileType, dyno } from '@sparkjsdev/spark'
+const q = new URLSearchParams(location.search)
+const gl = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' })
+gl.setPixelRatio(1); gl.setSize(innerWidth, innerHeight)
+const scene = new THREE.Scene()
+const spark = new SparkRenderer({ renderer: gl, maxStdDev: Math.sqrt(+(q.get('std') ?? 8)), lodSplatCount: +(q.get('budget') ?? 1.5e6), maxPagedSplats: 64 * 65536 })
+scene.add(spark)
+const cam = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.05, 5000)
+const types = { spz: SplatFileType.SPZ, sog: SplatFileType.PCSOGSZIP, rad: SplatFileType.RAD }
+const meshes = []
+
+/** A small stand-in for the site's effect: points fall into place in an order set by their index. */
+const form = dyno.dynoFloat(1)
+const effect = () => dyno.dynoBlock({ gsplat: dyno.Gsplat }, { gsplat: dyno.Gsplat }, ({ gsplat }) => ({
+  gsplat: dyno.dyno({
+    inTypes: { gsplat: dyno.Gsplat, t: 'float' }, outTypes: { gsplat: dyno.Gsplat },
+    statements: ({ inputs: i, outputs: o }) => dyno.unindentLines(`
+      ${o.gsplat} = ${i.gsplat};
+      float rnd = fract(sin(float(${i.gsplat}.index & 65535) * 12.9898) * 43758.5453);
+      float a = smoothstep(rnd * 0.6, rnd * 0.6 + 0.4, ${i.t});
+      ${o.gsplat}.center.y -= (1.0 - a) * (1.0 + rnd);
+      ${o.gsplat}.rgba.rgb = mix(vec3(1.0, 0.6, 0.25), ${i.gsplat}.rgba.rgb, a);
+      ${o.gsplat}.rgba.a *= mix(0.25, 1.0, a);`),
+  }).apply({ gsplat, t: form }).gsplat,
+}))
+
+window.add = async (url, mode, withEffect = false, at = [0, 0, 0]) => {
+  const t0 = performance.now()
+  const objectModifier = withEffect ? effect() : undefined
+  const mesh = mode === 'rad'
+    ? new SplatMesh({ url, paged: true, fileType: SplatFileType.RAD, objectModifier })
+    : new SplatMesh({ fileBytes: new Uint8Array(await (await fetch(url)).arrayBuffer()), fileType: types[url.split('.').pop()], lod: mode === 'lod', objectModifier })
+  const downloaded = performance.now() - t0
+  await mesh.initialized
+  mesh.position.set(...at)
+  scene.add(mesh); meshes.push(mesh)
+  return { downloaded, ready: performance.now() - t0 }
+}
+window.clear = () => { for (const m of meshes.splice(0)) { scene.remove(m); m.dispose() } }
+window.setForm = (v) => { form.value = v; for (const m of meshes) m.updateVersion() }
+const pending = () => !!spark.pager?.isPending()
+window.drawn = () => spark.activeSplats
+const frame = () => new Promise((r) => requestAnimationFrame(r))
+/** COLMAP pose (world to camera, w x y z), y down, looking along +z. back: metres-like units to step back. */
+window.pose = ({ q, t, fx, fy, cx, cy, w, h }, back = 0) => {
+  const r = new THREE.Quaternion(q[1], q[2], q[3], q[0]).invert()
+  gl.setSize(w, h)
+  cam.position.set(-t[0], -t[1], -t[2]).applyQuaternion(r).add(new THREE.Vector3(0, 0, -back).applyQuaternion(r))
+  cam.quaternion.copy(r).multiply(new THREE.Quaternion(1, 0, 0, 0))
+  const n = 0.05, f = 5000
+  cam.projectionMatrix.set(2 * fx / w, 0, 1 - 2 * cx / w, 0, 0, 2 * fy / h, 2 * cy / h - 1, 0, 0, 0, -(f + n) / (f - n), -2 * f * n / (f - n), 0, 0, -1, 0)
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert()
+  cam.updateMatrixWorld()
+}
+let running = false
+window.loop = (on) => { running = on; const go = () => { if (!running) return; gl.render(scene, cam); hud(); requestAnimationFrame(go) }; go() }
+const hud = () => { document.getElementById('hud').textContent = q.has('file') ? `${(spark.activeSplats / 1e3) | 0}k points drawn${pending() ? ', loading' : ''}` : '' }
+/** Draws until nothing is on its way and the picture has settled. */
+window.settle = async (max = 20000) => {
+  const t0 = performance.now(); let quiet = 0
+  while (quiet < 25 && performance.now() - t0 < max) { gl.render(scene, cam); await new Promise((d) => setTimeout(d, 20)); quiet = pending() ? 0 : quiet + 1 }
+}
+window.draw = async (v, back) => { window.pose(v, back); await window.settle(); return gl.domElement.toDataURL('image/png') }
+window.still = () => gl.domElement.toDataURL('image/png')
+/** Time from request to the first frame that shows something, and to the finished picture. */
+window.race = async (url, mode, v) => {
+  window.pose(v)
+  const t0 = performance.now(), out = { shots: [] }
+  let done = false
+  const loading = window.add(url, mode).then((r) => { Object.assign(out, r); done = true })
+  let quiet = 0, last = 0
+  // The point count runs ahead of the picture, so judge by what is really on the canvas.
+  const small = new OffscreenCanvas(24, 16).getContext('2d', { willReadFrequently: true })
+  const lit = () => { small.drawImage(gl.domElement, 0, 0, 24, 16); const d = small.getImageData(0, 0, 24, 16).data; let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i] + d[i + 1] + d[i + 2] > 24; return n / 384 }
+  while (quiet < 30 && performance.now() - t0 < 90000) {
+    gl.render(scene, cam); await frame()
+    const n = spark.activeSplats, now = performance.now() - t0
+    if (!out.first && n > 1000 && lit() > 0.5) { out.first = now; out.firstPoints = n; out.shots.push([now, n, gl.domElement.toDataURL('image/jpeg', 0.9)]) }
+    if (out.first && now - out.first > 700 && out.shots.length < 2) out.shots.push([now, n, gl.domElement.toDataURL('image/jpeg', 0.9)])
+    if (done && out.first && !pending() && n === last) quiet++; else { quiet = 0; out.full = now }
+    last = n
+  }
+  out.points = last
+  await loading
+  return out
+}
+window.fps = async (ms = 3000, turn = 0) => {
+  const gaps = [], e = new THREE.Euler(); let last = performance.now(); const t0 = last, q0 = cam.quaternion.clone()
+  while (last - t0 < ms) {
+    if (turn) { cam.quaternion.copy(q0).multiply(new THREE.Quaternion().setFromEuler(e.set(0, Math.sin((last - t0) / 800) * turn, 0))); cam.updateMatrixWorld() }
+    gl.render(scene, cam); await frame(); const n = performance.now(); gaps.push(n - last); last = n
+  }
+  cam.quaternion.copy(q0); cam.updateMatrixWorld()
+  gaps.sort((a, b) => a - b)
+  return { fps: 1000 / (gaps.reduce((a, b) => a + b) / gaps.length), p95: gaps[(gaps.length * 0.95) | 0], worst: gaps.at(-1), points: spark.activeSplats }
+}
+if (q.has('file')) {
+  const { OrbitControls } = await import('three/examples/jsm/controls/OrbitControls.js')
+  cam.position.set(0, -1.5, 5); cam.up.set(0, -1, 0)
+  const orbit = new OrbitControls(cam, gl.domElement)
+  await window.add(q.get('file'), q.get('mode') ?? 'lod', true)
+  gl.setAnimationLoop(() => { orbit.update(); gl.render(scene, cam); hud() })
+}
+window.ready = true
+</script>
