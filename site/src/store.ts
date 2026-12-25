@@ -24,6 +24,12 @@ interface State {
   stagesOpen: boolean
   /** The day being announced. A new object for every showing. */
   title?: { stage: number }
+  /** A short message that goes away by itself. */
+  notice?: string
+  /** Dan was found here just now. A new object every time. */
+  met?: { id: string }
+  /** The scan the walk stands at, if it could not be loaded. */
+  missed?: string
   /** The first stretch is in place and nothing heavy is left to do: the walk can start. */
   ready: boolean
   /** How much of that is done, 0 to 1. */

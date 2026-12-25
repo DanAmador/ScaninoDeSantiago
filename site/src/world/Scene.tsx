@@ -2,17 +2,20 @@ import { useFrame, useStore as useCanvas, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useState } from 'react'
 import * as THREE from 'three'
 import { DEFAULT_METRES_PER_UNIT, PHONE } from '../config'
-import type { PlaceNode, World } from '../journey'
+import { type PlaceNode, type World, locate } from '../journey'
 import { later } from '../net'
 import { remember, resumeAt, watch } from '../recover'
 import { get, set } from '../store'
+import { Finder } from './finder'
 import { Light } from './light'
 import { Markers, PathRibbon, makeSky } from './path'
 import { Rig } from './rig'
-import { U } from './shared'
+import { Scenery } from './scenery'
+import { U, near } from './shared'
 import { Splats } from './splats'
 import { type Box, Terrain } from './terrain'
 import { Towns } from './towns'
+import { waters } from './water/waters'
 
 const ss = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
@@ -25,7 +28,13 @@ const exaggeration = (d: number) => {
   return 1 + ss(Math.log(25000), Math.log(180000), l)
 }
 
+const WHITE = new THREE.Vector3(1, 1, 1)
+/** Metres of walk for a pixel under the finger. */
+const SWIPE = 9
 export const rigRef: { current?: Rig } = {}
+export type Stage = { terrain: Terrain; towns: Towns; ribbon: PathRibbon; markers: Markers; splats: Splats; rig: Rig; scenery: Scenery; finder: Finder; sky: THREE.Mesh; origin: { x: number; z: number } }
+/** For the studio: called in every frame once the camera is placed, before anything is drawn from it. */
+export const onView: { current?: (w: Stage, camera: THREE.PerspectiveCamera, dt: number, gl: THREE.WebGLRenderer) => void } = {}
 /** For the end of some work, but not for ever, and hardly at all once start has been pressed. */
 const bide = async (work: Promise<unknown>) => {
   let over = false
@@ -48,26 +57,35 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     rig.foot = (p) => splats.foot(p)
     rig.formed = (p) => splats.formOf(p.id)
     rig.base = (p) => splats.base(p)
+    rig.roof = towns.roof
+    rig.part = (eye, at, wide) => towns.part(splats.grounds, eye, at, wide)
+    const scenery = new Scenery(world, terrain, towns, splats, gl)
     const sky = makeSky()
-    return { terrain, towns, ribbon, markers, splats, rig, sky, light: new Light(), origin: { x: 0, z: 0 } }
+    const origin = { x: 0, z: 0 }
+    const finder = new Finder(splats, { height: (x, z) => terrain.height(x, z), roof: towns.roof }, origin)
+    return { terrain, towns, ribbon, markers, splats, rig, scenery, finder, sky, light: new Light(), origin }
   }, [world, gl])
 
   useEffect(() => {
     rigRef.current = w.rig
-    if (resumeAt !== undefined) w.rig.resume(resumeAt)
+    const at = locate(world, location.hash, history.state?.s)
+    // After a fall the walk goes on where it was, unless the address leads somewhere else.
+    if (!(resumeAt !== undefined && w.rig.resume(resumeAt, at)) && at) w.rig.arrive(at)
     const drape = (where?: Box[]) => {
       w.ribbon.drape(where)
       w.markers.drape()
+      w.scenery.relay()
     }
     w.terrain.onChange = drape
     let over = false
     // Everything heavy happens behind the still picture of the opening.
     const prepare = async () => {
       set({ progress: 0.1 })
-      const all = new THREE.Group().add(w.sky, w.terrain.group, w.towns.group, w.ribbon.group, w.markers.group, w.splats.group)
+      const all = new THREE.Group().add(w.sky, w.terrain.group, w.towns.group, w.ribbon.group, w.markers.group, w.splats.group, ...w.scenery.samples())
       const samples = [...w.terrain.samples(), ...w.towns.samples()]
       all.add(...samples)
       const shaders = gl.compileAsync(all, camera).catch(() => {})
+      void w.terrain.loadCoast().catch((e) => console.warn('no shoreline', e))
       const cover = w.terrain.loadCover().catch((e) => console.warn('no ground types', e))
       while (!over)
         try {
@@ -95,11 +113,13 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     }
     void prepare()
     const unwatch = watch(gl.domElement)
-    if (import.meta.env.DEV) Object.assign(window, { camino: { ...w, world, get, set, gl, camera, U, DEFAULT_METRES_PER_UNIT } })
+    if (import.meta.env.DEV) Object.assign(window, { camino: { ...w, waters, world, get, set, gl, camera, U, DEFAULT_METRES_PER_UNIT } })
     return () => {
       over = true
       unwatch()
-      scene.remove(w.sky, w.terrain.group, w.towns.group, w.ribbon.group, w.markers.group, w.splats.group)
+      scene.remove(w.sky, w.terrain.group, w.towns.group, w.ribbon.group, w.markers.group, w.splats.group, w.scenery.companion.group)
+      w.scenery.dispose()
+      w.finder.dispose()
       w.splats.dispose()
     }
   }, [w, world, scene, gl, camera])
@@ -124,6 +144,9 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     }
     const ptr = new Map<number, { x: number; y: number }>()
     let moved = 0
+    let calm = false
+    /** A finger that slides up or down on the path walks, and the walk glides on a little: scrolling a page is the same. */
+    let walked: { v: number; t: number } | undefined
     let pinch: { d: number; a: number; x: number; y: number } | undefined
     const measure = () => {
       const [a, b] = [...ptr.values()]
@@ -133,7 +156,12 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       if (!get().ready) return
       el.setPointerCapture(e.pointerId)
       ptr.set(e.pointerId, { x: e.clientX, y: e.clientY })
-      if (ptr.size === 1) moved = 0
+      if (ptr.size === 1) {
+        w.rig.grip(true)
+        moved = 0
+        calm = performance.now() - w.rig.stopped < 60
+        walked = undefined
+      }
       pinch = ptr.size === 2 ? measure() : undefined
     }
     const move = (e: PointerEvent) => {
@@ -152,22 +180,43 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
         pinch = m
       } else if (ptr.size === 1) {
         if (e.buttons & 2 || e.ctrlKey || e.shiftKey) w.rig.orbit(dx * 0.005, dy * 0.005)
-        else w.rig.pan(dx, dy, el.clientHeight, fov())
+        else if (e.pointerType === 'touch' && get().mode === 'path') {
+          const d = -dy * SWIPE
+          const dt = Math.max(1, e.timeStamp - (walked?.t ?? e.timeStamp - 16))
+          walked = { v: walked ? walked.v * 0.6 + (d / dt) * 0.4 : d / dt, t: e.timeStamp }
+          w.rig.walk(d)
+        } else w.rig.pan(dx, dy, el.clientHeight, fov())
       }
     }
     const up = (e: PointerEvent) => {
       if (ptr.delete(e.pointerId) && moved < 5 && ptr.size === 0 && e.type === 'pointerup') {
-        const p = pick(e.clientX, e.clientY)
-        if (p) visit(p)
+        const r = el.getBoundingClientRect()
+        // Whoever finds Dan has found them, also with the tap that stops the walk. In the studio presses are for other things.
+        if (!__STUDIO__ && e.button === 0 && w.finder.press(e.clientX - r.left, e.clientY - r.top, e.pointerType !== 'mouse', cam, el)) moved = 0
+        else {
+          const p = pick(e.clientX, e.clientY)
+          // A tap that stops the walk by itself does only that.
+          if (p && !calm) press(p)
+        }
       }
+      if (walked && ptr.size === 0) w.rig.walk(walked.v * 260)
+      if (ptr.size === 0) w.rig.grip(false)
+      walked = undefined
       pinch = undefined
       moved = ptr.size ? 10 : moved
     }
     const pick = (cx: number, cy: number) => {
-      if (get().mode === 'place' || w.rig.inside > 0.4) return
+      if (get().mode === 'place') return
       const r = el.getBoundingClientRect()
       let best: PlaceNode | undefined
       let bd = 26
+      // The scan you stand beside is pressed anywhere on it.
+      const by = w.rig.now.by
+      if (get().mode === 'path' && by && get().active === by.p.id && w.rig.near > 0.6) {
+        v.set(w.rig.pose.x - w.origin.x, w.terrain.height(w.rig.pose.x, w.rig.pose.z) * U.uExag.value + w.rig.pose.lift, w.rig.pose.z - w.origin.z).project(cam)
+        const d = Math.hypot(((v.x + 1) / 2) * r.width - (cx - r.left), ((1 - v.y) / 2) * r.height - (cy - r.top))
+        if (d < 0.2 * r.height) return by.p
+      }
       for (const p of world.places) {
         const q = screen(p)
         if (!q) continue
@@ -181,42 +230,52 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       return best
     }
     const visit = (p: PlaceNode) => (p.splat && !get().failed[p.id] ? w.rig.visit(p) : w.rig.look(p))
+    /** Somebody presses a scan or its name: from afar the walk goes there, beside it this leads close to it. */
+    const press = (p: PlaceNode) => (get().active === p.id && get().mode === 'path' && w.rig.near > 0.6 && !get().failed[p.id] ? w.rig.enter(p) : visit(p))
     const hover = (e: PointerEvent) => {
       const p = e.pointerType === 'mouse' ? pick(e.clientX, e.clientY) : undefined
       el.style.cursor = p ? 'pointer' : 'grab'
       hovered = p?.id
     }
     const v = new THREE.Vector3()
-    const screen = (p: PlaceNode) => {
-      v.set(p.x - w.origin.x, w.terrain.height(p.x, p.z) * U.uExag.value + w.rig.pose.dist * 0.03, p.z - w.origin.z).project(cam)
+    /** Names float above their place, by this share of the distance. */
+    const screen = (p: PlaceNode, lift = 0.03) => {
+      v.set(p.x - w.origin.x, w.terrain.height(p.x, p.z) * U.uExag.value + w.rig.pose.dist * lift, p.z - w.origin.z).project(cam)
       return v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05 ? { x: ((v.x + 1) / 2) * el.clientWidth, y: ((1 - v.y) / 2) * el.clientHeight } : undefined
     }
     api.screen = screen
     api.visit = visit
+    api.press = press
+    api.ask = (id) => w.finder.ask(id, cam, el)
     const wheel = (e: WheelEvent) => {
-      if ((e.target as HTMLElement).closest?.('nav, details')) return
+      if ((e.target as HTMLElement).closest?.('dialog, details')) return
       e.preventDefault()
       if (!get().ready) return
       const d = e.deltaY * (e.deltaMode === 1 ? 33 : 1)
       const { mode } = get()
-      // On the path the wheel walks; with Ctrl, Shift or a pinch, or off the path, it zooms.
-      if (mode !== 'free' && !e.ctrlKey && !e.shiftKey) return w.rig.walk(d * 7)
+      // On the path the wheel walks and does nothing else; with Ctrl, Shift or a pinch, or off the path, it zooms.
+      if (mode !== 'free' && mode !== 'place' && !e.ctrlKey && !e.shiftKey) return w.rig.walk(d * 7)
       const z = e.shiftKey && !d ? e.deltaX : d
       w.rig.zoom(Math.exp(z * (e.ctrlKey && Math.abs(z) < 40 ? 0.012 : 0.0016)), under(e.clientX, e.clientY))
     }
     const keys = (e: KeyboardEvent) => {
       if (!get().ready) return
-      if ((e.target as HTMLElement).closest?.('input, dialog')) return
+      const on = e.target as HTMLElement
+      // A focused slider keeps its own arrow keys.
+      if (on.closest?.('dialog') || e.altKey || e.metaKey || e.ctrlKey || (on.closest?.('input') && e.key !== 'Escape' && e.key !== ' ')) return
       const { mode } = get()
       if (e.key === 'Escape') {
-        if (get().stagesOpen) set({ stagesOpen: false })
-        else if (mode === 'place' || (mode === 'path' && get().active)) w.rig.leave()
+        if (mode === 'place') w.rig.leave()
         else if (mode === 'free') w.rig.toPath()
-      } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') w.rig.walk(1200)
-      else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') w.rig.walk(-1200)
-      else if (e.key === '+' || e.key === '=') w.rig.zoom(0.75)
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') w.rig.walk(700)
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') w.rig.walk(-700)
+      else if (e.key === 'PageDown' || e.key === 'PageUp') {
+        e.preventDefault()
+        const p = w.rig.neighbour(e.key === 'PageDown' ? 1 : -1)
+        if (p) w.rig.visit(p)
+      } else if (e.key === '+' || e.key === '=') w.rig.zoom(0.75)
       else if (e.key === '-') w.rig.zoom(1.33)
-      else if (e.key === ' ' && !(e.target as HTMLElement).closest?.('button')) {
+      else if (e.key === ' ' && !on.closest?.('button, summary, a')) {
         e.preventDefault()
         w.rig.togglePlay()
       }
@@ -246,6 +305,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     const dt = Math.min(raw, 0.1)
     const { rig, terrain, ribbon, markers, splats, origin } = w
     U.uTime.value += dt
+    waters.tick(dt, w.origin.x, w.origin.z, w.rig.pose.x, w.rig.pose.z, w.rig.pose.dist)
     // Move the rendering origin with the traveller, so numbers near the camera stay small.
     const act = get().active
     const anchor = act ? world.byId.get(act)! : rig.pose
@@ -256,17 +316,19 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     }
     const height = (x: number, z: number) => terrain.height(x, z)
     U.uExag.value = rig.update(dt, camera as THREE.PerspectiveCamera, height, exaggeration, origin)
+    if (__STUDIO__) onView.current?.(w, camera as THREE.PerspectiveCamera, dt, gl)
     ;(w.sky.material.uniforms.uInv.value as THREE.Matrix4).copy(camera.projectionMatrixInverse)
     U.uDist.value = rig.pose.dist
     U.uFog.value = 0.27 / Math.max(rig.pose.dist, 6500)
     U.uProgress.value = rig.s
-    U.uInside.value = ss(0, 1, rig.taken)
+    U.uRoom.value = rig.room
     const visit = rig.visiting
-    const now = act && visit?.p.id !== act ? world.byId.get(act)!.when : rig.moment
+    const own = act && visit?.p.id !== act ? world.byId.get(act)! : undefined
+    const now = own ? own.lit ?? own.when : rig.moment
     const T = world.terrain
     w.light.update(dt, now, T.origin[1] - rig.pose.z / T.mPerLat, T.origin[0] + rig.pose.x / T.mPerLon)
     terrain.tint.value.copy(w.light.tint)
-    if (act) terrain.tint.value.lerp(new THREE.Vector3(1, 1, 1), rig.inside)
+    if (act) terrain.tint.value.lerp(WHITE, 0.8 * rig.near * near.dawn)
     U.uView.value.set(size.width / 2, size.height / 2)
     ribbon.px.value = PHONE ? 8 : 10
     markers.dpr.value = gl.getPixelRatio()
@@ -277,11 +339,15 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     world.places.forEach((p, i) => {
       markers.fade[i] = 1 - ss(0.3, 0.8, splats.formOf(p.id))
     })
+    w.scenery.update(dt, scene as THREE.Scene, camera, rig, origin)
+    markers.fade[world.places.length] = w.scenery.light
     markers.update(origin.x, origin.z, world.route.at(rig.s))
-    splats.update(dt, { fx: rig.pose.x, fz: rig.pose.z, dist: rig.pose.dist, ox: origin.x, oz: origin.z, speed: rig.speed, ground: height, inside: rig.inside, eye: camera.position, tint: w.light.tint, ahead: rig.ahead() })
+    splats.update(dt, { fx: rig.pose.x, fz: rig.pose.z, dist: rig.pose.dist, ox: origin.x, oz: origin.z, speed: rig.speed, ground: height, near: rig.near, full: rig.full, eye: camera.position, tall: Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360), tint: w.light.tint, ahead: rig.ahead() })
+
+    w.finder.update(dt)
 
     if (!get().ready) settle(w)
-    remember(get().mode === 'overview' ? undefined : rig.u)
+    remember(get().mode === 'overview' ? undefined : rig.mark)
 
     // Interface state, only when it visibly changes.
     const here = world.route.at(rig.s)
@@ -292,33 +358,34 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     // Looking steeply down there is only land behind the header.
     const steep = rig.pose.pitch > 0.62 && rig.pose.dist < 60000
     const brightSky = !steep && e > (st.brightSky ? 4 : 6)
-    const stage = visit?.stage ?? here.stage
+    const stage = rig.stage
     if (st.brightSky !== brightSky || st.km !== km || st.stage !== stage || st.zoom !== zoom) set({ brightSky, s: rig.s, km, stage, time: here.time, lat: here.lat, zoom })
     // A new day is announced once, near its start and away from the scans.
     if (st.mode === 'overview') announced = -1
     else if (st.mode === 'path' && !visit && !act && here.stage !== announced) {
       const into = rig.s - world.route.stageStart(here.stage)
       if (into > 9000) announced = here.stage
-      else if (rig.clearance > 1000) set({ title: { stage: (announced = here.stage) } })
+      else if (rig.clearance > 1000 && rig.now.near < 0.02 && !rig.flying) set({ title: { stage: (announced = here.stage) } })
     }
-    if (st.title && (act || st.mode !== 'path' || st.title.stage !== here.stage)) set({ title: undefined })
-    layoutLabels(world, labels.current, rig, splats)
+    if (st.title && (act || rig.now.near > 0.12 || st.mode !== 'path' || st.title.stage !== here.stage)) set({ title: undefined })
+    layoutLabels(world, labels.current, rig)
   })
   return null
 }
 
-export const api: { screen: (p: PlaceNode) => { x: number; y: number } | undefined; visit: (p: PlaceNode) => void } = { screen: () => undefined, visit: () => {} }
+export const api: { screen: (p: PlaceNode, lift?: number) => { x: number; y: number } | undefined; visit: (p: PlaceNode) => void; press: (p: PlaceNode) => void; /** Is Dan here? For whoever cannot point at them. */ ask: (id: string) => boolean } = { screen: () => undefined, visit: () => {}, press: () => {}, ask: () => false }
 let hovered: string | undefined
 /** The last day whose title was shown. */
 let announced = -1
 
 const begun = { current: 0, towns: false, calm: 0 }
 /** Before the walk can start: is the first stretch in place, and has the picture come to rest? */
-function settle({ rig, terrain, splats }: { rig: Rig; terrain: Terrain; splats: Splats }) {
+function settle({ rig, terrain, towns }: { rig: Rig; terrain: Terrain; towns: Towns }) {
   const at = rig.landing() ?? rig.pose
   const id = rig.ahead()
   const scan = !id || get().failed[id] || get().loading[id] === 1 ? 1 : (get().loading[id] ?? 0)
-  const done = 0.6 + 0.4 * (0.5 * terrain.laid(at.x, at.z) + 0.35 * scan + 0.15 * +begun.towns)
+  const done = 0.6 + 0.4 * (0.5 * terrain.laid(at.x, at.z) + 0.35 * scan + 0.15 * (!begun.towns ? 0 : get().mode === 'overview' ? 1 : towns.laid(at.x, at.z)))
+  // Whoever arrives by a link lands in a town that stands; from the whole route it grows on the way down.
   // On a slow connection the rest comes on the way, sooner so if somebody is waiting.
   const all = done > 0.999 || performance.now() - begun.current > (get().waiting ? 2500 : 6000)
   begun.calm = all ? begun.calm + 1 : 0
@@ -326,16 +393,17 @@ function settle({ rig, terrain, splats }: { rig: Rig; terrain: Terrain; splats: 
   if (begun.calm > 3) rig.steady()
 }
 
-/** Names appear only for the few places that matter right now. */
-function layoutLabels(world: World, root: HTMLDivElement | null, rig: Rig, splats: Splats) {
+/** Names appear only on the way, not beside a scan, whose name is in the corner, and only for the few places that matter right now. */
+function layoutLabels(world: World, root: HTMLDivElement | null, rig: Rig) {
   if (!root) return
   const kids = root.children as HTMLCollectionOf<HTMLButtonElement>
   const show: { p: PlaceNode; x: number; y: number; d: number }[] = []
-  if (get().mode !== 'place' && rig.inside < 0.2) {
+  // The title of a new day has the picture for itself.
+  if (get().mode !== 'place' && !get().title) {
     for (const p of world.places) {
-      const hov = p.id === hovered
+      const hov = p.id === hovered && !(rig.near > 0.6 && p.id === get().active)
       const d = Math.hypot(p.x - rig.pose.x, p.z - rig.pose.z)
-      if (!hov && (rig.pose.dist > 16000 || !p.assets.length || d > 600 + rig.pose.dist * 0.9)) continue
+      if (!hov && (rig.pose.dist > 16000 || !p.assets.length || rig.near > 0.6 || d > 600 + rig.pose.dist * 0.9)) continue
       const q = api.screen(p)
       if (q && !(q.x < 380 && q.y > innerHeight - (innerWidth < 700 ? 300 : 270))) show.push({ p, ...q, d: hov ? -1 : d })
     }
@@ -350,8 +418,7 @@ function layoutLabels(world: World, root: HTMLDivElement | null, rig: Rig, splat
     const el = kids[n++]
     const { loading } = get()
     const pct = loading[s.p.id]
-    const formed = splats.formOf(s.p.id) > 0.3
-    const note = !s.p.assets.length ? 'from the air, not ready yet' : pct !== undefined && pct < 1 ? 'gathering…' : formed ? 'step inside' : ''
+    const note = !s.p.assets.length ? 'from the air, not ready yet' : pct !== undefined && pct < 1 ? 'gathering…' : ''
     if (el.dataset.id !== s.p.id || el.dataset.note !== note) {
       el.dataset.id = s.p.id
       el.dataset.note = note

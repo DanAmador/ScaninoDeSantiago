@@ -1,0 +1,24 @@
+/* The group "Clean up", and what waits for a press on the picture. */
+.cleaning { display: grid; gap: 10px; margin-bottom: 8px; }
+.forms { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.studio .forms button { display: grid; justify-items: center; gap: 4px; padding: 10px 4px 8px; min-height: 64px; font-size: 15px; }
+.studio .forms button[aria-pressed='true'] { background: var(--amber); border-color: var(--amber); color: #2a1a10; }
+.forms svg, .arming svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.cleaning .said:empty { display: none; }
+.cleaning .sum { padding: 10px 14px; border-radius: 12px; background: #ffffff0c; color: #c9c4bf; font-variant-numeric: tabular-nums; }
+.cleaning .sum b { color: #fff; font-weight: 500; }
+.stack .choice { display: grid; }
+.stack .choice button { min-height: 44px; }
+.seen { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cleaning, .stack, .seen { min-width: 0; }
+.pair.three { grid-template-columns: 1fr 1fr 1fr; }
+.arming { position: absolute; left: 50%; top: 74px; translate: -50% 0; z-index: 7; pointer-events: auto; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100% - 24px); padding: 6px 6px 6px 16px; border-radius: 14px; background: var(--amber); color: #2a1a10; box-shadow: 0 2px 14px #0007; font-size: 17px; }
+.studio .arming button { border: 0; background: #2a1a10; color: #fff; min-height: 44px; }
+body.pressing canvas { cursor: crosshair !important; }
+@media (max-width: 800px) { .arming { top: 62px; font-size: 16px; } }
+/* What lies over the picture lets the press through. */
+body.pressing .hands { opacity: .35; }
+body.pressing .hands * { pointer-events: none !important; }
+/* Room for the bar with "Save". */
+.line { scroll-margin: 12px 0 120px; }
+.studio .line .seen .choice { display: flex; flex-direction: row; flex: none; }

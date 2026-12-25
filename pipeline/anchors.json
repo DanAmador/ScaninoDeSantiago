@@ -1647,5 +1647,1523 @@
     ]
    }
   }
+ },
+ "drones": {
+  "drone-0001": {
+   "by": "map",
+   "about": [
+    -8.6116161,
+    41.1427724
+   ],
+   "turn": -0.36,
+   "shift": [
+    0.54,
+    -0.12
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 67.1,
+   "land": 116.01,
+   "landSpread": 5.9,
+   "why": {
+    "lead": 0.68,
+    "agree": 1.0,
+    "loose": 0.41,
+    "best": [
+     -0.36,
+     0.54,
+     -0.12
+    ],
+    "from": [
+     "building",
+     "road",
+     "path",
+     "wall"
+    ]
+   }
+  },
+  "drone-0008": {
+   "by": "gps",
+   "about": [
+    -8.7156225,
+    41.2034463
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 0.3,
+   "land": 31.74,
+   "landSpread": 1.4,
+   "why": {
+    "lead": 0.3,
+    "agree": 0.42,
+    "loose": 3.03,
+    "best": [
+     -0.27,
+     1.57,
+     -0.74
+    ],
+    "from": [
+     "building",
+     "road",
+     "path",
+     "water"
+    ]
+   }
+  },
+  "drone-0009": {
+   "by": "gps",
+   "about": [
+    -8.72971,
+    41.2803483
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 6.4,
+   "land": 28.95,
+   "landSpread": 2.7,
+   "why": {
+    "lead": 0.05,
+    "agree": 0.0,
+    "loose": 19.32,
+    "best": [
+     -1.88,
+     -16.5,
+     5.5
+    ],
+    "from": [
+     "path",
+     "water"
+    ]
+   }
+  },
+  "drone-0015": {
+   "by": "gps",
+   "about": [
+    -8.7386048,
+    41.3209227
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    -1.89,
+    -0.48
+   ],
+   "within": 4.6,
+   "height": 4.7,
+   "land": 23.93,
+   "landSpread": 1.0,
+   "why": {
+    "lead": 0.05,
+    "agree": 0.21,
+    "loose": 4.49,
+    "best": [
+     0.03,
+     0.51,
+     -2.81
+    ],
+    "from": [
+     "path"
+    ]
+   }
+  },
+  "drone-0022": {
+   "by": "map",
+   "about": [
+    -8.7407014,
+    41.3518466
+   ],
+   "turn": 0.05,
+   "shift": [
+    -0.06,
+    0.76
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 5.8,
+   "land": 43.96,
+   "landSpread": 1.1,
+   "why": {
+    "lead": 0.43,
+    "agree": 1.0,
+    "loose": 0.38,
+    "best": [
+     0.05,
+     -0.06,
+     0.76
+    ],
+    "from": [
+     "building",
+     "road",
+     "path",
+     "water",
+     "wall"
+    ]
+   }
+  },
+  "drone-0025": {
+   "by": "gps",
+   "about": [
+    -8.7836572,
+    41.4106483
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    -1.31,
+    -2.21
+   ],
+   "within": 4.6,
+   "height": 4.4,
+   "land": 13.82,
+   "landSpread": 0.2,
+   "why": {
+    "lead": 0.12,
+    "agree": 0.17,
+    "loose": 11.3,
+    "best": [
+     0.83,
+     -1.58,
+     -2.11
+    ],
+    "from": [
+     "path"
+    ]
+   }
+  },
+  "drone-0027": {
+   "by": "gps",
+   "about": [
+    -8.7821278,
+    41.4351586
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 2.2,
+   "land": 21.81,
+   "landSpread": 4.7,
+   "why": {
+    "lead": 0.23,
+    "agree": 0.38,
+    "loose": 4.27,
+    "best": [
+     0.78,
+     1.45,
+     3.46
+    ],
+    "from": [
+     "road",
+     "path"
+    ]
+   }
+  },
+  "drone-0030": {
+   "by": "gps",
+   "about": [
+    -8.7813814,
+    41.4365169
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 6.9,
+   "land": 16.13,
+   "landSpread": 0.3,
+   "why": {
+    "lead": 0.24,
+    "agree": 0.75,
+    "loose": 0.93,
+    "best": [
+     -0.59,
+     0.38,
+     -2.29
+    ],
+    "from": [
+     "path"
+    ]
+   }
+  },
+  "drone-0032": {
+   "by": "gps",
+   "about": [
+    -8.7820223,
+    41.4876121
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    -0.54,
+    -1.76
+   ],
+   "within": 4.6,
+   "height": 4.6,
+   "land": 28.76,
+   "landSpread": 1.4,
+   "why": {
+    "lead": 0.33,
+    "agree": 0.38,
+    "loose": 6.36,
+    "best": [
+     0.17,
+     -1.46,
+     -2.65
+    ],
+    "from": [
+     "road",
+     "path",
+     "water"
+    ]
+   }
+  },
+  "drone-0037": {
+   "by": "gps",
+   "about": [
+    -8.7658847,
+    41.5072532
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 3.1,
+   "land": 36.13,
+   "landSpread": 0.3,
+   "why": {
+    "lead": 0.12,
+    "agree": 0.67,
+    "loose": 1.38,
+    "best": [
+     -0.08,
+     -2.71,
+     2.34
+    ],
+    "from": [
+     "road"
+    ]
+   }
+  },
+  "drone-0038": {
+   "by": "map",
+   "about": [
+    -8.776203,
+    41.5305653
+   ],
+   "turn": -1.0,
+   "shift": [
+    -1.72,
+    -0.47
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 2.0,
+   "height": 7.3,
+   "land": 22.34,
+   "landSpread": 0.8,
+   "why": {
+    "lead": 0.37,
+    "agree": 0.75,
+    "loose": 0.98,
+    "best": [
+     -1.34,
+     -1.72,
+     -0.47
+    ],
+    "from": [
+     "building",
+     "road"
+    ]
+   }
+  },
+  "drone-0041": {
+   "by": "map",
+   "about": [
+    -8.7826207,
+    41.5887701
+   ],
+   "turn": -0.01,
+   "shift": [
+    -3.45,
+    -11.52
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.2,
+   "height": 36.3,
+   "land": 70.28,
+   "landSpread": 1.2,
+   "why": {
+    "lead": 0.61,
+    "agree": 0.96,
+    "loose": 0.59,
+    "best": [
+     -0.01,
+     -3.45,
+     -11.52
+    ],
+    "from": [
+     "building",
+     "road"
+    ]
+   }
+  },
+  "drone-0050": {
+   "by": "gps",
+   "about": [
+    -8.7872682,
+    41.6127725
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 31.0,
+   "land": 39.36,
+   "landSpread": 0.2,
+   "why": {
+    "lead": 0.08,
+    "agree": 0.0,
+    "loose": 6.81,
+    "best": [
+     1.16,
+     4.39,
+     4.98
+    ],
+    "from": [
+     "water"
+    ]
+   }
+  },
+  "drone-0052": {
+   "by": "gps",
+   "about": [
+    -8.7988701,
+    41.6667868
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    -1.01,
+    0.74
+   ],
+   "within": 4.6,
+   "height": 38.8,
+   "land": 95.33,
+   "landSpread": 0.5,
+   "why": {
+    "lead": 0.19,
+    "agree": 0.38,
+    "loose": 4.3,
+    "best": [
+     1.54,
+     -0.1,
+     1.49
+    ],
+    "from": [
+     "road"
+    ]
+   }
+  },
+  "drone-0053": {
+   "by": "map",
+   "about": [
+    -8.874356,
+    41.7483393
+   ],
+   "turn": 0.02,
+   "shift": [
+    0.53,
+    -4.17
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.2,
+   "height": 34.1,
+   "land": 71.09,
+   "landSpread": 2.6,
+   "why": {
+    "lead": 0.62,
+    "agree": 1.0,
+    "loose": 0.57,
+    "best": [
+     0.02,
+     0.53,
+     -4.17
+    ],
+    "from": [
+     "building",
+     "road"
+    ]
+   }
+  },
+  "drone-0055": {
+   "by": "gps",
+   "about": [
+    -8.8623106,
+    41.7527674
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 54.4,
+   "land": 58.4,
+   "landSpread": 1.3,
+   "why": {
+    "lead": 0.1,
+    "agree": 0.5,
+    "loose": 2.93,
+    "best": [
+     0.06,
+     2.88,
+     -2.37
+    ],
+    "from": [
+     "building",
+     "road"
+    ]
+   }
+  },
+  "drone-0057": {
+   "by": "gps",
+   "about": [
+    -8.8679537,
+    41.8155151
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.0,
+   "height": 2.5,
+   "land": 43.72,
+   "landSpread": 1.2,
+   "why": {
+    "lead": 0.36,
+    "agree": 0.67,
+    "loose": 2.12,
+    "best": [
+     -0.34,
+     3.97,
+     1.33
+    ],
+    "from": [
+     "building",
+     "road",
+     "path",
+     "water"
+    ]
+   }
+  },
+  "drone-0059": {
+   "by": "map",
+   "about": [
+    -8.8531923,
+    41.8595976
+   ],
+   "turn": -0.04,
+   "shift": [
+    0.02,
+    -3.9
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.0,
+   "height": 13.5,
+   "land": 38.37,
+   "landSpread": 2.5,
+   "why": {
+    "lead": 0.49,
+    "agree": 1.0,
+    "loose": 0.31,
+    "best": [
+     -0.04,
+     0.02,
+     -3.9
+    ],
+    "from": [
+     "building",
+     "road",
+     "path"
+    ]
+   }
+  },
+  "drone-0060": {
+   "by": "map",
+   "about": [
+    -8.8387509,
+    41.8761063
+   ],
+   "turn": 0.37,
+   "shift": [
+    1.61,
+    -5.03
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.0,
+   "height": 5.8,
+   "land": 46.94,
+   "landSpread": 0.8,
+   "why": {
+    "lead": 0.71,
+    "agree": 1.0,
+    "loose": 0.28,
+    "best": [
+     0.37,
+     1.61,
+     -5.03
+    ],
+    "from": [
+     "building",
+     "road"
+    ]
+   }
+  },
+  "drone-0062": {
+   "by": "map",
+   "about": [
+    -8.7904753,
+    41.9075574
+   ],
+   "turn": 0,
+   "shift": [
+    1.74,
+    -7.07
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 2.0,
+   "height": 23.7,
+   "land": 61.1,
+   "landSpread": 0.6,
+   "why": {
+    "lead": 0.4,
+    "agree": 0.88,
+    "loose": 1.02,
+    "best": [
+     -0.49,
+     1.74,
+     -7.07
+    ],
+    "from": [
+     "building",
+     "road"
+    ]
+   }
+  },
+  "drone-0063": {
+   "by": "map",
+   "about": [
+    -8.7583846,
+    41.9169267
+   ],
+   "turn": -0.24,
+   "shift": [
+    0.77,
+    -0.88
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 43.6,
+   "land": 79.02,
+   "landSpread": 4.0,
+   "why": {
+    "lead": 0.56,
+    "agree": 1.0,
+    "loose": 0.41,
+    "best": [
+     -0.24,
+     0.77,
+     -0.88
+    ],
+    "from": [
+     "building",
+     "road"
+    ]
+   }
+  },
+  "drone-0065": {
+   "by": "map",
+   "about": [
+    -8.7440951,
+    41.9399631
+   ],
+   "turn": -0.11,
+   "shift": [
+    1.1,
+    -5.57
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.0,
+   "height": 13.7,
+   "land": 49.74,
+   "landSpread": 1.1,
+   "why": {
+    "lead": 0.62,
+    "agree": 1.0,
+    "loose": 0.3,
+    "best": [
+     -0.11,
+     1.1,
+     -5.57
+    ],
+    "from": [
+     "building",
+     "road",
+     "path"
+    ]
+   }
+  },
+  "drone-0069": {
+   "by": "map",
+   "about": [
+    -8.6670201,
+    41.990024
+   ],
+   "turn": -0.1,
+   "shift": [
+    -0.06,
+    -4.5
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 16.4,
+   "land": 50.74,
+   "landSpread": 1.8,
+   "why": {
+    "lead": 0.35,
+    "agree": 1.0,
+    "loose": 0.45,
+    "best": [
+     -0.1,
+     -0.06,
+     -4.5
+    ],
+    "from": [
+     "building",
+     "road"
+    ]
+   }
+  },
+  "drone-0070": {
+   "by": "map",
+   "about": [
+    -8.6459186,
+    42.0274527
+   ],
+   "turn": 0.1,
+   "shift": [
+    -1.51,
+    -3.76
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 73.9,
+   "land": 119.04,
+   "landSpread": 1.9,
+   "why": {
+    "lead": 0.61,
+    "agree": 1.0,
+    "loose": 0.48,
+    "best": [
+     0.1,
+     -1.51,
+     -3.76
+    ],
+    "from": [
+     "road",
+     "path",
+     "wall"
+    ]
+   }
+  },
+  "drone-0071": {
+   "by": "map",
+   "about": [
+    -8.6447244,
+    42.0460456
+   ],
+   "turn": 0.04,
+   "shift": [
+    0.81,
+    -6.39
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 49.5,
+   "land": 92.07,
+   "landSpread": 1.4,
+   "why": {
+    "lead": 0.63,
+    "agree": 1.0,
+    "loose": 0.39,
+    "best": [
+     0.04,
+     0.81,
+     -6.39
+    ],
+    "from": [
+     "building",
+     "road"
+    ]
+   }
+  },
+  "drone-0075": {
+   "by": "gps",
+   "about": [
+    -8.6197821,
+    42.1819472
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 66.8,
+   "land": 103.14,
+   "landSpread": 4.0,
+   "why": {
+    "lead": 0.24,
+    "agree": 0.46,
+    "loose": 3.27,
+    "best": [
+     -0.03,
+     5.51,
+     -2.46
+    ],
+    "from": [
+     "road"
+    ]
+   }
+  },
+  "drone-0077": {
+   "by": "map",
+   "about": [
+    -8.6060281,
+    42.2042381
+   ],
+   "turn": 0.08,
+   "shift": [
+    -2.87,
+    0.06
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.0,
+   "height": 92.0,
+   "land": 131.01,
+   "landSpread": 2.7,
+   "why": {
+    "lead": 0.63,
+    "agree": 1.0,
+    "loose": 0.21,
+    "best": [
+     0.08,
+     -2.87,
+     0.06
+    ],
+    "from": [
+     "building",
+     "road",
+     "path",
+     "wall"
+    ]
+   }
+  },
+  "drone-0078": {
+   "by": "gps",
+   "about": [
+    -8.6052708,
+    42.3230513
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 157.4,
+   "land": 192.88,
+   "landSpread": 5.4,
+   "why": {
+    "lead": 0.0,
+    "agree": 0.17,
+    "loose": 7.59,
+    "best": [
+     2.59,
+     -1.54,
+     5.01
+    ],
+    "from": [
+     "path"
+    ]
+   }
+  },
+  "drone-0080": {
+   "by": "gps",
+   "about": [
+    -8.636209,
+    42.4196418
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 20.2,
+   "land": 56.18,
+   "landSpread": 1.5,
+   "why": {
+    "lead": 0.32,
+    "agree": 0.62,
+    "loose": 0.91,
+    "best": [
+     0.76,
+     -4.1,
+     -3.72
+    ],
+    "from": [
+     "building",
+     "road",
+     "path"
+    ]
+   }
+  },
+  "drone-0083": {
+   "by": "map",
+   "about": [
+    -8.6426821,
+    42.6042665
+   ],
+   "turn": -0.09,
+   "shift": [
+    -1.53,
+    -3.64
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.0,
+   "height": 28.0,
+   "land": 70.56,
+   "landSpread": 2.0,
+   "why": {
+    "lead": 0.73,
+    "agree": 1.0,
+    "loose": 0.23,
+    "best": [
+     -0.09,
+     -1.53,
+     -3.64
+    ],
+    "from": [
+     "building",
+     "road",
+     "path"
+    ]
+   }
+  },
+  "drone-0084": {
+   "by": "map",
+   "about": [
+    -8.6633926,
+    42.7389206
+   ],
+   "turn": 0.16,
+   "shift": [
+    -0.27,
+    -4.89
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 21.2,
+   "land": 93.18,
+   "landSpread": 1.8,
+   "why": {
+    "lead": 0.57,
+    "agree": 1.0,
+    "loose": 0.35,
+    "best": [
+     0.16,
+     -0.27,
+     -4.89
+    ],
+    "from": [
+     "building",
+     "road",
+     "path",
+     "water"
+    ]
+   }
+  },
+  "drone-0086": {
+   "by": "gps",
+   "about": [
+    -8.6301684,
+    42.8864754
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 129.8,
+   "land": 187.42,
+   "landSpread": 1.2,
+   "why": {
+    "lead": 0.32,
+    "agree": 0.88,
+    "loose": 1.54,
+    "best": [
+     -1.11,
+     2.48,
+     -2.84
+    ],
+    "from": [
+     "road"
+    ]
+   }
+  },
+  "drone-0087": {
+   "by": "map",
+   "about": [
+    -8.6951372,
+    42.9056445
+   ],
+   "turn": -0.48,
+   "shift": [
+    -1.42,
+    -2.36
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 149.7,
+   "land": 192.73,
+   "landSpread": 4.3,
+   "why": {
+    "lead": 0.67,
+    "agree": 1.0,
+    "loose": 0.48,
+    "best": [
+     -0.48,
+     -1.42,
+     -2.36
+    ],
+    "from": [
+     "building",
+     "road",
+     "path",
+     "water",
+     "wall"
+    ]
+   }
+  },
+  "drone-0090": {
+   "by": "map",
+   "about": [
+    -8.9616688,
+    42.9624455
+   ],
+   "turn": -0.4,
+   "shift": [
+    -0.15,
+    -4.34
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 467.4,
+   "land": 508.62,
+   "landSpread": 2.0,
+   "why": {
+    "lead": 0.53,
+    "agree": 1.0,
+    "loose": 0.56,
+    "best": [
+     -0.4,
+     -0.15,
+     -4.34
+    ],
+    "from": [
+     "path"
+    ]
+   }
+  },
+  "drone-0091": {
+   "by": "gps",
+   "about": [
+    -9.1769204,
+    42.9614414
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    3.28,
+    4.22
+   ],
+   "within": 4.6,
+   "height": 241.1,
+   "land": 272.5,
+   "landSpread": 0.6,
+   "why": {
+    "lead": 0.18,
+    "agree": 0.25,
+    "loose": 4.02,
+    "best": [
+     1.78,
+     6.9,
+     9.53
+    ],
+    "from": []
+   }
+  },
+  "drone-0092": {
+   "by": "gps",
+   "about": [
+    -9.2720609,
+    42.8824983
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 97.3,
+   "land": 147.42,
+   "landSpread": 14.6,
+   "why": {
+    "lead": 0.05,
+    "agree": 0.38,
+    "loose": 3.04,
+    "best": [
+     0.19,
+     0.89,
+     0.0
+    ],
+    "from": [
+     "building",
+     "road",
+     "path",
+     "wall"
+    ]
+   }
+  },
+  "drone-0094": {
+   "by": "map",
+   "about": [
+    -9.2703165,
+    42.9232446
+   ],
+   "turn": -0.14,
+   "shift": [
+    0.8,
+    -2.76
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.0,
+   "height": 54.0,
+   "land": 111.46,
+   "landSpread": 4.2,
+   "why": {
+    "lead": 0.41,
+    "agree": 1.0,
+    "loose": 0.18,
+    "best": [
+     -0.14,
+     0.8,
+     -2.76
+    ],
+    "from": [
+     "road"
+    ]
+   }
+  },
+  "drone-0095": {
+   "by": "gps",
+   "about": [
+    -9.2573961,
+    43.001565
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.6,
+   "height": 13.3,
+   "land": 78.54,
+   "landSpread": 3.8,
+   "why": {
+    "lead": 0.05,
+    "agree": 0.04,
+    "loose": 6.73,
+    "best": [
+     -1.48,
+     -9.5,
+     8.44
+    ],
+    "from": [
+     "road",
+     "path",
+     "water"
+    ]
+   }
+  },
+  "drone-0097": {
+   "by": "map",
+   "about": [
+    -9.247148,
+    42.9971112
+   ],
+   "turn": -0.08,
+   "shift": [
+    0.95,
+    -1.96
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 5.9,
+   "land": 63.04,
+   "landSpread": 7.4,
+   "why": {
+    "lead": 0.55,
+    "agree": 1.0,
+    "loose": 0.54,
+    "best": [
+     -0.08,
+     0.95,
+     -1.96
+    ],
+    "from": [
+     "building",
+     "road",
+     "water"
+    ]
+   }
+  },
+  "drone-0098": {
+   "by": "map",
+   "about": [
+    -9.2196162,
+    43.111365
+   ],
+   "turn": 0.41,
+   "shift": [
+    0.29,
+    -0.59
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 14.1,
+   "land": 34.41,
+   "landSpread": 5.4,
+   "why": {
+    "lead": 0.52,
+    "agree": 1.0,
+    "loose": 0.46,
+    "best": [
+     0.41,
+     0.29,
+     -0.59
+    ],
+    "from": [
+     "building",
+     "road",
+     "path",
+     "water",
+     "wall"
+    ]
+   }
+  },
+  "drone-0103": {
+   "by": "map",
+   "about": [
+    -8.5366617,
+    42.8766924
+   ],
+   "turn": 0.27,
+   "shift": [
+    1.3,
+    -4.74
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.0,
+   "height": 257.3,
+   "land": 343.74,
+   "landSpread": 3.2,
+   "why": {
+    "lead": 0.61,
+    "agree": 1.0,
+    "loose": 0.25,
+    "best": [
+     0.27,
+     1.3,
+     -4.74
+    ],
+    "from": [
+     "building",
+     "road",
+     "path",
+     "wall"
+    ]
+   }
+  }
+ },
+ "earlier": {
+  "drone-0001": {
+   "by": "map",
+   "about": [
+    -8.6116464,
+    41.142802
+   ],
+   "turn": -0.79,
+   "shift": [
+    2.34,
+    -1.11
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 1.1,
+   "height": 67.0,
+   "land": 114.06,
+   "landSpread": 6.0,
+   "why": {
+    "lead": 0.68,
+    "agree": 1.0,
+    "loose": 0.37,
+    "best": [
+     -0.79,
+     2.34,
+     -1.11
+    ],
+    "from": [
+     "building",
+     "road",
+     "path",
+     "wall"
+    ]
+   }
+  },
+  "drone-0015": {
+   "by": "gps",
+   "about": [
+    -8.7385784,
+    41.3209214
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    -1.45,
+    0.99
+   ],
+   "within": 4.5,
+   "height": 4.7,
+   "land": 22.42,
+   "landSpread": 1.0,
+   "why": {
+    "lead": 0.2,
+    "agree": 0.38,
+    "loose": 4.69,
+    "best": [
+     -0.35,
+     0.01,
+     -3.83
+    ],
+    "from": [
+     "path"
+    ]
+   }
+  },
+  "drone-0062": {
+   "by": "gps",
+   "about": [
+    -8.7904797,
+    41.9075545
+   ],
+   "turn": 0,
+   "shift": [
+    0,
+    0
+   ],
+   "lean": [
+    0.0,
+    0.0
+   ],
+   "within": 4.5,
+   "height": 23.7,
+   "land": 61.07,
+   "landSpread": 0.5,
+   "why": {
+    "lead": 0.4,
+    "agree": 0.5,
+    "loose": 2.3,
+    "best": [
+     -0.32,
+     0.97,
+     -7.13
+    ],
+    "from": [
+     "building",
+     "road"
+    ]
+   }
+  }
  }
 }

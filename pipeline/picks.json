@@ -1,0 +1,11 @@
+{
+ "drone-0103": {
+  "way": "test-3-20k-steps",
+  "why": "Sharpest that still fits the site: longer training, cut to what visitors see, never shrunk.",
+  "reference": ["test-2-3M-splats-20k-steps", "test-4-3M-splats"],
+  "first": ["test-3-20k-steps", "test-12-winners-combined", "test-1-current-recipe", "test-7-trained-at-750k", "full-width"],
+  "names": {
+   "test-12-winners-combined": "Best settings together"
+  }
+ }
+}

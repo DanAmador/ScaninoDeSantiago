@@ -12,9 +12,12 @@
 - `src/world/splats.ts` has the land-to-capture blend, `rig.ts` the camera, `terrain.ts` the land.
 
 - `npm run captures` is the second script above; `npm run check` tests the sun and compares the terrain with Komoot's altitudes.
-- When a capture is replaced (a drone scene trained again), run in this order: `python ../pipeline/build_journey.py`, `python ../pipeline/compress.py --only <place id>`, `npm run captures`. The first one stops with a message while the `.rad` file is still made from the old points.
+- `npm run stills` makes one small picture per scan for the days page. Run it after `npm run captures` when scans were added or replaced; it only makes what is missing or older than its scan. After changes to views or light, run `node scripts/bake-stills.mjs --all` once. Needs Chrome.
+- `node scripts/bake-opening.mjs <address>` takes the still picture shown while the world loads. Run it when the look of the whole route changes.
+- `python ../pipeline/bake_palette.py` measures the colours and mist of each stop for `public/data/palette.json`. Run it after `build_journey.py` when places are added.
+- When a capture is replaced (a drone scene trained again), run in this order: `python ../pipeline/build_journey.py`, `python ../pipeline/compress.py --only <place id>`, `npm run captures`, `npm run stills`. The first one stops with a message while the `.rad` file is still made from the old points.
 - Where the camera stands in a capture is `view` in `journey.json`; set it by hand in `../pipeline/overrides.json`. `view.portrait` holds what differs on upright phone screens.
-- Splats outside the repository: put `SPLAT_DIRS=<footage>/_work/splats;<footage>/_work/web/splats` in `site/.env.local` (git-ignored). Dev server, preview and `captures` look in `../public/splats` first, then there.
+- Splats outside the repository: put `SPLAT_DIRS=<footage>/_work/prep/splats;<footage>/_work/splats;<footage>/_work/web/splats` in `site/.env.local` (git-ignored). Dev server, preview and `captures` look in `../public/splats` first, then there, in that order.
 - Captures with a `transform` are drawn at true size and position. `captures` also writes `public/data/patches/<place>.bin` for them: ground height, colour and cover every 4 m, which joins the land to the capture. **Run it after a new drone place appears in journey.json**, or that place will lack its blended edge.
 - `src/world/sun.ts` is the real sun (NOAA). `light.ts` holds the colours for each sun height.
 - `src/world/towns.ts` draws `public/data/towns.json` and `towns/*.bin` (made by `pipeline/bake_towns.py`, © OpenStreetMap contributors, ODbL). Without those files the site simply has no towns.

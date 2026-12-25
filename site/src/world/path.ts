@@ -1,21 +1,25 @@
 import * as THREE from 'three'
 import type { PlaceNode, Route } from '../journey'
 import type { Box, Terrain } from './terrain'
+import { REDUCED_MOTION } from '../config'
 import { GLSL, U } from './shared'
+import { STEP, calm } from './way'
 
 /** Alpha 0 adds light, alpha 1 covers; the shaders slide between the two with daylight. */
 const PREMULTIPLIED = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const
 
+/** Half the width in metres of the band that carries the trodden path. */
+const WIDE = '2.6'
 const vert = /* glsl */ `
 ${GLSL}
 attribute float aH, aS, aSide;
 attribute vec2 aPrev, aNext;
 uniform float uPx;
-varying float vU, vS, vFog, vNear;
+varying float vU, vS, vFog, vNear, vReal, vDeep;
 varying vec2 vXZ;
 vec4 view(vec2 xz, float h) {
   vec4 w = modelMatrix * vec4(xz.x, 0.0, xz.y, 1.0);
-  w.y = settle(h, w.xz) * uExag + 2.0 + uDist * 0.0015;
+  w.y = h * uExag + mix(0.12, 2.0, smoothstep(60.0, 900.0, uDist)) + uDist * 0.0015;
   return viewMatrix * w;
 }
 void main() {
@@ -31,7 +35,13 @@ void main() {
   v.xyz *= 0.985;
   cv = projectionMatrix * v;
   float px = uPx * clamp(uDist / max(depth, 1.0), 0.45, 1.7);
-  cv.xy += vec2(-dir.y, dir.x) * aSide * px / uView * cv.w;
+  // Near by it has the width of a real path and lies flat on the land.
+  vReal = smoothstep(4.0, 14.0, projectionMatrix[1][1] * uView.y / max(depth, 1.0)) * (1.0 - smoothstep(300.0, 900.0, uDist));
+  vDeep = depth;
+  vec2 way = normalize(aNext - aPrev + 1e-5);
+  vec4 bank = view(position.xz + vec2(-way.y, way.x) * aSide * ${WIDE}, aH);
+  bank.xyz *= 0.985;
+  cv = mix(cv + vec4(vec2(-dir.y, dir.x) * aSide * px / uView * cv.w, 0.0, 0.0), projectionMatrix * bank, vReal);
   vXZ = (modelMatrix * vec4(position.x, 0.0, position.z, 1.0)).xz;
   vU = aSide;
   vS = aS;
@@ -43,8 +53,30 @@ const frag = /* glsl */ `
 precision highp float;
 ${GLSL}
 uniform float uGhost;
-varying float vU, vS, vFog, vNear;
+float grain(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+varying float vU, vS, vFog, vNear, vReal, vDeep;
 varying vec2 vXZ;
+// Underfoot it is earth, trodden pale in the middle and ragged at the edges, with a light that runs ahead of the walker.
+vec4 trodden() {
+  vec2 g = vec2(vS, vU * ${WIDE});
+  float n = grain(g * 2.6) * 0.5 + grain(g * 0.8 + 7.0) * 0.5;
+  float u = vU + 0.07 * sin(vS * 0.21) + 0.045 * sin(vS * 0.53 + 1.0);
+  float body = 1.0 - smoothstep(0.34, 0.72, abs(u) + (n - 0.5) * 0.42);
+  float worn = exp(-pow(u / 0.26, 2.0)) * (0.7 + 0.5 * n);
+  float day = max(uSun.y, 0.0) * smoothstep(-0.02, 0.05, uSun.y);
+  vec3 earth = mix(vec3(0.375, 0.325, 0.250), vec3(0.560, 0.500, 0.405), worn) * uLook[2] * (0.86 + 0.28 * n) * (skyFill() + day * sunLight());
+  float to = vS - uProgress;
+  float bead = exp(-pow((fract(vS / 9.0 - uTime * ${REDUCED_MOTION ? '0.0' : '0.16'}) - 0.5) * 9.0 / 1.3, 2.0) - vU * vU * 11.0);
+  float lead = smoothstep(1.5, 10.0, to) * exp(-max(to, 0.0) / 70.0);
+  vec3 light = vec3(1.0, 0.66, 0.30) * lead * (exp(-vU * vU * 7.0) * mix(0.42, 0.09, uDay) + bead * mix(0.75, 0.24, uDay));
+  float seen = 1.0 - haze(vDeep, 0.0);
+  float vis = 1.0 - uRoom;
+  return vec4((mix(uAir[1], earth, seen) * body * 0.92 + light * mix(0.35, 1.0, seen)) * vis, body * 0.92 * vis);
+}
 void main() {
   float core = exp(-vU * vU * 42.0), glow = exp(-vU * vU * 4.5) - 0.011;
   float walked = 1.0 - smoothstep(-60.0, 60.0, vS - uProgress);
@@ -52,19 +84,19 @@ void main() {
   vec3 warm = vec3(1.0, 0.62, 0.28);
   vec3 c = mix(vec3(0.90, 0.56, 0.40) * 0.60, warm, walked) * (core * 0.72 + glow * 0.24);
   c += vec3(1.0, 0.85, 0.62) * core * (0.12 * walked + 0.5 * head) + warm * glow * head * 0.3;
-  float show = (1.0 - vFog * 0.75) * uGhost * vNear * (1.0 - uInside);
-  // The line runs on under a scan, whose own ground then carries it. It lets go only where the land does;
-  // the faint pass that shows through hills would show through the scan as well.
-  for (int k = 0; k < SLOTS; k++) {
-    float away = max(uPlaceGone[k] * step(0.001, uPlace[k].w), uGhost < 0.5 ? uPlace[k].w : 0.0);
-    show *= 1.0 - away * (1.0 - smoothstep(0.7, 1.3, length(vXZ - uPlace[k].xy) / uPlace[k].z));
-  }
+  float show = (1.0 - vFog * 0.75) * uGhost * vNear * (1.0 - uRoom);
+  // The line runs on under a scan, whose own ground then carries it. The faint pass that shows through hills would show
+  // through the scan as well.
+  if (uGhost < 0.5) for (int k = 0; k < SLOTS; k++) show *= 1.0 - uPlace[k].w * (1.0 - smoothstep(0.7, 1.3, length(vXZ - uPlace[k].xy) / uPlace[k].z));
   // Light adds itself to a dark land. By day it becomes a painted line with a soft bright edge.
   float line = exp(-vU * vU * 26.0), edge = exp(-vU * vU * 7.0) - 0.001;
   vec3 paint = mix(vec3(0.97, 0.86, 0.70), mix(vec3(0.90, 0.47, 0.22), vec3(0.83, 0.27, 0.09), walked), line);
   paint = mix(paint, vec3(1.0, 0.93, 0.78), head * line * 0.8);
   float cover = max(line, edge * 0.62) * uDay;
   gl_FragColor = vec4(mix(c, paint * cover, uDay) * show, cover * show);
+  // What shows through hills from far off would only be in the way on foot.
+  if (vReal > 0.0) gl_FragColor = mix(gl_FragColor, uGhost < 0.5 ? vec4(0.0) : trodden(), vReal);
+  if (uGhost < 0.5) gl_FragColor *= smoothstep(300.0, 900.0, uDist);
 }`
 
 /** Resamples a stretch of the line at even steps, averaging away wiggles smaller than a step. */
@@ -77,20 +109,9 @@ function thin(route: Route, from: number, to: number, step: number) {
   const s: number[] = []
   for (let i = 0; i < n; i++) {
     const c = a + ((b - a) * i) / (n - 1)
-    let sx = 0
-    let sz = 0
-    let sw = 0
-    for (let j = -4; j <= 4; j++) {
-      const q = c + (j / 4) * step
-      if (q < a || q > b) continue
-      const p = route.at(q)
-      const w = 5 - Math.abs(j)
-      sx += p.x * w
-      sz += p.z * w
-      sw += w
-    }
-    x.push(i ? (i === n - 1 ? route.x[to - 1] : sx / sw) : route.x[from])
-    z.push(i ? (i === n - 1 ? route.z[to - 1] : sz / sw) : route.z[from])
+    const [mx, mz] = calm(route, c, step, a, b)
+    x.push(i ? (i === n - 1 ? route.x[to - 1] : mx) : route.x[from])
+    z.push(i ? (i === n - 1 ? route.z[to - 1] : mz) : route.z[from])
     s.push(c)
   }
   return { x, z, s }
@@ -122,7 +143,7 @@ export class PathRibbon {
     for (let level = 0; level < 3; level++) for (let k = 0; k < route.first.length; k++) {
       const from = route.first[k]
       const to = k + 1 < route.first.length ? route.first[k + 1] + 1 : route.x.length
-      const line = thin(route, from, to, [20, 90, 900][level])
+      const line = thin(route, from, to, [STEP, 90, 900][level])
       const n = line.x.length
       const cx = line.x[0]
       const cz = line.z[0]
@@ -204,12 +225,12 @@ void main() {
   vec4 w = modelMatrix * vec4(position.x, 0.0, position.z, 1.0);
   float high = smoothstep(20000.0, 90000.0, uDist);
   float lift = (aKind > 1.5 ? 0.004 : (aKind > 0.5 ? 0.030 : 0.012)) * (1.0 - high * 0.88);
-  w.y = settle(aH, w.xz) * uExag + uDist * lift * aTop;
+  w.y = aH * uExag + uDist * lift * aTop;
   vec4 v = viewMatrix * w;
   float d = length(v.xyz);
   vKind = aKind;
   vTop = aTop;
-  vFade = aFade * (1.0 - haze(d, 400.0) * 0.8) * (1.0 - uInside) * smoothstep(uDist * 0.03, uDist * 0.2, d) * mix(1.0, 0.35, smoothstep(uDist * 2.5, uDist * 9.0, d));
+  vFade = aFade * (1.0 - haze(d, 400.0) * 0.8) * (1.0 - uRoom) * smoothstep(uDist * 0.03, uDist * 0.2, d) * mix(1.0, 0.35, smoothstep(uDist * 2.5, uDist * 9.0, d));
   v.xyz *= 0.98;
   gl_Position = projectionMatrix * v;
   float far_ = 1.0 - 0.5 * smoothstep(30000.0, 250000.0, uDist);
@@ -246,6 +267,7 @@ export class Markers {
   private pts: THREE.BufferGeometry
   private lines: THREE.BufferGeometry
   readonly dpr = { value: 1 }
+  /** One for each place, and the last for the walker. */
   fade: Float32Array
 
   constructor(private places: PlaceNode[], private terrain: Terrain) {
@@ -336,9 +358,9 @@ export function makeSky() {
           vec3 c = sky(d);
           vec2 g = vec2(atan(d.z, d.x) * 160.0, d.y * 170.0);
           float r = hash12(floor(g) + 11.0);
-          float disc = smoothstep(0.99985, 0.99994, dot(d, uSun));
+          float disc = smoothstep(0.99985, 0.99994, dot(d, uSun)) * (1.0 - uRoom);
           c = mix(c, min(uAir[7] * 0.55 + 0.35, vec3(1.0)), disc * smoothstep(-0.012, 0.0, d.y));
-          float star = step(0.985, r) * smoothstep(0.28, 0.0, length(fract(g) - 0.5));
+          float star = step(0.985, r) * smoothstep(0.28, 0.0, length(fract(g) - 0.5)) * (1.0 - uRoom);
           c += vec3(0.8, 0.85, 1.0) * star * smoothstep(0.25, 0.75, d.y) * smoothstep(-0.05, -0.20, uSun.y) * (0.35 + 0.25 * sin(uTime + r * 900.0));
           gl_FragColor = vec4(c + (hash12(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
         }`,

@@ -1,7 +1,8 @@
 import * as THREE from 'three'
-import { REDUCED_MOTION } from '../config'
+import { DATA_BASE, REDUCED_MOTION } from '../config'
+import { file } from '../net'
 import { type Sun, sunAt, sunVector } from './sun'
-import { U } from './shared'
+import { U, near } from './shared'
 
 type C = [number, number, number]
 /** The look of the air at a given height of the sun. Position is real, colour is a painter's choice. */
@@ -26,6 +27,17 @@ const KEYS: [number, Air][] = [
   [20, { horizonSun: [0.96, 0.92, 0.84], horizonFar: [0.78, 0.83, 0.87], bandSun: [0.74, 0.82, 0.89], bandFar: [0.58, 0.72, 0.86], zenith: [0.3, 0.48, 0.73], below: [0.64, 0.7, 0.75], deep: [0.4, 0.49, 0.58], sun: [1.75, 1.42, 1.05], ambient: [0.58, 0.67, 0.84], tint: [0.98, 0.95, 0.91] }],
   [50, { horizonSun: [0.89, 0.92, 0.92], horizonFar: [0.81, 0.88, 0.92], bandSun: [0.66, 0.79, 0.91], bandFar: [0.57, 0.73, 0.89], zenith: [0.26, 0.46, 0.74], below: [0.67, 0.745, 0.79], deep: [0.44, 0.545, 0.635], sun: [1.35, 1.2, 0.98], ambient: [0.56, 0.65, 0.79], tint: [0.99, 0.98, 0.96] }],
 ]
+/** Measured from the scans by pipeline/bake_palette.py */
+interface Palette {
+  mean: number[]
+  /** lat, lon, trust, mist, then five colours */
+  stops: number[][]
+}
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+const grey = (v: THREE.Vector3) => v.x * 0.3 + v.y * 0.55 + v.z * 0.15
 const FIELDS = Object.keys(KEYS[0][1]) as (keyof Air)[]
 
 export class Light {
@@ -37,6 +49,14 @@ export class Light {
   private hours = 0
   private lat = 42
   private lon = -8.7
+  private palette?: Palette
+  /** 1 where the scans were made in mist. */
+  mist = 0
+
+  constructor() {
+    // Extra: without it the land simply keeps its plain colours.
+    void file(DATA_BASE + 'palette.json').then((b) => (this.palette = JSON.parse(new TextDecoder().decode(b)))).catch(() => {})
+  }
 
   /** Follows a wanted moment. Hours turn the short way in the right direction, so changing stage
    *  runs through one evening, night and dawn instead of jumping or spinning through many days. */
@@ -64,7 +84,70 @@ export class Light {
     this.lat += (lat - this.lat) * k
     this.lon += (lon - this.lon) * k
     this.sun = sunAt(this.date, ((this.hours % 24) + 24) % 24, this.lat, this.lon)
+    this.look()
     this.apply()
+  }
+
+  /** The colours of the scans around here, running into each other along the way. */
+  private look() {
+    const p = this.palette
+    if (!p) return
+    const look = U.uLook.value
+    // From high up the land has one look, that of the whole walk.
+    let sum = 0.12 + 20 * smooth(15000, 60000, U.uDist.value)
+    for (let k = 0; k < 5; k++) look[k].set(p.mean[k * 3], p.mean[k * 3 + 1], p.mean[k * 3 + 2]).multiplyScalar(sum)
+    this.mist = 0
+    for (const q of p.stops) {
+      const y = (q[0] - this.lat) * 111.1
+      const x = (q[1] - this.lon) * 82.5
+      const d2 = x * x + y * y
+      if (d2 > 400) continue
+      const w = q[2] * Math.exp(-d2 / 32)
+      sum += w
+      for (let k = 0; k < 5; k++) {
+        look[k].x += q[4 + k * 3] * w
+        look[k].y += q[5 + k * 3] * w
+        look[k].z += q[6 + k * 3] * w
+      }
+      // Mist hangs over a place, not over a day's walk.
+      this.mist = Math.max(this.mist, q[3] * (1 - smooth(0.7, 2.6, Math.sqrt(d2))))
+    }
+    for (const v of look) v.divideScalar(sum)
+    look[2].lerp(near.ground, 0.7 * near.scan)
+    near.mist = this.mist *= 1 - smooth(5000, 14000, U.uDist.value)
+  }
+
+  /** What the photographs saw and the sun alone cannot know: mist, and that a camera brightens a dawn. */
+  private weather() {
+    const air = U.uAir.value
+    const [sun, fill] = [air[7], air[8]]
+    const m = this.mist
+    if (m > 0.001) {
+      const veil = (grey(air[1]) + grey(air[0])) / 2
+      for (let k = 0; k < 7; k++) {
+        const g = grey(air[k])
+        const to = (g + (veil - g) * 0.75) * (k > 4 ? 0.94 : 1)
+        air[k].lerp(new THREE.Vector3(to * 0.985, to, to * 1.015), 0.85 * m)
+      }
+      const lost = grey(sun) * 0.3
+      fill.multiplyScalar(1 - 0.8 * m).addScalar(0.8 * m * (grey(fill) * 1.06 + lost))
+      sun.multiplyScalar(1 - 0.78 * m)
+      U.uFog.value += (0.5 / Math.max(U.uDist.value, 240) - U.uFog.value) * m
+    }
+    // On foot the ground fills the picture: a bright morning haze instead of the view from above.
+    fill.multiplyScalar(1 + 0.45 * near.walk)
+    // A night stays a night: only from dawn on does the land come to meet the photograph.
+    const dawn = smooth(-9, -1, this.sun.elevation)
+    near.dawn = 0.45 + 0.55 * dawn
+    const n = near.scan * dawn
+    if (n > 0.001) {
+      const low = n * (1 - this.day)
+      // Little sun and an even, neutral light, as in a picture taken before sunrise.
+      sun.multiplyScalar(1 - 0.6 * low)
+      fill.lerp(new THREE.Vector3(0.79, 0.8, 0.815), 0.9 * low)
+      for (let k = 0; k < 7; k++) air[k].lerp(new THREE.Vector3().setScalar(grey(air[k]) * (1 + 0.15 * low)), 0.7 * low)
+      this.day += (1 - this.day) * 0.92 * n
+    }
   }
 
   private apply() {
@@ -81,6 +164,7 @@ export class Light {
     })
     this.day = Math.min(1, Math.max(0, (e + 3) / 17))
     this.day = this.day * this.day * (3 - 2 * this.day)
+    this.weather()
     U.uDay.value = this.day
     U.uSun.value.set(...sunVector(this.sun))
   }

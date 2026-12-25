@@ -6,10 +6,13 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/check-public.mjs",
+    "build:studio": "vite build --config vite.studio.config.ts",
+    "postbuild:studio": "node scripts/check-public.mjs --studio",
     "preview": "vite preview",
     "terrain": "node scripts/bake-terrain.mjs",
     "captures": "node scripts/bake-splat-info.mjs",
+    "stills": "node scripts/bake-stills.mjs",
     "check": "node scripts/check-sun.mjs && node scripts/check-terrain.mjs",
     "build:pages": "npm run build && node scripts/pages.mjs"
   },
@@ -21,7 +24,7 @@
     "@sparkjsdev/spark": "^2.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "three": "^0.180.0",
+    "three": "^0.188.0",
     "zustand": "^5.1.1"
   },
   "devDependencies": {
@@ -29,7 +32,7 @@
     "@types/node": "^18.19.130",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@types/three": "^0.180.0",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^4.7.0",
     "playwright-core": "^1.48.2",
     "pngjs": "^7.0.0",

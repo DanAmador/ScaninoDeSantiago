@@ -23,12 +23,14 @@
       #still { position: fixed; inset: 0; z-index: 1; pointer-events: none; background: #161d30 url(/data/opening-wide.webp) center / cover; transition: opacity 0.4s, visibility 0s 0.4s; }
       #still.plain, #still.lost { background: #161d30; }
       #still.gone { opacity: 0; visibility: hidden; }
-      #still + #root > main { position: relative; z-index: 2; }
+      #still ~ #root > main { position: relative; z-index: 2; }
       @media (max-aspect-ratio: 4/5) { #still { background-image: url(/data/opening-tall.webp); } }
     </style>
   </head>
   <body>
     <div id="still"></div>
+    <!-- A link to one stop does not show the whole route first. -->
+    <script>if (location.hash.length > 1) document.getElementById('still').className = 'plain'</script>
     <div id="root">
       <!-- Shown until the walk has loaded, and read by search engines. App in main.tsx keeps it up while loading. -->
       <main class="overview">

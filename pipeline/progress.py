@@ -7,13 +7,17 @@ splats can be looked at and commented on at /view, or in the real site at /camin
 folder. All it writes: the comments (<footage>/_work/prep/comments.json), how each place is shown (scenes.json here,
 see docs/scene-settings.md) and the measured ground of the splats (<footage>/_work/cache/ground, can be deleted at any time).
 Answers this computer and the home network only.
+
+While a night run exists (<footage>/_work/night/state.json, written by the night harness), the front page shows that run
+and the page below moves to /overview. Without the file nothing is different.
 """
-import copy, glob, hashlib, io, ipaddress, json, os, re, shutil, subprocess, threading, time
+import copy, glob, hashlib, io, ipaddress, json, os, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 from PIL import Image
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.environ.get("CAMINO_PIPELINE") or os.path.dirname(os.path.abspath(__file__))  # set only when this file runs from another folder
+if HERE not in sys.path: sys.path.insert(0, HERE)
 PREP = os.path.join(os.environ.get("CAMINO_FOOTAGE", os.path.join(os.path.expanduser("~"), "Videos", "Camino")), "_work", "prep")
 NAMES = json.load(open(os.path.join(HERE, "drone_names.json"), encoding="utf8"))
 MERGED, SKIP, GOOD, PORT = {"drone-0079"}, {"drone-0050"}, 0.85, int(os.environ.get("PROGRESS_PORT", 5230))
@@ -126,7 +130,7 @@ def state():
     with lock:  # several open pages cost no more than one
         if time.time() - saved["at"] > 2:
             n = now(); rows = places(n); recipe = load("recipe.json").get("recipe")
-            saved.update(state=json.dumps({"now": n, "places": rows, "recipe": recipe, "ahead": ahead(rows, recipe), "activity": activity(), "born": BORN, "viewable": bool(glob.glob(os.path.join(PREP, "drone-*", "runs", "*.spz")))}).encode(), at=time.time())
+            saved.update(state=json.dumps({"now": n, "places": rows, "recipe": recipe, "ahead": ahead(rows, recipe), "activity": activity(), "born": BORN + str(os.path.exists(STATE)), "night": os.path.exists(STATE), "viewable": bool(glob.glob(os.path.join(PREP, "drone-*", "runs", "*.spz")))}).encode(), at=time.time())
         return saved["state"]
 
 
@@ -175,7 +179,7 @@ const head=!n.id?'Nothing has started yet':idle?'Nothing is running':busy?esc(n.
 const line=idle?`Last activity ${mins(n.quiet)} ago.`:busy?`${n.stage}${n.detail?': '+n.detail:''}`:`${n.heat>=78?'Letting the graphics card cool down':'Preparing the next job'}. Last: ${esc(n.name??'')}`
 $('#now').innerHTML=`<div><p class=soft>${busy?(n.kind=='align'?'Step 2 of 3, lining up':(s.recipe?'Step 3 of 3, training':`Step 3 of 3, comparing training recipes (${Math.min(s.ahead.tested+1,s.ahead.recipes)} of ${s.ahead.recipes}: ${esc(n.way)})`)):'Now'}</p><h2>${head}</h2><div class="bar ${busy&&n.share==null?'wait':''}"><i style="width:${busy?Math.round((n.share??0)*100):0}%"></i></div><p>${line}</p>${busy?`<p class=soft>Running for ${mins(n.since)}</p>`:''}${busy?curve(n.curve):''}<p class=soft>Graphics card: ${Math.round(n.heat)} °C, ${n.load}% busy</p></div>${n.id&&!idle?`<img alt="" src="pic?id=${n.id}">`:''}`
 const h=s.ahead
-$('#ahead').innerHTML='<h3>Next</h3><ul>'+[s.places.some(p=>p.state=='photos ready'||p.state=='waiting')?'Line up the remaining places, then retry the weak ones':'',s.recipe?'':`Compare ${h.recipes} training recipes on one place${h.tested?`, ${h.tested} done`:''}`,h.next.length?`Train, strongest first: <b>${h.next.map(esc).join(', ')}</b>`:'',h.hours?`About ${h.hours} hours of training left, ${h.each} min per place`:'Time left: known once the first places are trained'].filter(Boolean).map(x=>`<li>${x}</li>`).join('')+'</ul>'
+$('#ahead').innerHTML=s.night?'<h3>Next</h3><p>What comes next and when it is finished is on <a href="./">the page of the night run</a>.</p>':'<h3>Next</h3><ul>'+[s.places.some(p=>p.state=='photos ready'||p.state=='waiting')?'Line up the remaining places, then retry the weak ones':'',s.recipe?'':`Compare ${h.recipes} training recipes on one place${h.tested?`, ${h.tested} done`:''}`,h.next.length?`Train, strongest first: <b>${h.next.map(esc).join(', ')}</b>`:'',h.hours?`About ${h.hours} hours of training left, ${h.each} min per place`:'Time left: known once the first places are trained'].filter(Boolean).map(x=>`<li>${x}</li>`).join('')+'</ul>'
 $('#log').innerHTML='<h3>Just happened</h3><ul>'+s.activity.map(([a,b])=>`<li>${a?`<b>${esc(a)}</b> `:''}${esc(b)}</li>`).join('')+'</ul>'
 $('#look').hidden=!s.viewable;const P=s.places,c=f=>P.filter(f).length,total=c(p=>p.state!='left out')
 const now=JSON.stringify(P)+s.recipe;if(now==last)return;last=now
@@ -183,6 +187,144 @@ $('#steps').innerHTML=[['Photos picked',c(p=>p.photos&&p.state!='left out')],['L
 $('#grid').innerHTML=P.map(p=>`<button class="p ${p.state.split(' ')[0]}" data-id="${p.id}">${p.pic?`<img loading=lazy alt="" src="pic?id=${p.id}&v=${p.pic}">`:'<div class=none></div>'}<div class=t>${esc(p.name)}<small>${say(p)}</small></div></button>`).join('')}
 $('#grid').onclick=e=>{const b=e.target.closest('.p');if(b?.classList.contains('trained'))return location.href='view?id='+b.dataset.id;if(b?.querySelector('img')){$('#d img').src='pic?big=1&id='+b.dataset.id;$('#d').showModal()}}
 tick();setInterval(tick,3000)</script></html>"""
+
+
+STATE = os.environ.get("NIGHT_STATE") or os.path.join(os.path.dirname(PREP), "night", "state.json")
+latest, trials, once = {"tag": "", "data": None, "bad": False}, {"at": 0, "found": None}, threading.Lock()  # not the lock of state(), which can wait for nvidia-smi
+
+
+def tests():
+    """The trials of other settings, if one has written something in the last ten minutes. Looks at files only, at most every ten seconds."""
+    if time.time() - trials["at"] > 10:
+        trials.update(at=time.time(), found=None)
+        logs = [f for f in glob.glob(os.path.join(WORK_LAB, "*", "runs", "*.log")) if not re.search(r"-(export|thin)\.log$", f)]
+        try:
+            signs = [os.path.getmtime(f) for f in logs + glob.glob(os.path.join(WORK_LAB, "*", "*.log"))]
+            if logs and time.time() - max(signs) < 600:
+                f = max(logs, key=os.path.getmtime)
+                _, share, detail, _ = training(open(f, encoding="utf8", errors="replace").read().replace("\r", "\n"))
+                trials["found"] = {"way": os.path.basename(f)[:-4], "share": share, "detail": detail}
+        except OSError: pass  # a log was just moved away
+    return trials["found"]
+
+
+def night(seen):
+    """The night run for its page. The state itself is sent only when it is newer than what the page has seen. None: there is no night run."""
+    try: s = os.stat(STATE)
+    except OSError: return None
+    with once:
+        tag = f"{s.st_mtime_ns:x}-{s.st_size:x}"
+        if tag != latest["tag"]:
+            try:
+                data = read(STATE, parse_constant=lambda x: None)  # NaN means nothing to a browser
+                if not isinstance(data, dict) or not isinstance(data.get("queue"), list): raise ValueError("no queue in it")
+                for k in ("queue", "events"): data[k] = [x for x in data.get(k) or [] if isinstance(x, dict)] if isinstance(data.get(k), list) else []
+                latest.update(tag=tag, data=data, bad=False)
+            except (OSError, ValueError) as e:  # keep showing the last good one, and say so
+                if not latest["bad"]: print("night state unreadable", type(e).__name__, e, flush=True)
+                latest["bad"] = True
+        else: latest["bad"] = False
+        r, data = {"clock": time.time(), "born": BORN, "tag": latest["tag"], "bad": latest["bad"]}, latest["data"]
+        if data and data.get("phase") == "waiting": r["tests"] = tests()
+        if data and seen != latest["tag"]: r.update(state=data, names=NAMES)
+    return json.dumps(r).encode()
+
+
+NIGHT = r"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width"><link rel=icon href="data:,"><title>Camino night run</title><style>
+:root{--ink:#f3ead9;--soft:#b3aebb;--bg:#1b1d2b;--card:#262939;--line:#3a3e52;--warm:#f5b567;--ok:#8fc79a;--bad:#f0a08a}
+*{box-sizing:border-box}body{margin:0 auto;max-width:1080px;padding:28px 24px 60px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+a{color:var(--warm)}a:focus-visible{outline:3px solid var(--warm);outline-offset:3px;border-radius:3px}p{margin:4px 0}.soft{color:var(--soft)}
+h1,h2,.name{font-family:Georgia,serif;font-weight:500}h1{margin:0;line-height:1.2}h1 span{display:block;font:16px/1.5 system-ui,sans-serif;color:var(--soft)}h1 b{font-weight:500;font-size:clamp(32px,7vw,52px)}
+h2{font-size:21px;margin:0 0 4px}header{margin-bottom:22px}
+#warn>div{border-left:4px solid var(--bad);background:#3a2a31;border-radius:6px;padding:12px 16px;margin:0 0 12px}#warn b{display:block}#warn:not(:empty){margin-bottom:22px}
+.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:12px 0 8px;display:flex}.bar i{background:var(--warm);height:100%}.bar i.done{background:var(--ok)}.bar i.later{background:#6f7690}
+#now{background:var(--card);border-radius:14px;padding:20px;margin-bottom:30px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:center}#now.plain{grid-template-columns:1fr}
+#now img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;display:block;background:var(--line)}.name{font-size:26px;margin:0}
+main{display:grid;grid-template-columns:1fr 1fr;gap:34px 40px;align-items:start}main>div{display:grid;gap:34px;min-width:0}section:empty,div:empty{display:none!important}
+ul{list-style:none;margin:8px 0 0;padding:0}li{padding:9px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:4px 16px;line-height:1.35}
+li>span{min-width:0}li small{display:block;font-size:14px;color:var(--soft);margin-top:2px}li time,li .when{flex:none;color:var(--soft);font-variant-numeric:tabular-nums}li.running{color:var(--warm)}li.running .when{color:inherit}.failed .when{color:var(--bad)}
+#log time{order:-1}#log li{justify-content:flex-start}footer{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);font-size:14px;color:var(--soft)}
+.off #now,.off main{opacity:.55}
+@media(max-width:760px){body{padding:20px 16px 40px}main,#now{grid-template-columns:minmax(0,1fr)}#now{padding:16px}#now img{order:-1}}</style>
+<header id=head><h1><span>Camino night run</span><b>Loading</b></h1></header>
+<div id=warn role=status></div><section id=now aria-label="Running now"></section>
+<main><div><section id=done></section><section id=todo></section></div><div><section id=failed></section><section id=store></section><section id=log></section><section id=aside></section></div></main>
+<footer id=foot></footer><p><a href=walk/>Walk it as a visitor</a> &nbsp; <a href=view>Look at the finished splats</a> &nbsp; <a href=overview>All places in pictures</a></p>
+<script>
+const $=q=>document.querySelector(q),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';'),EVERY=5000,DEAD=600
+const num=v=>typeof v=='number'&&isFinite(v),n0=v=>Math.round(v).toLocaleString('en-GB'),at=v=>{const t=Date.parse(v??'');return isNaN(t)?null:t}
+const hm=t=>new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}),date=t=>new Date(t).toDateString(),round=t=>Math.round(t/3e5)*3e5
+const day=(t,now)=>date(t)==date(now)?'today':new Date(t).toLocaleDateString('en-GB',Math.abs(t-now)<6*864e5?{weekday:'long'}:{weekday:'long',day:'numeric',month:'long'})
+const when=(t,now)=>(date(t)==date(now)?'':new Date(t).toLocaleDateString('en-GB',Math.abs(t-now)<6*864e5?{weekday:'short'}:{day:'numeric',month:'short'})+' ')+hm(t)
+const long=ms=>{const m=Math.max(1,Math.round(ms/6e4));return m<90?m+' min':m<1440?`${Math.round(m/60)} hours`:`${(m/1440).toFixed(1)} days`}
+const size=mb=>num(mb)?`${mb<100?mb.toFixed(1):n0(mb)} MB`:'',points=p=>num(p)?p>=1e6?`${(p/1e6).toFixed(2)} million points`:`${n0(p/1e3)},000 points`:''
+const score=s=>s&&typeof s=='object'?score(s.psnr??s.ssim):num(s)?s>1?`match ${s.toFixed(1)} dB`:`match ${s.toFixed(2)}`:''
+const DOING={waiting:'Waiting to start',training:'Training now',cooling:'Letting the graphics card cool down',exporting:'Saving the splat',scoring:'Comparing it with the real photos',paused:'Paused',done:'Finished',stopped:'Stopped'}
+let seen='',born='',S,N={},timer,shown={}
+function put(q,html){if(shown[q]===html)return;shown[q]=html;const e=$(q),f=e.contains(document.activeElement)&&document.activeElement.getAttribute('href');e.innerHTML=html;if(f)[...e.querySelectorAll('a')].find(a=>a.getAttribute('href')==f)?.focus()}
+const list=(title,rows,note='')=>rows.length?`<h2>${title}</h2>${note?`<p class=soft>${note}</p>`:''}<ul>${rows.join('')}</ul>`:''
+const line=(p,right,small,link)=>{const name=esc(N[p.id]??p.id);return`<li class="${esc(p.state)}"><span>${link?`<a href="${esc('view?id='+encodeURIComponent(p.id))}">${name}</a>`:name}${small?`<small>${small}</small>`:''}</span>${right?`<span class=when>${right}</span>`:''}</li>`}
+const bar=(parts,label,now)=>`<div class=bar role=progressbar aria-label="${label}" aria-valuemin=0 aria-valuemax=100 aria-valuenow=${Math.round(now)}>${parts.map(([w,c])=>`<i class="${c}" style="width:${Math.max(0,Math.min(100,w)).toFixed(1)}%"></i>`).join('')}</div>`
+
+function draw(r){
+ const now=r.clock*1000,Q=S.queue,of=(...s)=>Q.filter(p=>s.includes(p.state)),done=of('done'),failed=of('failed'),held=of('held'),out=of('left-out')
+ const todo=Q.filter(p=>!['done','failed','held','left-out'].includes(p.state)),all=done.length+failed.length+todo.length,h=S.health??{},e=S.eta??{},c=S.current,ph=S.phase
+ const last=at(S.updated),over=ph=='done'||ph=='stopped',dead=!over&&(last==null||now-last>DEAD*1000),likely=at(e.likely),early=at(e.early),late=at(e.late),why=S.why?esc(S.why):''
+ // The large answer
+ const range=early&&late?`between ${when(round(early),likely??now)} and ${when(round(late),likely??now)}`:'',guess=likely?`${day(round(likely),now)} about ${hm(round(likely))}`:'',live=!over&&!dead,rough=!(e.based_on>=3)
+ let small='All splats finished:',big=guess||'Not known yet',sub=likely?[range,likely>now?`${long(likely-now)} from now`:'any moment now'].filter(Boolean).join(', '):'The time is known once the first splats are done.'
+ const ended=Math.max(0,...done.map(p=>at(p.endedAt)??0))
+ if(live&&ph!='paused'&&likely){
+  if(likely<=now){big='Any moment now';sub=''}
+  else if(rough&&range){small='All splats finished, a rough guess:';big=`${when(round(early),now)} to ${when(round(late),now)}`;sub=`Most likely ${guess}, ${long(likely-now)} from now. The guess gets better once three splats are finished`}}
+ if(ph=='done'){small='Camino night run';big=!done.length&&failed.length?'None of the splats worked':failed.length?`Finished, ${failed.length} did not work`:'All splats are finished';sub=(ended?`The last one was ready ${day(ended,now)} at ${hm(ended)}.`:failed.length?'The reasons are below.':'')+(held.length?` <a href="#aside">${held.length} more ${held.length==1?'is':'are'} on hold</a> until lined up again.`:'')}
+ else if(ph=='stopped'){small='Camino night run';big='Stopped before the end';sub=why}
+ else if(dead){small='Camino night run';big='No longer answering';sub=guess?`Before that it expected to finish ${guess}.`:''}
+ else if(ph=='paused'){small='Camino night run';big='Paused';sub=guess?`If it goes on soon, all splats are finished ${guess}.`:''}
+ else if(likely>now&&e.based_on)sub+=`. Based on ${num(e.based_on)?`${e.based_on} finished ${e.based_on==1?'splat':'splats'}`:esc(e.based_on)}`
+ put('#head',`<h1><span>${small}</span><b>${big}</b></h1>${sub?`<p>${sub}</p>`:''}${all?bar([[done.length/all*100,'done']],'Splats finished',done.length/all*100):''}<p class=soft>${done.length} of ${all} splats finished${todo.length?`, ${todo.length} to go`:''}${failed.length?`, <a href="#failed">${failed.length} failed</a>`:''}</p>`)
+ document.title=dead||ph=='paused'||ph=='stopped'?'! Night run '+(dead?'silent':ph):ph=='done'?'Night run finished':`${done.length}/${all}${likely?', ready '+hm(round(likely)):''}`
+ // Only what needs him
+ const W=[]
+ if(r.bad)W.push(['The state of the night run cannot be read','This page shows the last state it could read.'])
+ if(dead)W.push([last?`Nothing heard from the night run since ${when(last,now)}`:'Nothing heard from the night run yet','It may have stopped, or the computer may have restarted. Please look at the laptop and start the night run again. Splats listed as finished stay finished.'])
+ else if(ph=='paused')W.push(['The night run is paused',why||'No reason was given.'])
+ else if(ph=='stopped')W.push(['The night run has stopped',`${why?why+' ':''}${todo.length} ${todo.length==1?'splat is':'splats are'} still to do.`])
+ if(live){if(h.on_mains===false)W.push(['The laptop is running on its battery','Please plug it in.'])
+ if(num(h.disk_gb)&&h.disk_gb<40)W.push([`Only ${n0(h.disk_gb)} GB of disk space left`,'Please free some space.'])
+ if(ph!='cooling'&&num(h.temp)&&h.temp>=90)W.push([`The graphics card is too hot: ${n0(h.temp)} °C`,'86 to 87 °C is normal here. Please check that air can reach the fans.'])}
+ put('#warn',W.map(([a,b])=>`<div><b>${a}</b>${b}</div>`).join(''))
+ // Running now
+ let n='',pic=''
+ if(!over&&!dead){
+  if(ph=='waiting'&&!c?.id){const t=/other tests/i.test(S.why??'')&&r.tests,rest=done.length+failed.length;n=`<p class=soft>Now</p><p class=name>${t?'Trying other settings first':rest?'Taking a break':'Waiting to start'}</p>${t?`${t.share!=null?bar([[t.share*100,'']],'Test',t.share*100):''}<p>Test "${esc(t.way)}"${t.detail?': '+esc(t.detail):''}</p><p class=soft>The queue starts by itself when these tests are finished.</p>`:''}${why?`<p class=soft>${why}</p>`:''}`}
+  else if(c?.id){const s=num(c.step)&&c.steps>0?c.step/c.steps*100:null,end=at(c.expectedEnd),from=at(c.startedAt);pic=N[c.id]?c.id:''
+   n=`<p class=soft>${DOING[ph]??esc(ph)}</p><p class=name>${esc(N[c.id]??c.id)}</p>${s!=null?bar([[s,'']],'This splat',s):''}<p>${ph=='paused'?'Waiting to go on':end?end>now?`Finished about ${when(end,now)}, in ${long(end-now)}`:'Finished any moment now':'Finish time not known yet'}</p><p class=soft>${[s!=null?`step ${n0(c.step)} of ${n0(c.steps)}`:'',from?`started ${day(from,now)} at ${hm(from)}`:''].filter(Boolean).join(', ')}</p>${ph!='paused'&&why?`<p class=soft>${why}</p>`:''}`}
+  else if(ph!='paused')n=`<p class=soft>Now</p><p class=name>${DOING[ph]??esc(ph)}</p>${why?`<p>${why}</p>`:''}`}
+ put('#now',n&&`<div>${n}</div>${pic?`<img alt="Drone photo of ${esc(N[pic])}" src="pic?big=1&amp;plain=1&amp;id=${esc(pic)}">`:''}`);$('#now').className=pic?'':'plain'
+ // The queue
+ const later=dead||ph=='stopped'
+ put('#done',list('Finished',[...done].sort((a,b)=>(at(b.endedAt)??0)-(at(a.endedAt)??0)).map(p=>line(p,at(p.endedAt)?when(at(p.endedAt),now):'',[size(p.megabytes),score(p.score),points(p.points),num(p.minutes)?`${n0(p.minutes)} min`:''].filter(Boolean).join(', ')+(p.why?'<br>'+esc(p.why):''),true)),'The match is measured on real photos the training never saw. Higher is better.'))
+ put('#todo',list('Still to do',todo.map(p=>{const t=at(p.expectedEnd);return line(p,p.state=='running'?later?'was running':ph=='paused'?'paused':t&&t>now?`now, until ${hm(t)}`:'now':later||!t||t<now?'':`about ${when(round(t),now)}`,p.why?esc(p.why):'')}),later?'':'With the time each one should be finished.'))
+ put('#failed',list('Did not work',failed.map(p=>line(p,'failed',esc(p.why||'No reason was given.')))))
+ put('#aside',list('Not in this run',[...held.map(p=>line(p,'on hold',esc(p.why))),...out.map(p=>line(p,'left out',esc(p.why)))]))
+ const m=S.storage??{},lim=m.limit||1000,too=m.expected>lim
+ put('#store',num(m.megabytes)?`<h2>Storage for the site</h2>${bar([[m.megabytes/lim*100,'done'],[((m.expected??0)-m.megabytes)/lim*100,'later']],'Storage used',m.megabytes/lim*100)}<p>${n0(m.megabytes)} of ${n0(lim)} MB used, of the room left beside the phone scans</p>${num(m.expected)?`<p class=soft>${ph=='done'?'':`About ${n0(m.expected)} MB when all are finished. `}${too?'That is over the limit, so some splats will have to be smaller.':'That fits.'}</p>`:''}`:'')
+ put('#log',list('Just happened',[...S.events??[]].reverse().sort((a,b)=>(at(b.at)??0)-(at(a.at)??0)).slice(0,8).map(x=>`<li><span>${esc(x.text)}</span>${at(x.at)?`<time>${when(at(x.at),now)}</time>`:''}</li>`)))
+ const R=S.recipe??{}
+ put('#foot',[R.text||R.name?`Recipe: ${esc(R.text||R.name)}${R.sure===false?' (may still change after the tests)':''}`:'',(live?[num(h.temp)?`Graphics card ${n0(h.temp)} °C`:'',num(h.disk_gb)?`${n0(h.disk_gb)} GB of disk free`:'',h.on_mains?'plugged in':'']:[]).filter(Boolean).join(', '),last?`Last update from the night run: ${when(last,now)}`:''].filter(Boolean).map(x=>`<p>${x}</p>`).join(''))}
+
+async function tick(){clearTimeout(timer)
+ try{const a=await fetch('night?seen='+seen,{signal:AbortSignal.timeout(8000)});if(a.status==404)return location.reload()
+  if(!a.ok)throw 0;const r=await a.json();if(born&&born!=r.born)return location.reload();born=r.born
+  if(r.state){S=r.state;N=r.names;seen=r.tag}
+  document.body.classList.remove('off')
+  if(S)try{draw(r)}catch(e){console.error(e);put('#warn','<div><b>Something in the state of the night run is not understood</b>What you see below may be old.</div>')}
+  else{put('#head','<h1><span>Camino night run</span><b>Cannot be read</b></h1>');put('#warn','<div><b>The state of the night run cannot be read</b>Nothing else is known here yet.</div>')}}
+ catch(e){console.error(e);document.body.classList.add('off');put('#warn',e instanceof SyntaxError?'<div><b>The laptop answers, but its answer cannot be read</b>What you see below may be old.</div>':'<div><b>This page cannot reach the laptop</b>The laptop may be off, asleep or on another network, or the page may have stopped. What you see below may be old.</div>')}
+ clearTimeout(timer);if(!document.hidden)timer=setTimeout(tick,EVERY)}
+document.addEventListener('visibilitychange',()=>document.hidden?clearTimeout(timer):tick());tick()
+</script></html>"""
 
 
 NODE = os.path.join(HERE, "..", "site", "node_modules")
@@ -206,10 +348,12 @@ def splats():
         if r and id in NAMES and id not in SKIP: out.append((id, {**r, "way": way, "at": int(os.path.getmtime(f))}))
     rows = []
     for id in {i for i, _ in out}:
-        ways = sorted((w for i, w in out if i == id), key=lambda w: w["at"]); where = load(id, "result.json") or seat(id, ways[-1]["way"])
+        ways = sorted((w for i, w in out if i == id), key=lambda w: w["at"]); result = load(id, "result.json"); where = result or seat(id, ways[-1]["way"])
         if not where: continue
-        chosen, mine = load("recipe.json").get("recipe"), said.get(id, {})
-        way = next((w for w in ways if w["way"] == chosen), ways[-1]); verdict = mine.get("verdict", "")
+        mine = said.get(id, {})
+        # The version the place's result was made from, then the general recipe, then the newest that did not come out worse.
+        find = lambda n: next((w for w in ways if n and w["way"] == n), None)
+        way = find(result.get("run")) or find(load("recipe.json").get("recipe")) or next((w for w in reversed(ways) if not w.get("worse")), ways[-1]); verdict = mine.get("verdict", "")
         # A verdict is about the version that was on screen. If a newer one is recommended now, the place needs another look.
         stale = verdict in ("keep", "redo") and way["at"] > mine.get("judged", {}).get("at", 0)
         rows.append({"id": id, "name": NAMES[id], "ways": ways, "way": way["way"], "position": where["position"], "transform": where["transform"], "view": where["view"], "verdict": verdict, "judged": mine.get("judged"),
@@ -227,9 +371,46 @@ def seat(id, way):
             from build_journey import read_srt
             from run_place import describe
             root = os.path.dirname(os.path.dirname(PREP)); flights = [read_srt(os.path.join(root, c + ".SRT"))[0] for c in load(id, "frames.json")["clips"]]
-            seats[id] = describe(os.path.join(PREP, id, "runs", way, way + ".ply"), os.path.join(PREP, id, "sets", "every-1", "sparse", "0", "gauge.txt"), [f for f in flights if f])
+            found = describe(os.path.join(PREP, id, "runs", way, way + ".ply"), os.path.join(PREP, id, "sets", "every-1", "sparse", "0", "gauge.txt"), [f for f in flights if f])
+            seats[id] = json.loads(json.dumps(found, default=float))  # some of its numbers are numpy's, and one of those would break the whole list
         except (Exception, SystemExit) as e: print("no view for", id, e, flush=True); return None
     return seats[id]
+
+
+# The phone scans: nothing of them was trained here, so there is one version of each, the one on the site. What was said about them is
+# kept beside the rest in comments.json, under their own id.
+ONLINE = "on-the-site"
+seen_scans = {"key": None, "scans": {}}
+
+
+def scans():
+    """Every phone scan the site knows: {id: (name, file, is it on the site)}. The file is also looked for by its name, because a site
+    that was built after "Leave out" no longer says it."""
+    data = os.path.join(SITE or os.path.join(HERE, "..", "site", "public"), "data", "journey.json")
+    key = [os.path.getmtime(f) if os.path.exists(f) else 0 for f in (data, *SCANS)]
+    if key != seen_scans["key"]:
+        from build_journey import slug
+        files = {}
+        for d in reversed(SCANS):
+            for f in glob.glob(os.path.join(glob.escape(d), "*.spz")): files["luma-" + slug(os.path.basename(f)[:-4])] = f
+        out = {}
+        for p in read(data).get("places", []):
+            if not p["id"].startswith("luma-"): continue
+            url = next((a["url"] for a in p["assets"] if a["type"] == "splat"), None) if p["display"] != "none" else None
+            file = next((f for d in SCANS if url and os.path.exists(f := os.path.join(d, os.path.basename(url)))), None) or files.get(p["id"])
+            if url or file: out[p["id"]] = (p["name"], file, bool(url))
+        seen_scans.update(key=key, scans=out)
+    return seen_scans["scans"]
+
+
+def phones():
+    """The phone scans with what was said about them, in the form of splats(). off: the site was built without it."""
+    said, rows = notes(), []
+    for id, (name, file, on) in scans().items():
+        mine = said.get(id, {}); verdict = mine.get("verdict", ""); at = int(os.path.getmtime(file)) if file and os.path.exists(file) else 0
+        stale = verdict in ("keep", "redo") and at > (mine.get("judged") or {}).get("at", 0)  # it was cleaned or made again since
+        rows.append({"id": id, "name": name, "at": at, "off": not on, "verdict": verdict, "judged": mine.get("judged"), "group": "look" if stale or not verdict else verdict, "stale": stale, "comments": mine.get("comments", [])})
+    return rows
 
 
 rooms, turns = {}, threading.Semaphore(3)
@@ -318,10 +499,20 @@ def put_down(path, data, keep=False):
             time.sleep(.05)
 
 
+REASONS = ("floaters", "blurry", "wrong-size", "wrong-place", "holes", "wrong-colour", "cut-off", "surroundings", "trained-wrong")  # as in site/src/studio/desk.ts
+
+
+def reasons(v):
+    """What is wrong at a spot, as chosen from the list: each one once, in the order of the list."""
+    if not isinstance(v, list) or any(x not in REASONS for x in v): raise ValueError("not a reason")
+    return [x for x in REASONS if x in v]
+
+
 def checked(b):
     """A new comment as it will be stored. Everything that came from outside is looked at here, before any file is touched."""
     at = lambda v: [round(x, 3) for x in row(*[number(-1e6, 1e6)] * 3)(v, "a spot")]
-    c = {"text": b["text"].encode("utf8", "replace").decode().strip()[:2000], "view": {k: at(b["view"][k]) for k in ("from", "to")}, "when": time.strftime("%Y-%m-%d %H:%M")}
+    c = {"text": (b.get("text") or "").encode("utf8", "replace").decode().strip()[:2000], "view": {k: at(b["view"][k]) for k in ("from", "to")}, "when": time.strftime("%Y-%m-%d %H:%M")}
+    if b.get("reasons"): c["reasons"] = reasons(b["reasons"])
     if b.get("spot"): c["spot"] = at(b["spot"])
     if b.get("photo"):
         name, x, y = (b["photo"][k] for k in ("name", "x", "y"))
@@ -336,16 +527,18 @@ def checked(b):
 def comment(b):
     """Save a comment or a verdict. No: it was not understood, or may not be stored."""
     id, way = (b.get("id"), b.get("way")) if isinstance(b, dict) else (None, None)
-    if not isinstance(id, str) or id not in NAMES or not isinstance(way, str) or not re.fullmatch(r"[\w-]{1,40}", way): raise No("There is no such splat.")
+    phone = isinstance(id, str) and id not in NAMES and id in scans()
+    if not isinstance(id, str) or id not in NAMES and not phone or not isinstance(way, str) or not re.fullmatch(r"[\w-]{1,80}", way): raise No("There is no such splat.")
+    if phone and way != ONLINE: raise No("There is no such version.")
     new = None
-    if isinstance(b.get("text"), str) and "verdict" not in b:
-        if not b["text"].strip(): raise No("The comment is empty.")
+    if (isinstance(b.get("text"), str) or b.get("reasons")) and "verdict" not in b:
+        if not b.get("reasons") and not b["text"].strip(): raise No("The comment is empty.")
         try: new = checked(b)
         except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError): raise No("This comment came with a spot, a view or a photo that cannot be right.") from None
     with writing:
         all_ = notes(); mine = all_.setdefault(id, {"verdict": "", "comments": []})
         if b.get("verdict") in ("", "keep", "redo", "out"):
-            if not os.path.exists(os.path.join(PREP, id, "runs", way + ".spz")): raise No("This version is no longer there.")
+            if b["verdict"] and not phone and not os.path.exists(os.path.join(PREP, id, "runs", way + ".spz")): raise No("This version is no longer there.")
             mine["verdict"], mine["judged"] = b["verdict"], {"way": way, "at": int(time.time()), "when": time.strftime("%Y-%m-%d %H:%M")}
         elif new:
             # Sent again because the answer was lost on the way: it is here already.
@@ -364,6 +557,8 @@ def comment(b):
 
 WORK = os.path.dirname(PREP)
 SITE = os.environ.get("CAMINO_SITE")  # a built site folder (dist), shown at /camino/
+WALK = os.environ.get("CAMINO_WALK")  # the site as visitors get it (dist), shown at /walk/ with the scans of preview.py
+PREVIEW = os.environ.get("CAMINO_PREVIEW") or os.path.join(WORK, "preview")
 FITS = os.environ.get("CAMINO_FITS") or HERE  # the folder with anchors.json (fitted to the map) and overrides.json
 SCENES = os.environ.get("CAMINO_SCENES") or os.path.join(HERE, "scenes.json")
 # The built site has no scans in it. The same folders, in the same order, as SPLAT_DIRS of the site's own preview.
@@ -380,10 +575,10 @@ def inside(root, path):
     return f if f.startswith(root + os.sep) and os.path.isfile(f) else None
 
 
-def read(path):
+def read(path, **how):
     for go in range(10):
         try:
-            with open(path, encoding="utf8") as f: return json.load(f)
+            with open(path, encoding="utf8") as f: return json.load(f, **how)
         except FileNotFoundError: return {}
         except PermissionError:  # it is being replaced at this very moment
             if go == 9: raise
@@ -395,15 +590,43 @@ def scenes():
     with writing: return {"places": {}, **read(SCENES)}
 
 
+READY = os.environ.get("CAMINO_READY") or os.path.join(WORK, "night", "ready")  # what the night worked out for each place; may be missing
+
+
+MADE = os.environ.get("CAMINO_MADE") or os.path.join(WORK, "web", "manifest.json")  # what compress.py wrote for visitors
+
+
+def ready(id):
+    """What was measured and suggested for a place (night/ready), as its parts were written. Any of them may be missing or half written."""
+    out = {}
+    for part in ("view", "align", "details"):
+        try: out[part] = read(os.path.join(READY, part, id + ".json")) or None
+        except (OSError, ValueError): out[part] = None
+    if not out["details"]:
+        try: out["details"] = read(os.path.join(READY, "details.json")).get("places", {}).get(id)
+        except (OSError, ValueError, AttributeError): pass
+    try: out["identify"] = read(os.path.join(os.path.dirname(READY), "identify", "places", id + ".json")) or None
+    except (OSError, ValueError): out["identify"] = None
+    return out
+
+
 def journey(host):
     """The site's journey.json with every finished drone splat in it, published or not, and the settings saved so far."""
-    from build_journey import approved, merge, moved, settle
+    from build_journey import chosen, indoors, merge, moved, settle, turns
+    inside_, turn = indoors(), turns()
+    try: cut = {i for i, d in read(MADE).items() if d.get("cut")}
+    except (OSError, ValueError, AttributeError): cut = set()
     data = json.load(open(os.path.join(SITE or os.path.join(HERE, "..", "site", "public"), "data", "journey.json"), encoding="utf8"))
     anchors, hand, said, rows = read(os.path.join(FITS, "anchors.json")), read(os.path.join(FITS, "overrides.json")).get("places", {}), scenes(), {r["id"]: r for r in splats()}
+    known, talk = scans(), notes(); off = {i for i, s in known.items() if not s[2]}  # phone scans that the site was built without
     for p in data["places"]:
         r, mine, by_hand = rows.get(p["id"]), said["places"].get(p["id"], {}), dict(hand.get(p["id"], {}))
         online = {k: p[k] for k in ("position", "transform", "view", "scene", "assets", "fitted") if k in p}
+        if p["id"] in off:  # here it can still be looked at, and taken back
+            p.update(display="splat", assets=[{"type": "splat", "source": "luma", "url": "splats/" + os.path.basename(known[p["id"]][1])}])
         p.pop("scene", None)  # the build may hold older settings
+        if p["id"] in inside_: p["scene"] = {"setting": "indoor"}
+        if p["id"] in turn: p["scene"] = {**p.get("scene", {}), "limits": {"yaw": turn[p["id"]]}}
         extra = {"scene": by_hand["scene"]} if "scene" in by_hand else {}
         if r:
             shown = p["display"] != "none" and p["assets"]
@@ -417,10 +640,11 @@ def journey(host):
             merge(p, anchors.get("places", {}).get(p["id"], {}))
         merge(p, extra)
         p.setdefault("studio", {})["base"] = {k: copy.deepcopy(p[k]) for k in ("view", "scene") if k in p}  # what "Reset" goes back to
-        merge(p, approved(said)["places"].get(p["id"], {}))
+        chosen(p, mine, studio=True)
         if moved(p, mine): p["studio"]["moved"] = True
+        if not r and p["id"] in cut: p["studio"]["cleaned"] = True
     for path in data["paths"]:
-        stops = set(path["stops"]) | {i for i, r in rows.items() if r["verdict"] != "out"}
+        stops = set(path["stops"]) | {i for i, r in rows.items() if r["verdict"] != "out"} | {i for i in off if talk.get(i, {}).get("verdict") != "out"}
         path["stops"] = [p["id"] for p in data["places"] if p["id"] in stops and p["stage"] in path["stages"]]
     return data
 
@@ -491,6 +715,114 @@ def measure():
         time.sleep(60)
 
 
+# Comparing the versions of a place: each one as it would be on the site, what was said about them, and which one Claude would take.
+# The cut files are kept in <footage>/_work/cache/cut and can be deleted at any time.
+import sys
+CUT, PICKS = os.path.join(FITS, "cut.py"), os.path.join(FITS, "picks.json")
+CUTS, cutting = os.path.join(os.path.dirname(GROUNDS), "cut"), threading.Lock()
+
+
+def trimmed(id, way, calm=False):
+    """The folder with scan.spz, one version cut to what visitors would see, and info.json. Cut first if it has to be (some seconds). None: there is no such version."""
+    found = spot(id, way)
+    if not found: placed(True); found = spot(id, way)
+    if not found: return None
+    p, scan, folder = found; folder = trim_folder(p, folder); done = os.path.join(folder, "info.json")
+    if not os.path.exists(done):
+        with cutting:
+            if not os.path.exists(done):
+                part = folder + ".new"; os.makedirs(part, exist_ok=True)
+                with open(os.path.join(part, "place.json"), "w", encoding="utf8") as f: json.dump({"transform": p["transform"]}, f)
+                r = subprocess.run([sys.executable, CUT, scan, os.path.join(part, "place.json"), part], capture_output=True, text=True, encoding="utf8", errors="replace", timeout=300, creationflags=HIDE | (0x40 if calm else 0x4000) if os.name == "nt" else 0)
+                if r.returncode: raise RuntimeError(r.stderr.strip()[-400:])
+                os.replace(part, folder)
+    return folder
+
+
+def trim_folder(p, ground):
+    """Where it is kept. Another training, another place on the map or another way of cutting gives another folder."""
+    with open(CUT, "rb") as f: mark = hashlib.sha1(json.dumps(p["transform"], sort_keys=True).encode() + f.read()).hexdigest()[:8]
+    return os.path.join(CUTS, os.path.basename(ground).rsplit("-", 1)[0] + "-" + mark)
+
+
+def compared(rows):
+    """Adds to the list of splats what is needed to compare: points and size on the site as far as known, the answers so far, and the pick."""
+    try: best = read(PICKS); best = best if isinstance(best, dict) else {}
+    except (ValueError, OSError) as e: print("picks.json cannot be read", e, flush=True); best = {}
+    said = notes()
+    for r in rows:
+        pick = best.get(r["id"]); r["pick"] = pick if isinstance(pick, dict) and isinstance(pick.get("way"), str) else None
+        r["trial"] = sound(said.get(r["id"], {}).get("trial"))
+        for w in r["ways"]:
+            try:
+                f = spot(r["id"], w["way"]); f = f and os.path.join(trim_folder(f[0], f[2]), "info.json")
+                if f and os.path.exists(f): w["cut"] = read(f)
+            except (ValueError, KeyError, TypeError, AttributeError, OSError) as e: print("no size for", r["id"], w["way"], type(e).__name__, e, flush=True)
+    return rows
+
+
+def sound(trial):
+    """The answers that can be understood. A damaged one is left out here, and stays in the file."""
+    name = lambda v: isinstance(v, str)
+    def fine(x):
+        if not isinstance(x, dict) or not name(x.get("key")): return False
+        if "order" in x: return isinstance(x["order"], list) and all(isinstance(t, list) and t and all(map(name, t)) for t in x["order"])
+        return name(x.get("a")) and name(x.get("b")) and x.get("win") in ("a", "b", "same")
+    trial = trial if isinstance(trial, dict) else {}; log, words = trial.get("log"), trial.get("words")
+    return {"log": [x for x in log if fine(x)] if isinstance(log, list) else [], "words": {k: v for k, v in words.items() if name(v)} if isinstance(words, dict) else {}}
+
+
+def trim():
+    """Cuts every version while nobody waits for it, so that sizes are known and switching is quick."""
+    tried = set()
+    while True:
+        try:
+            for id, p in list(placed().items()):
+                for a in p["assets"]:
+                    if (id, a["way"], a["at"]) in tried or a["way"].endswith("-as-on-site"): continue
+                    tried.add((id, a["way"], a["at"]))
+                    try: trimmed(id, a["way"], calm=True)
+                    except (RuntimeError, OSError, subprocess.SubprocessError) as e: print("not cut", id, a["way"], e, flush=True)
+                    time.sleep(1)
+        except Exception as e: print("cut", type(e).__name__, e, flush=True)
+        time.sleep(60)
+
+
+def rank(b):
+    """Save what was said while comparing: {id, key, order: [[way, ...], ...]} best first, {id, key, a, b, win: a|b|same}, {id, undo: key}, or {id, way, words}.
+
+    The page works the order out from this list (site/src/studio/order.ts). Sent twice with the same key, it is stored once. No: it cannot be stored.
+    """
+    id = b.get("id") if isinstance(b, dict) else None
+    if not isinstance(id, str) or id not in NAMES: raise No("There is no such splat.")
+    def known(w):
+        if not isinstance(w, str) or not re.fullmatch(r"[\w-]{1,60}", w) or w != "on-the-site" and not os.path.exists(os.path.join(PREP, id, "runs", w + ".spz")): raise No("This version is no longer there.")
+        return w
+    key = b.get("key", b.get("undo")); new = None
+    if "words" in b:
+        if not isinstance(b["words"], str): raise No("There is nothing to save in this.")
+        known(b.get("way"))
+    elif not isinstance(key, str) or not re.fullmatch(r"[\w-]{8,40}", key): raise No("There is nothing to save in this.")
+    elif "order" in b:
+        if not isinstance(b["order"], list) or not all(isinstance(t, list) and t for t in b["order"]): raise No("This order cannot be right.")
+        new = {"order": [[known(w) for w in t] for t in b["order"]]}; all_ = sum(new["order"], [])
+        if not 0 < len(all_) <= 60 or len(set(all_)) != len(all_): raise No("This order cannot be right.")
+    elif "win" in b:
+        new = {"a": known(b.get("a")), "b": known(b.get("b")), "win": b["win"], "blind": b.get("blind") is True}
+        if b["win"] not in ("a", "b", "same") or b["a"] == b["b"]: raise No("This answer cannot be right.")
+    elif "undo" not in b: raise No("There is nothing to save in this.")
+    with writing:
+        all_ = notes(); mine = all_.setdefault(id, {"verdict": "", "comments": []}); trial = mine.setdefault("trial", {}); log = trial.setdefault("log", [])
+        if "words" in b:
+            text = b["words"].encode("utf8", "replace").decode().strip()[:500]; trial.setdefault("words", {}).pop(b["way"], None)
+            if text: trial["words"][b["way"]] = text
+        elif new:
+            if any(isinstance(x, dict) and x.get("key") == key for x in log): return
+            log.append({"key": key, "when": time.strftime("%Y-%m-%d %H:%M"), **new}); del log[:-400]
+        else: log[:] = [x for x in log if not isinstance(x, dict) or x.get("key") != key]
+        put_down(NOTES, all_)
+
+
 # What may be saved for a place. Each rule takes a value and its name, and returns the clean value or says what is wrong.
 def number(low, high):
     def rule(v, at):
@@ -556,51 +888,106 @@ def keys(v, at):
 
 
 SPOT, TURN = row(*[number(-5000, 5000)] * 3), 6.2832  # metres east, up and south of the place; a full turn
+FORM = group({"kind": choice("ball", "box", "cylinder", "plane"), "at": SPOT, "size": row(*[number(.01, 5000)] * 3), "turn": row(*[number(-TURN, TURN)] * 3), "keep": yes, "off": yes}, ("kind", "at"))
+
+
+def shape(v, at):  # a clean-up shape, see site/src/world/setup.ts
+    v = FORM(v, at)
+    if v["kind"] != "plane" and "size" not in v: raise ValueError(f"{at}.size is missing")
+    return v
+
+
+def colour(v, at):
+    if not isinstance(v, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", v): raise ValueError(f"{at} must be a colour like #2f6f6a")
+    return v.lower()
+
+
+def side(v, at):
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v < 200: raise ValueError(f"{at} must be the number of a side")
+    return v
+
+
+FLAT = row(*[number(-5000, 5000)] * 2)  # metres east and south of the place
+WATER = group({"kind": choice("basin", "spout", "river", "sea"), "outline": many(FLAT, 3, 200), "holes": many(many(FLAT, 3, 200), 0, 20), "open": many(side, 0, 200),
+               "level": number(-200, 200), "flow": row(number(0, 5), number(-TURN, TURN)), "colour": colour, "clearness": number(.02, 60), "waves": number(0, 3),
+               "spouts": many(row(number(-5000, 5000), number(-5000, 5000), number(0, 3)), 0, 3), "on": yes,
+               "zones": many(group({"is": choice("sand", "surf"), "at": many(FLAT, 3, 80), "much": number(0, 1)}, ("is", "at")), 0, 12)}, ("kind", "outline", "level"))
+
+
+def water(v, at):  # one water of a place, see docs/scene-settings.md
+    v = WATER(v, at)
+    if any(i >= len(v["outline"]) for i in v.get("open", [])): raise ValueError(f"{at}.open names a side that is not there")
+    if v.get("zones") and v["kind"] != "sea": raise ValueError(f"{at}.zones are only for the sea")
+    return v
+
+
 LOOK_FROM = {"azimuth": number(-TURN, TURN), "pitch": number(-1.5, 1.5), "distance": number(.1, 5000), "focus": SPOT, "turn": number(-3.1416, 3.1416)}
+STAND = {k: LOOK_FROM[k] for k in ("azimuth", "pitch", "distance", "focus")}
 RULES = {
     "scene": group({
+        "shift": group({"east": number(-300, 300), "south": number(-300, 300), "up": number(-100, 100), "turn": number(-3.1416, 3.1416), "size": number(.2, 5)}),
+        "come": group({"from": number(5, 5000), "whole": number(0, 5000), "gone": number(5, 5000), "style": choice("wave", "fade"), "seconds": number(.2, 20), "stop": number(-3000, 3000)}),
+        "walk": group({**STAND, "portrait": group(STAND)}), "dan": group({"at": SPOT, "yaw": number(-TURN, TURN)}, ("at",)), "find": yes,
+        "about": group({"name": words(80), "text": words(600)}), "checked": many(words(40), 0, 60),
         "setting": choice("outdoor", "indoor", "covered"), "move": choice("orbit", "path"),
         "limits": group({"yaw": row(number(-TURN, TURN), number(0, 3.1416)), "pitch": row(number(-1.5, 1.5), number(-1.5, 1.5), rising=True), "distance": row(number(.1, 5000), number(.1, 5000), rising=True)}),
         "path": group({"seconds": number(1, 600), "loop": choice("none", "repeat", "pingpong"), "keys": keys}),
-        "look": group({"exposure": number(-3, 3), "warmth": number(-1, 1), "saturation": number(0, 2), "contrast": number(.5, 2), "haze": number(0, 1), "vignette": number(0, 1)}),
-        "clean": group({"reach": number(10, 400), "haze": number(0, 1), "largest": number(.3, 3.6)}),
+        "look": group({"exposure": number(-3, 3), "warmth": number(-1, 1), "saturation": number(0, 2), "contrast": number(.5, 2), "haze": number(0, 1), "vignette": number(0, 1), "sight": number(5, 5000), "hour": number(0, 24)}),
+        "clean": group({"middle": row(number(-400, 400), number(-400, 400)), "soft": number(0, .9), "reach": number(2, 400), "haze": number(0, 1), "largest": number(.3, 3.6),
+                        "loose": number(0, 1), "shapes": many(shape, 0, 40)}),
+        "water": many(water, 0, 6),
         "notes": many(group({"at": SPOT, "title": words(60), "text": words(1000), "view": group(LOOK_FROM, ())}, ("at", "title")), 0, 50)}),
     "view": group({**LOOK_FROM, "fixed": yes, "portrait": group({**LOOK_FROM, "fixed": yes})})}
 
 
 def lay(old, new):
-    """new on top of old: groups field by field, null takes a field away, empty groups disappear."""
+    """new on top of old: groups field by field, null takes a field away, empty groups disappear. Only an empty list of water stays: no water here."""
     out = dict(old) if isinstance(old, dict) else {}
     for k, v in new.items():
         if isinstance(v, dict): v = lay(out.get(k), v)
-        if v is None or v == {} or v == []: out.pop(k, None)
+        if v is None or v == {} or v == [] and k != "water": out.pop(k, None)
         else: out[k] = v
     return out
+
+
+class Later(ValueError): """Somebody else was faster. The page takes in what is there now, and sends again."""
 
 
 def settings(b, host):
     """Save how one place is shown: only the fields that were sent change. ValueError says what was wrong."""
     if not isinstance(b, dict) or not isinstance(b.get("id"), str): raise ValueError("id is missing")
     for k in b:
-        if k not in ("id", *RULES): raise ValueError(f"there is no setting called {k[:40]}")
+        if k not in ("id", "rev", "offset", *RULES): raise ValueError(f"there is no setting called {k[:40]}")
     new = {k: None if b[k] is None else RULES[k](b[k], k) for k in RULES if k in b}
     if not new: raise ValueError("nothing to save")
+    if b.get("offset") is not None: SPOT(b["offset"], "offset")
     p = next((p for p in journey(host)["places"] if p["id"] == b["id"]), None)
     if not p: raise ValueError("no such place")
     with writing:
-        all_ = {"places": {}, **read(SCENES)}; old = all_["places"].get(b["id"], {}); mine = lay(old, new); scene = mine.get("scene", {})
+        all_ = {"places": {}, **read(SCENES)}; old = all_["places"].get(b["id"], {})
+        if "rev" in b and b["rev"] != old.get("rev", 0): raise Later("Another device saved at the same moment. Please save once more.")
+        # Points count from where the scan stands now: what is there already moves along, and so does what a page sends that was opened before a new training.
+        from build_journey import carry, moved
+        here_ = p.get("transform", {}).get("offset"); again, seat = moved(p, old), old.get("seat") or {}
+        old = carry(old, seat.get("offset"), here_); new = carry(new, b.get("offset"), here_)
+        mine = lay(old, new); scene = mine.get("scene", {})
         if "path" in scene and not {"seconds", "keys"} <= scene["path"].keys(): raise ValueError("scene.path needs both seconds and keys")
         if scene.get("move") == "path" and "path" not in scene: raise ValueError("scene.move is path, but there is no path yet")
         if mine.keys() & RULES.keys():
-            # Where the scan stood when these spots were chosen, to notice when it is placed again.
-            if "seat" not in old or new.get("view") or {"limits", "path", "notes"} & (new.get("scene") or {}).keys(): mine["seat"] = {"position": p["position"][:2], "offset": p.get("transform", {}).get("offset")}
-            all_["places"][b["id"]] = {**mine, "saved": time.strftime("%Y-%m-%d %H:%M")}
+            # Where the scan stood then. look: it was placed again, and none of its views and points has been chosen anew since.
+            said = new.get("scene") or {}; fresh = new.get("view") or {"path", "notes", "walk", "dan", "water"} & said.keys() or "shapes" in (said.get("clean") or {})
+            mine["seat"] = {"position": p["position"][:2], "offset": here_, **({"look": True} if again and not fresh else {})}
+            all_["places"][b["id"]] = {**mine, "rev": time.time_ns() // 1000000, "saved": time.strftime("%Y-%m-%d %H:%M")}
         else: all_["places"].pop(b["id"], None)
         put_down(SCENES, all_, keep=True)
     return all_["places"].get(b["id"], {})
 
 
 HOME = ipaddress.ip_network(os.environ.get("PROGRESS_NETWORK", "192.168.0.0/16"))  # who may look, besides this computer
+
+
+try: import bring
+except ImportError: bring = None  # a copy of this page without it
 
 
 class Page(BaseHTTPRequestHandler):
@@ -656,48 +1043,81 @@ class Page(BaseHTTPRequestHandler):
         # Only names with a fingerprint in them can be kept for good; the rest is asked about each time and mostly answered with "unchanged".
         self.file(f, KINDS.get(f.rsplit(".", 1)[-1].lower(), "application/octet-stream"), "max-age=31536000, immutable" if re.fullmatch(r"assets/.+-[\w-]{8}\.\w+", path) else "no-cache")
 
+    def walk(self, path):
+        """The site as visitors get it, with the finished scans of preview.py laid over it. Its other files are private."""
+        roots = ([PREVIEW] if path.startswith(("splats/", "data/")) else []) + ([WALK] if WALK else [])
+        f = next((f for d in roots if (f := inside(d, path or "index.html"))), None)
+        if not f and path.startswith("splats/") and "/" not in path[7:]: f = next((f for d in SCANS if (f := inside(d, path[7:]))), None)
+        if not f: return self.reply(None)
+        self.file(f, KINDS.get(f.rsplit(".", 1)[-1].lower(), "application/octet-stream"), "max-age=31536000, immutable" if re.fullmatch(r"assets/.+-[\w-]{8}\.\w+", path) else "no-cache")
+
     def ground(self, id, way):
         try: body, code = ground(id, way), 200
         except (RuntimeError, ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as e:
             print("no ground for", id, way, type(e).__name__, e, flush=True); body, code = {"error": "The ground of this splat could not be measured."}, 500
         self.reply(json.dumps(body or {"error": "There is no such version."}).encode(), "application/json", code if body else 404)
 
+    def cut(self, id, way):
+        try: folder = trimmed(id, way)
+        except (RuntimeError, ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as e:
+            print("not cut", id, way, type(e).__name__, e, flush=True); return self.reply(b"This version could not be cut to what the site shows.", code=500)
+        self.file(os.path.join(folder, "scan.spz"), "application/octet-stream") if folder else self.reply(None)
+
     def do_GET(self):
         if not self.allowed(): return
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}; id = q.get("id", "")
-        if u.path == "/":  # finished splats open in the real site, if there is one here; /view stays for comparing
-            self.reply((PAGE.replace("href=view>", "href=camino/>").replace("'view?id='", "'camino/?id='") if SITE and inside(SITE, "index.html") else PAGE).encode(), "text/html; charset=utf-8")
+        if u.path in ("/", "/overview"):  # finished splats open in the real site, if there is one here; /view stays for comparing
+            page = NIGHT if u.path == "/" and os.path.exists(STATE) else PAGE
+            self.reply((page.replace("href=view>", "href=camino/>").replace("'view?id='", "'camino/?id='") if SITE and inside(SITE, "index.html") else page).encode(), "text/html; charset=utf-8")
+        elif u.path == "/night": self.reply(night(q.get("seen")), "application/json")
         elif u.path == "/state": self.reply(state(), "application/json")
         elif u.path == "/pic" and id in NAMES: self.reply(picture(id, "big" in q, "plain" in q), "image/jpeg")
+        elif u.path == "/view" and SITE and inside(SITE, "index.html") and "old" not in q:  # old links and bookmarks: the one viewer that knows the details
+            self.send_response(302); self.send_header("Location", "/camino/" + ("?" + u.query if u.query else "")); self.send_header("Content-Length", "0"); self.end_headers()
         elif u.path == "/view": self.file(os.path.join(HERE, os.environ.get("PROGRESS_VIEW") or "viewer.html"), "text/html; charset=utf-8")
-        elif u.path == "/splats": self.reply(json.dumps(measured(splats())).encode(), "application/json")
-        elif u.path == "/ground" and id in NAMES and re.fullmatch(r"[\w-]{1,40}", q.get("way", "")): self.ground(id, q["way"])
-        elif u.path == "/ground.bin" and id in NAMES and re.fullmatch(r"[\w-]{1,40}", q.get("way", "")) and re.fullmatch(r"[0-9]{1,12}-[0-9a-f]{8}", q.get("v", "")):
+        elif u.path == "/splats": self.reply(json.dumps(compared(measured(splats()))).encode(), "application/json")
+        elif u.path == "/phones": self.told(phones)
+        elif u.path == "/ground" and id in NAMES and re.fullmatch(r"[\w-]{1,80}", q.get("way", "")): self.ground(id, q["way"])
+        elif u.path == "/ground.bin" and id in NAMES and re.fullmatch(r"[\w-]{1,80}", q.get("way", "")) and re.fullmatch(r"[0-9]{1,12}-[0-9a-f]{8}", q.get("v", "")):
             self.file(os.path.join(GROUNDS, f"{id}-{q['way']}-{q['v']}", "patch.bin"), "application/octet-stream", "max-age=31536000, immutable")
-        elif u.path == "/splat" and id in NAMES and re.fullmatch(r"[\w-]{1,40}", q.get("way", "")): self.file(os.path.join(PREP, id, "runs", q["way"] + ".spz"), "application/octet-stream")
+        elif u.path == "/splat" and id in NAMES and re.fullmatch(r"[\w-]{1,80}", q.get("way", "")): self.file(os.path.join(PREP, id, "runs", q["way"] + ".spz"), "application/octet-stream")
+        elif u.path == "/cut" and id in NAMES and re.fullmatch(r"[\w-]{1,80}", q.get("way", "")): self.cut(id, q["way"])
         elif u.path == "/cameras" and id in NAMES: self.reply(cameras(id), "application/json")
         elif u.path == "/about" and id in NAMES: self.reply(about(id), "application/json")
         elif u.path == "/photo" and id in NAMES: self.reply(photo(id, q.get("name", ""), 256 if q.get("w") == "256" else 2400), "image/jpeg", keep=True)
         elif u.path[:5] == "/lib/" and u.path[5:] in LIB: self.file(os.path.join(NODE, LIB[u.path[5:]]), "text/javascript")
         elif u.path == "/scenes": self.told(scenes)
+        elif u.path == "/bring" and bring: self.reply(bring.page(), "text/html; charset=utf-8")
+        elif u.path == "/bring/have" and bring: self.told(lambda: bring.ask(q))
+        elif u.path == "/ready" and re.fullmatch(r"[a-z0-9-]{1,80}", id or ""): self.told(lambda: ready(id))
         elif u.path == "/camino":  # the site's own addresses only work below a folder
             self.send_response(302); self.send_header("Location", "/camino/" + ("?" + u.query if u.query else "")); self.send_header("Content-Length", "0"); self.end_headers()
         elif u.path[:8] == "/camino/": self.camino(unquote(u.path[8:]))
+        elif u.path == "/walk": self.send_response(302); self.send_header("Location", "/walk/"); self.send_header("Content-Length", "0"); self.end_headers()
+        elif u.path[:6] == "/walk/": self.walk(unquote(u.path[6:]))
         else: self.reply(None)
 
     def do_POST(self):
         if not self.allowed(): return
         size = self.headers.get("Content-Length") or ""; size = int(size) if re.fullmatch(r"[0-9]{1,9}", size) else 0
         if self.path == "/scenes": return self.save(size)
-        if self.path != "/comment" or self.headers.get("Content-Type") != "application/json" or not 0 < size < 20000: return self.reply(b"no", code=400)
+        if self.path.startswith("/bring?") and bring: return self.bring(size)
+        if self.path not in ("/comment", "/rank") or self.headers.get("Content-Type") != "application/json" or not 0 < size < 20000: return self.reply(b"no", code=400)
         try: body = json.loads(self.rfile.read(size))
         except (ValueError, RecursionError): return self.reply(b"That is not JSON.", code=400)
         except OSError: return
-        try: comment(body)
+        try: (rank if self.path == "/rank" else comment)(body)
         except No as e: return self.reply(str(e).encode(), code=400)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             print("comment not saved", type(e).__name__, e, flush=True); return self.reply(b"The file with the comments could not be read or written. Nothing was changed.", code=500)
         self.reply(b"saved")
+
+    def bring(self, size):
+        """A piece of a video from the phone, see bring.py. No other website can send this kind without asking first."""
+        if self.headers.get("Content-Type") != "application/octet-stream" or not 0 < size <= bring.PIECE: return self.reply(b"no", code=400)
+        try: body = self.rfile.read(size)
+        except OSError: return
+        if len(body) == size: self.told(lambda: bring.take({k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}, body))
 
     def save(self, size):
         said = lambda code, **x: self.reply(json.dumps(x).encode(), "application/json", code)
@@ -708,6 +1128,7 @@ class Page(BaseHTTPRequestHandler):
         try: scenes(), notes()  # a damaged file is not the sender's mistake
         except (ValueError, OSError): return said(500, error="The saved settings or comments could not be read. Nothing was changed.")
         try: now = settings(body, self.headers["Host"])
+        except Later as e: return said(409, error=str(e))
         except ValueError as e: return said(400, error=str(e))
         except (OSError, KeyError, TypeError, AttributeError) as e: print("settings not saved", type(e).__name__, e, flush=True); return said(500, error="The settings could not be saved. Nothing was changed.")
         said(200, id=body["id"], **now)
@@ -717,6 +1138,6 @@ class Page(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print(f"http://localhost:{PORT}", flush=True)
-    if SITE: threading.Thread(target=measure, daemon=True).start()
+    if SITE: threading.Thread(target=measure, daemon=True).start(); threading.Thread(target=trim, daemon=True).start()
     ThreadingHTTPServer.request_queue_size = 128  # a page of the site asks for many files at once; with the usual 5 some would be turned away
     ThreadingHTTPServer(("0.0.0.0", PORT), Page).serve_forever()

@@ -1,0 +1,160 @@
+import { useEffect, useRef } from 'react'
+import { home, toVisitor } from '../camera'
+import { last } from '../move/move'
+import { now, tell, useStudio } from '../state'
+import { Choice } from '../Look'
+import { holding } from './Settings'
+import { redo, undo, useSteps } from './history'
+import { ctx } from './look'
+import * as run from './run'
+import { Arming } from '../clean/Clean'
+import { useClean } from '../clean/live'
+import { arm } from '../clean/shapes'
+import { board, cancel } from './stage'
+import { before, choose, is, open, put, useHandles } from './store'
+import './handles.css'
+
+/** What lies over the picture for the settings: their names and handles, and one bar with what one does with them. */
+export function Hands() {
+  const root = useRef<HTMLDivElement>(null)
+  const { bare, raw, camera } = useStudio()
+  const preview = useHandles((q) => q.preview)
+  const on = run.useRun((q) => q.on)
+  useEffect(() => {
+    board(root.current)
+    addEventListener('keydown', keys, true)
+    return () => {
+      board(null)
+      run.stop()
+      leave()
+      removeEventListener('keydown', keys, true)
+    }
+  }, [])
+  // The panel was brought back in another way: then the preview is over too.
+  useEffect(() => { if (!bare && preview) leave() }, [bare, preview])
+  return (
+    <>
+      <div className='hands' ref={root} />
+      {!bare && !raw && !on && camera !== 'photo' && <Arming />}
+      {preview ? <Preview /> : bare || camera === 'photo' ? null : on ? <Film /> : !raw && <Bar />}
+    </>
+  )
+}
+
+function keys(e: KeyboardEvent) {
+  // Escape ends the pointing first, see review/Review.tsx
+  if (now().screen !== 'place' || now().pointing) return
+  const on = e.target as HTMLElement
+  const typing = on.closest?.('textarea, dialog, input:not([type=range]):not([type=checkbox])')
+  const stop = () => { e.preventDefault(); e.stopImmediatePropagation() }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing) {
+    const k = e.key.toLowerCase()
+    if (k !== 'z' && k !== 'y') return
+    stop()
+    // In the middle of a drag it only takes back that drag, like Escape.
+    if (cancel()) return
+    k === 'y' || e.shiftKey ? redo() : undo()
+    return
+  }
+  if (e.key !== 'Escape' || typing) return
+  // One thing after another: the drag, the preview, the film, what was chosen.
+  if (cancel()) return stop()
+  if (now().bare && !is().preview) return // Escape brings the panel back, see Studio.tsx
+  if (is().preview) { stop(); return leave() }
+  if (run.useRun.getState().on) { stop(); return run.stop() }
+  if (useClean.getState().arming) { stop(); return arm() }
+  if (is().tip) { stop(); return put({ tip: undefined }) }
+  if (is().key) { stop(); return choose() }
+  if (is().all) { stop(); put({ all: false }) }
+}
+
+const Icon = ({ d }: { d: string }) => <svg viewBox='0 0 20 20' aria-hidden className='arrow'><path d={d} /></svg>
+const DO = {
+  handles: 'M10 2.5v15M2.5 10h15M10 2.5L7.8 5M10 2.5L12.2 5M10 17.5L7.8 15M10 17.5l2.2-2.5M2.5 10L5 7.8M2.5 10L5 12.2M17.5 10L15 7.8M17.5 10L15 12.2',
+  undo: 'M7 4L3 8l4 4M3.4 8H12a4.5 4.5 0 0 1 0 9H8', redo: 'M13 4l4 4-4 4M16.6 8H8a4.5 4.5 0 0 0 0 9h4',
+  before: 'M10 2.5v15M3 5h4.5v10H3M17 5h-4.5v10H17', way: 'M3 16c5 0 3-11 8-11h5M13.5 2.5L16.5 5l-3 2.5', guest: 'M1.8 10S5 4.8 10 4.8 18.2 10 18.2 10 15 15.2 10 15.2 1.8 10 1.8 10M10 7.7a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6',
+}
+function Bar() {
+  const { back, on } = useSteps()
+  const { hidden, before: held } = useHandles()
+  const some = useStudio((q) => { const e = q.id ? q.drafts[q.id] ?? q.saved[q.id] : undefined; return !!e && Object.keys(e).length > 0 })
+  const dirty = useStudio((q) => !!q.id && !!q.drafts[q.id])
+  return (
+    <div className='bar' role='toolbar' aria-label='Settings on the picture'>
+      <button aria-pressed={!hidden} onClick={() => put({ hidden: !hidden })} title={hidden ? 'Show the handles' : 'Hide the handles'}><Icon d={DO.handles} /><span>Handles</span></button>
+      <button disabled={!back} onClick={() => undo()} aria-label='Undo' title='Undo'><Icon d={DO.undo} /></button>
+      <button disabled={!on} onClick={() => redo()} aria-label='Redo' title='Redo'><Icon d={DO.redo} /></button>
+      <button disabled={!some} aria-pressed={held} title={dirty ? 'Hold: as it was saved' : 'Hold: without your choices'} {...holding(() => before(true), () => before(false))}><Icon d={DO.before} /><span>{held ? (dirty ? 'As saved' : 'Without your choices') : 'Hold: before'}</span></button>
+      <button disabled={!run.possible()} onClick={() => { const c = ctx(); if (!c) return; open('way'); run.start(c, !c.drone) }}><Icon d={DO.way} /><span>Way in and out</span></button>
+      <button onClick={() => visit()}><Icon d={DO.guest} /><span>As visitors see it</span></button>
+    </div>
+  )
+}
+
+// ---- exactly as on the site
+let kept: { shape: 'wide' | 'phone' } | undefined
+function visit() {
+  kept = { shape: now().shape }
+  put({ preview: true })
+  toVisitor(true)
+  tell({ bare: true, raw: false })
+  home()
+}
+export function leave() {
+  if (!is().preview) return
+  put({ preview: false })
+  tell({ bare: false, guest: false, ...(kept && { shape: kept.shape }) })
+  kept = undefined
+  if (now().screen === 'place') last()
+}
+/** The site's own rules for phones, which a browser as wide as this one would not use. */
+function phoneRules(): string {
+  const out: string[] = []
+  for (const s of document.styleSheets) for (const r of s.cssRules) if (r instanceof CSSMediaRule && /max-width: 700px/.test(r.conditionText)) for (const q of r.cssRules) out.push(q.cssText)
+  return out.join('\n')
+}
+function Preview() {
+  const shape = useStudio((q) => q.shape)
+  const small = matchMedia('(max-width: 800px)').matches
+  useEffect(() => {
+    if (small || shape !== 'phone') return
+    const s = document.createElement('style')
+    s.textContent = phoneRules()
+    document.head.append(s)
+    document.body.dataset.pocket = 'true'
+    return () => { s.remove(); delete document.body.dataset.pocket }
+  }, [shape, small])
+  return (
+    <div className='bar preview' role='toolbar' aria-label='As visitors see it'>
+      {!small && <Choice name='Screen' value={shape} options={[['wide', 'Computer'], ['phone', 'Phone']]} onChange={(v) => { tell({ shape: v as 'wide' }); setTimeout(home, 120) }} />}
+      <button className='go' onClick={leave}>Back to the settings</button>
+    </div>
+  )
+}
+
+// ---- the way in and out
+function Film() {
+  const { t, total, playing, through, parts } = run.useRun()
+  const early = parts.length > 0 && !parts.some((p) => p.name === 'It begins to appear')
+  const drone = now().id?.startsWith('drone')
+  return (
+    <div className='bar film' role='group' aria-label='The way in and out'>
+      <button className='go' aria-label={playing ? 'Pause' : 'Play'} onClick={run.play}><svg viewBox='0 0 20 20' aria-hidden className='arrow'>{playing ? <path d='M7 4v12M13 4v12' /> : <path d='M6 3.5v13l10-6.5z' fill='currentColor' />}</svg></button>
+      <div className='time'>
+        <output>{early && t < total * 0.2 ? 'It already stands by now' : run.part(t)}</output>
+        <span className='track'>
+          <input type='range' aria-label='Moment' min={0} max={total} step={0.05} value={t} aria-valuetext={`${run.part(t)}, ${t.toFixed(0)} seconds`} style={{ '--at': `${(t / (total || 1)) * 100}%`, '--from': '0%' } as React.CSSProperties} onChange={(e) => run.scrub(+e.target.value)} />
+          {parts.slice(1).map((p) => <i key={p.t} style={{ left: `${(p.t / (total || 1)) * 100}%` }} title={p.name} />)}
+        </span>
+        <small>{t.toFixed(0)} of {total.toFixed(0)} s</small>
+      </div>
+      {drone && <Choice name='Seen' value={through ? 'eyes' : 'out'} options={[['out', 'From outside', 'Outside'], ['eyes', 'As a visitor', 'Visitor']]} onChange={(v) => run.seen(v === 'eyes')} />}
+      <button className='x' aria-label='Close' onClick={run.stop}>✕</button>
+    </div>
+  )
+}
+useStudio.subscribe((a, b) => { if (a.id !== b.id || a.screen !== b.screen || (a.raw && !b.raw) || (a.camera === 'photo' && b.camera !== 'photo')) run.stop() })
+// For tests, next to what world.ts puts there.
+import * as stage from './stage'
+import * as history from './history'
+Object.assign(window, { handles: { stage, history, run, use: useHandles, choose, open, ctx } })

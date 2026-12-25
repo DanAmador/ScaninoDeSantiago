@@ -1,0 +1,108 @@
+/* The review: one bar in the same corner for every scan, and a box beside the spot that is pointed out. */
+.studio .review { position: fixed; right: 0; bottom: 0; z-index: 3; width: var(--side); display: grid; gap: 8px; padding: 12px 20px max(16px, env(safe-area-inset-bottom)); background: #343a54; box-shadow: 0 -6px 20px #0003; }
+.panel { bottom: var(--review, 0px); }
+.review .verdict { grid-template-columns: 1fr 1fr 1fr; }
+.review .verdict button { min-height: 48px; background: #1b1f30; }
+.review .soft { font-size: 15px; }
+.studio .point { min-height: 50px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.studio .point[aria-pressed='true'] { box-shadow: 0 0 0 3px #1b1f30, 0 0 0 5px var(--amber); }
+.review .state { display: flex; align-items: center; gap: 12px; min-width: 0; margin: -4px 0; font-size: 16px; }
+.review .state span { line-height: 1.15; }
+.review .tell button { min-height: 40px; margin: 6px 6px 0 0; padding: 4px 14px; }
+.review .verdict small { white-space: normal; line-height: 1.1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.studio .review .state button { min-height: 44px; padding: 8px 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.studio .review .state .onward { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--amber); }
+/* Without the panel the bar stays, and the site keeps clear of it. */
+[data-screen='place'][data-bare='true'] .review { border-radius: 14px 0 0; }
+[data-screen='place'][data-bare='true'] .compare { right: calc(var(--side) + 14px); }
+[data-screen='place'][data-bare='true'] .ui { right: var(--side); }
+
+/* ---- pointing: the picture alone takes the press */
+.pointing { position: absolute; left: 50%; top: 14px; z-index: 9; translate: -50% 0; width: max-content; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 20px; border-radius: 14px; background: var(--amber); color: #2a1a10; pointer-events: none; box-shadow: 0 4px 22px #0007; }
+.pointing p { margin-right: 8px; font-weight: 500; font-size: 18px; line-height: 1.2; }
+.studio .pointing button { flex: none; pointer-events: auto; background: #2a1a10; border-color: #2a1a10; color: #fff; }
+[data-pointing='true'] :is(.glass, canvas), [data-pointing='true'] .glass:active { cursor: crosshair; }
+[data-pointing='true'] .studio :is(.hands, .bar, .compare, .divide, .tools, .views, .advice, .arming, .unhide), [data-pointing='true'] .studio :is(.hands, .bar, .compare, .divide, .tools, .views, .arming) *, [data-pointing='true'] .ui, [data-pointing='true'] .ui * { visibility: hidden !important; pointer-events: none !important; }
+[data-pointing='true'] .studio .pins > * { pointer-events: none; opacity: .75; }
+/* A button of the page below would lie over the box. */
+.studio:has(.fault) .unhide { visibility: hidden; }
+/* With the box open the next press moves its spot, also where a handle or its bar lies. */
+.studio:has(.fault) :is(.hands, .bar), .studio:has(.fault) :is(.hands, .bar) * { visibility: hidden !important; pointer-events: none !important; }
+/* A number that belongs to another version than the one on screen. */
+.studio .pins .other { background: #1b1f30a0; border: 2px dashed #ffc078b0; color: #f4d3a8; opacity: .7; }
+[data-pointing='true'] .picture { box-shadow: inset 0 0 0 4px var(--amber); }
+
+/* ---- which ones the board shows */
+.board > .choice { max-width: 430px; margin-top: 14px; }
+.board > .onward { margin: 4px 0 14px; }
+.board > .compare-next { margin-right: 10px; }
+
+/* ---- the words */
+.fault { position: fixed; left: 0; top: 0; z-index: 4; width: 372px; max-height: calc(100dvh - 24px); overflow: hidden; pointer-events: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 16px; border-radius: 16px; background: var(--panel); box-shadow: 0 0 0 1px #ffffff2e, 0 10px 40px #000a; }
+.studio .fault header { position: static; display: flex; align-items: center; justify-content: space-between; text-shadow: none; }
+/* Reasons and words can be pushed if there is too little room, the button stays. */
+.say-it, .fields { display: grid; gap: 12px; }
+.fault .say-it { display: flex; flex-direction: column; min-height: 0; }
+/* The edge around the field that is written in needs some room. */
+.fault .fields { min-height: 0; margin: -4px; padding: 4px; overflow: auto; overscroll-behavior: contain; }
+.say-it .end { display: flex; align-items: center; gap: 12px; }
+.say-it .end .go { flex: 1; }
+.say-it .marked { white-space: nowrap; }
+.studio .say-it .marked button { padding: 8px 0; }
+.panel .say-it .end { position: sticky; bottom: 0; z-index: 1; background: var(--panel); padding: 4px 0; }
+.fault h3 { font: 400 22px/1.2 var(--serif); }
+.fault header .x { margin-right: -10px; }
+.reasons { display: flex; flex-wrap: wrap; gap: 7px; }
+.studio .reasons button { min-height: 40px; padding: 5px 12px; border-radius: 20px; font-size: 16px; line-height: 1.15; }
+.studio .reasons [aria-pressed='true'], .studio .reasons [aria-pressed='true']:hover { background: var(--ink); border-color: var(--ink); color: #1b1f30; font-weight: 500; }
+.studio .fault textarea { min-height: 66px; }
+.said-list .see em { font-style: normal; color: var(--amber); }
+
+@media (max-width: 800px) {
+  .studio .review { left: 0; width: auto; grid-template-columns: 1fr 1fr 1fr 1.7fr; gap: 6px; padding: 8px 10px max(8px, env(safe-area-inset-bottom)); }
+  .review > * { grid-column: 1 / -1; }
+  .review .verdict { display: contents; }
+  .studio .review .verdict button, .studio .review .point { grid-column: auto; min-height: 52px; padding: 4px; font-size: 16px; line-height: 1.12; }
+  .studio .review .point { padding: 4px 6px; gap: 5px; white-space: normal; text-align: left; }
+  .studio .review .verdict small { display: none; }
+  .review .state { margin: -6px 6px -4px; }
+  .panel { height: calc(45dvh - var(--review, 0px)); }
+  [data-low='true'] .panel { max-height: calc(60dvh - var(--review, 0px)); padding-bottom: 0; }
+  .body { min-height: calc(45dvh - 49px - var(--review, 0px)); }
+  .compare { bottom: calc(var(--rise, 45dvh) + var(--review, 0px) + 6px); }
+  .loading { bottom: calc(var(--rise, 45dvh) + var(--review, 0px) + 130px); }
+  [data-screen='place'][data-bare='true'] .review { border-radius: 0; }
+  [data-screen='place'][data-bare='true'] .ui { right: 0; bottom: var(--review, 0px); }
+  [data-screen='place'][data-bare='true'] .compare { right: 6px; bottom: calc(var(--review, 0px) + 6px); }
+  .pointing { top: max(8px, env(safe-area-inset-top)); width: calc(100% - 16px); max-width: none; flex-wrap: wrap; padding: 10px; gap: 8px; }
+  .pointing p { flex-basis: 100%; margin: 0 4px; }
+  .studio .pointing button { flex: 1; }
+  .fault { inset: auto 0 0; width: auto; max-height: 62dvh; border-radius: 18px 18px 0 0; padding: 6px 14px max(12px, env(safe-area-inset-bottom)); gap: 6px; }
+  .fault[data-at='top'] { inset: 0 0 auto; border-radius: 0 0 18px 18px; padding-top: max(6px, env(safe-area-inset-top)); }
+  .say-it, .fields { gap: 9px; }
+  .studio .review .state.none { display: none; }
+  .reasons { gap: 6px; }
+  /* In the low panel one row to push, so that the field and its button stay in sight. */
+  .panel .reasons { flex-wrap: nowrap; overflow-x: auto; margin: 0 -20px; padding: 0 20px; scrollbar-width: none; }
+  .panel .reasons button { flex: none; }
+  .studio .panel .reasons + textarea { min-height: 50px; height: 50px; }
+  /* All of them in sight: "Open comments" is the last one. */
+  .groups { flex-wrap: wrap; gap: 4px 2px; }
+  .studio .groups button { min-height: 40px; padding: 4px 10px 4px 5px; }
+  .studio .reasons button { padding: 5px 10px; font-size: 15px; }
+  .studio .fault textarea { min-height: 60px; height: 60px; }
+}
+
+/* A phone held sideways: the box takes the place of the panel, so that the picture and the spot stay in sight. */
+@media (max-height: 500px) {
+  .pointing { width: max-content; max-width: calc(100% - 16px); flex-wrap: nowrap; padding: 6px 6px 6px 16px; }
+  .pointing p { flex-basis: auto; font-size: 16px; }
+  .fault, .fault[data-at] { inset: 0 0 0 auto; width: min(360px, 50vw); max-height: none; border-radius: 0; gap: 4px; padding: 4px max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) 14px; }
+  .fault[data-at='left'] { inset: 0 auto 0 0; padding-left: max(14px, env(safe-area-inset-left)); }
+  .fault .say-it { flex: 1; gap: 8px; }
+  .fault .fields { flex: 1; gap: 8px; align-content: start; }
+  .fault .reasons { gap: 5px; }
+  .studio .fault .reasons button { min-height: 38px; padding: 4px 9px; font-size: 15px; }
+  .studio .fault textarea { min-height: 52px; height: 52px; }
+  .studio .review .state.none { display: none; }
+}

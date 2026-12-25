@@ -3,7 +3,9 @@ import { DATA_BASE, PHONE } from '../config'
 import { GLSL, PLACE_SLOTS, U } from './shared'
 import { ask, file, final, later, patient } from '../net'
 import { inflate } from './inflate'
-import type { Terrain } from './terrain'
+import { SAMPLE, type Terrain } from './terrain'
+import { get } from '../store'
+import { smooth } from './way'
 
 interface TownsMeta {
   attribution: string
@@ -22,6 +24,9 @@ interface Block {
   shade?: THREE.Mesh
 }
 
+/** The middle of a house on the map. */
+interface House { x: number; z: number; /** A large church: a scan on its ground cuts out a piece of it and leaves the rest. */ stays: boolean }
+
 /** What a surface is made of, sent along with its direction. */
 const WALL = 0
 const ROOF = 1
@@ -29,12 +34,18 @@ const DECK = 2
 const TRIM = 3
 /** Width in metres of the shade that a building lays on the ground around it. */
 const SHADE = 3.2
+/** Houses that can step aside at once. */
+const ASIDE = 24
 
 const grow = /* glsl */ `
 ${GLSL}
 attribute vec4 aSeat; // centre x, centre z, ground height, height of the walls; all in 1/8 m; the third is raised by 32768 for large churches, the last also holds half the width in 4 m, times 2048
 uniform vec4 uClear[SLOTS];
+uniform mediump sampler2DArray uHoles;
+uniform float uHole[SLOTS];
 uniform vec3 uEye; // where the visitor is, also while the shadows are drawn from the sun
+uniform vec3 uAside[ASIDE]; // single houses that stand in the way: middle, and how far each has gone
+uniform int uAsides;
 varying float vR;
 varying vec3 vCut; // where on the land, and 1 for a building that is cut open for a capture instead of making way
 // Blocks grow out of the ground on approach, not all at once.
@@ -51,10 +62,17 @@ float grown() {
   for (int k = 0; k < SLOTS; k++) {
     float R = max(uClear[k].z, 1.0), d = length(mid.xz - uClear[k].xy);
     d = mix(max(d - min(wide, 0.35 * R), 0.0) / R + (r - 0.5) * 0.12, d / R * 1.6, stays);
-    rise *= 1.0 - uClear[k].w * (1.0 - smoothstep(0.92, 1.12, d));
+    float goes = 1.0 - smoothstep(0.92, 1.12, d);
+    if (uHole[k] > 0.0 && uClear[k].w > 0.0) {
+      // A capture with a ground plan takes only the houses that it shows itself.
+      vec2 q = (mid.xz - uClear[k].xy) / uHole[k] * 0.5 + 0.5;
+      goes = min(q.x, q.y) > 0.0 && max(q.x, q.y) < 1.0 ? smoothstep(0.25, 0.4, textureLod(uHoles, vec3(q, float(k)), 0.0).r) : 0.0;
+    }
+    rise *= 1.0 - uClear[k].w * goes;
   }
+  for (int k = 0; k < uAsides; k++) if (distance(mid.xz, uAside[k].xy) < 0.3) rise *= 1.0 - uAside[k].z;
   // A block that has just been built rises too: its mesh is stretched from flat to full height.
-  return rise * modelMatrix[1][1] * (1.0 - smoothstep(0.0, 0.30, uInside));
+  return rise * modelMatrix[1][1];
 }`
 const cut = /* glsl */ `
 uniform vec4 uClear[SLOTS];
@@ -136,6 +154,8 @@ void main() {
   if (kind == 2) clay = stone * vec3(0.90, 0.89, 0.90);
   if (kind == 3) { wall = mix(vec3(0.645, 0.615, 0.565), vec3(0.590, 0.570, 0.540), r2); clay = mix(vec3(0.530, 0.430, 0.365), vec3(0.540, 0.515, 0.475), step(0.35, r3)); }
   if (kind == 4) { wall = vec3(0.500, 0.450, 0.385); }
+  clay *= uLook[3];
+  wall *= uLook[4];
   vec3 paint = part == ${WALL} ? wall : part == ${ROOF} ? clay : part == ${DECK} ? mix(wall, vec3(0.560, 0.515, 0.455), 0.7) : kind == 0 && vTop > 0.0 ? mix(wall, vec3(0.60, 0.52, 0.45), 0.4) : wall * 1.06;
   float open = 1.0, lit = 0.0;
   if (part == ${WALL}) {
@@ -179,7 +199,7 @@ void main() {
   // From afar a town is one tone, without dark specks or glinting walls.
   n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.85 * smoothstep(2200.0, 5500.0, d)));
   open = mix(open, 0.96, smoothstep(2500.0, 7000.0, d));
-  paint = mix(paint, vec3(0.490, 0.420, 0.365), 0.75 * smoothstep(1500.0, 5500.0, d));
+  paint = mix(paint, vec3(0.490, 0.420, 0.365) * mix(uLook[3], uLook[4], 0.4), 0.75 * smoothstep(1500.0, 5500.0, d));
   paint = mix(paint * vec3(0.60, 0.60, 0.66), paint, uDay);
   // Card and clay scatter light a little round the corner.
   float sun = max((dot(n, uSun) + 0.12) / 1.12, 0.0) * smoothstep(-0.02, 0.05, uSun.y);
@@ -187,12 +207,6 @@ void main() {
   vec3 col = paint * (skyFill() * (0.84 + 0.16 * n.y) * open + sunLight() * sun * 0.66 * mix(1.0, open, 0.5));
   col += vec3(0.95, 0.58, 0.26) * lit * 0.55;
   col = mix(col, sky(to / d), haze(d, vWorld.y));
-  // Inside a scan they go with the land, first into mist and then away, as in terrain.ts.
-  if (uInside > 0.001) {
-    float keep = mix(1.0, smoothstep(400.0, 1600.0, d), uInside);
-    if (keep < 0.2) discard;
-    col = mix(col, sky(to / d), smoothstep(0.0, 0.6, 1.0 - keep));
-  }
   gl_FragColor = vec4(col, 1.0);
 }`
 const shadeVert = /* glsl */ `
@@ -206,6 +220,8 @@ void main() {
   w.y = position.y * uExag + 0.1;
   float d = distance(w.xyz, cameraPosition);
   vEdge *= 1.0 - smoothstep(1800.0, 3200.0, d);
+  // In the soft fog of a scan it goes with its house. It is squared later.
+  if (uMurk.x > 0.0 || uRoom > 0.0) vEdge *= sqrt(1.0 - max(murk(d), uRoom));
   gl_Position = projectionMatrix * viewMatrix * w;
   if (rise < 0.004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`
@@ -224,7 +240,7 @@ attribute float aH;
 varying vec3 vWorld;
 void main() {
   vec4 w = modelMatrix * vec4(position.x, 0.0, position.z, 1.0);
-  w.y = settle(aH, w.xz) * uExag;
+  w.y = aH * uExag;
   vWorld = w.xyz;
   gl_Position = projectionMatrix * viewMatrix * w;
 }`
@@ -244,7 +260,7 @@ void main() {
   float s = sunReaches(vWorld, vec3(0.0, 0.3, 0.0));
   if (s > 0.995) discard;
   vec3 fill = skyFill(), sun = max(dot(n, uSun), 0.0) * smoothstep(-0.02, 0.05, uSun.y) * sunLight();
-  float veil = max(haze(distance(vWorld, cameraPosition), vWorld.y), uInside);
+  float veil = haze(distance(vWorld, cameraPosition), vWorld.y);
   gl_FragColor = vec4(mix((fill + sun * s) / (fill + sun), vec3(1.0), veil), 1.0);
 }`
 
@@ -279,9 +295,10 @@ export class Towns {
     uShadowM: { value: new THREE.Matrix4() },
     uCast: { value: new THREE.Vector4(0, 0, 1, 0) },
   }
-  private mat = new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: { ...U, uClear: this.clear, ...this.cast }, defines: { PAD: '1024.0' }, side: THREE.DoubleSide })
-  private shadeMat = new THREE.ShaderMaterial({ vertexShader: shadeVert, fragmentShader: shadeFrag, uniforms: { ...U, uClear: this.clear, uEye: this.cast.uEye }, defines: { PAD: '1024.0' }, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })
-  private depthMat = new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: depthFrag, uniforms: { ...U, uClear: this.clear, uEye: this.cast.uEye }, defines: { PAD: '1024.0' }, side: THREE.DoubleSide })
+  private aside = { uAside: { value: Array.from({ length: ASIDE }, () => new THREE.Vector3()) }, uAsides: { value: 0 } }
+  private mat = new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: { ...U, uClear: this.clear, ...this.aside, ...this.cast }, defines: { PAD: '1024.0', ASIDE }, side: THREE.DoubleSide })
+  private shadeMat = new THREE.ShaderMaterial({ vertexShader: shadeVert, fragmentShader: shadeFrag, uniforms: { ...U, uClear: this.clear, ...this.aside, uEye: this.cast.uEye }, defines: { PAD: '1024.0', ASIDE }, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })
+  private depthMat = new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: depthFrag, uniforms: { ...U, uClear: this.clear, ...this.aside, uEye: this.cast.uEye }, defines: { PAD: '1024.0', ASIDE }, side: THREE.DoubleSide })
   private landMat = new THREE.ShaderMaterial({
     vertexShader: landVert, fragmentShader: landFrag, uniforms: { ...U, ...this.cast }, transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
@@ -293,6 +310,76 @@ export class Towns {
   private drawn = ''
   private drawnFrom = ''
   private drawnAt = 0
+  /** Around these points it is remembered where houses stand, so that nothing grows through them. */
+  keep: { x: number; z: number; half: number }[] = []
+  private taken = new Map<number, number>()
+  /** Which house that is: its middle, as the shader knows it, and its number. */
+  private owner = new Map<number, House>()
+  private gone = new Map<House, { want: number; now: number }>()
+  /** Goes up whenever more houses are known. */
+  version = 0
+  private spot = (x: number, z: number) => Math.floor(x / 5 + 100000) * 262144 + Math.floor(z / 5 + 100000)
+  built = (x: number, z: number) => this.taken.has(this.spot(x, z))
+  /** Height of the roof at a point, far below the ground where no house stands or where it made way for a scan. */
+  roof = (x: number, z: number) => {
+    const top = this.taken.get(this.spot(x, z))
+    if (top === undefined) return -1e4
+    const { ox, oz } = this.focus
+    if ((this.gone.get(this.owner.get(this.spot(x, z))!)?.now ?? 0) > 0.5) return -1e4
+    return this.clear.value.some((c) => c.w > 0.5 && Math.hypot(x - ox - c.x, z - oz - c.y) < c.z) ? -1e4 : top
+  }
+  /** Some houses are needed out of the way: those on the ground of a phone scan, and those between the eye and what it looks at. */
+  part(grounds: { x: number; z: number; r: number; on: number }[], eye?: THREE.Vector3Like, at?: THREE.Vector3Like, wide = 0) {
+    for (const g of this.gone.values()) g.want = 0
+    const ask = (x: number, z: number, y: number, on: number, hidden = false) => {
+      const key = this.spot(x, z)
+      if ((this.taken.get(key) ?? -1e4) < y) return
+      const h = this.owner.get(key)
+      if (!h || (h.stays && !hidden)) return
+      const g = this.gone.get(h)
+      if (g) g.want = Math.max(g.want, on)
+      else if (this.gone.size < ASIDE) this.gone.set(h, { want: on, now: 0 })
+    }
+    for (const { x, z, r, on } of grounds) if (on > 0) for (let a = -r; a <= r; a += 2) for (let b = -r; b <= r; b += 2) if (a * a + b * b <= r * r) ask(x + a, z + b, -1e3, on)
+    if (eye && at) {
+      const [dx, dz] = [at.x - eye.x, at.z - eye.z]
+      const l = Math.hypot(dx, dz) || 1
+      const n = Math.ceil(l / 2)
+      // A fan as wide as the picture where it reaches the scan.
+      for (const side of [-0.3, -0.15, 0, 0.15, 0.3]) for (let k = 0; k < n; k++) {
+        const t = k / n
+        const off = side * wide * t
+        ask(eye.x + dx * t - (dz / l) * off, eye.z + dz * t + (dx / l) * off, eye.y + (at.y - eye.y) * t - 0.5, 1, true)
+      }
+    }
+  }
+  private step(dt: number) {
+    const { uAside, uAsides } = this.aside
+    const { ox, oz } = this.focus
+    let n = 0
+    for (const [h, g] of this.gone) {
+      g.now = g.want > g.now ? Math.min(g.want, g.now + dt / 0.35) : Math.max(g.want, g.now - dt / 0.8)
+      if (g.now <= 0 && !g.want) this.gone.delete(h)
+      else uAside.value[n++].set(h.x - ox, h.z - oz, smooth(0, 1, g.now))
+    }
+    uAsides.value = n
+  }
+  private occupy(outline: P2[], mid: P2, X: number, Z: number, top: number, house: House) {
+    if (!this.keep.some((k) => Math.abs(X + mid[0] - k.x) < k.half && Math.abs(Z + mid[1] - k.z) < k.half)) return
+    outline.forEach((p, j) => {
+      const q = outline[(j + 1) % outline.length]
+      const n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 3)
+      const deep = Math.ceil(Math.hypot(p[0] - mid[0], p[1] - mid[1]) / 4)
+      for (let a = 0; a <= n; a++) for (let b = 0; b <= deep; b++) {
+        const [x, z] = [0, 1].map((k) => mid[k] + (p[k] + ((q[k] - p[k]) * a) / n - mid[k]) * (b / deep))
+        const at = this.spot(X + x, Z + z)
+        if (top >= (this.taken.get(at) ?? 0)) {
+          this.taken.set(at, top)
+          this.owner.set(at, house)
+        }
+      }
+    })
+  }
   private focus = { x: 0, z: 0, dist: 1e6, ox: 0, oz: 0 }
 
   constructor(private terrain: Terrain) {
@@ -333,11 +420,11 @@ export class Towns {
     const sun = U.uSun.value
     const cast = this.cast.uCast.value
     const up = THREE.MathUtils.smoothstep(sun.y, 0.0, 0.06)
-    cast.w = 0.94 * up * (1 - THREE.MathUtils.smoothstep(dist, 3400, 4600)) * (1 - U.uInside.value)
+    cast.w = 0.94 * up * (1 - THREE.MathUtils.smoothstep(dist, 3400, 4600))
     if (cast.w <= 0.01) return
     const [fx, fz, R] = this.reach()
     const key = [fx, fz, R, ox, oz, U.uExag.value.toFixed(3), sun.x.toFixed(3), sun.y.toFixed(3), sun.z.toFixed(3), this.blocks.reduce((n, b) => n + (b.mesh?.scale.y ?? 0), 0),
-      ...this.clear.value.map((c) => (c.w > 0 ? `${c.w.toFixed(2)} ${c.z.toFixed(0)}` : ''))].join()
+      ...this.aside.uAside.value.slice(0, this.aside.uAsides.value).map((v) => `${v.x.toFixed(0)} ${v.z.toFixed(1)}`), ...this.clear.value.map((c) => (c.w > 0 ? `${c.w.toFixed(2)} ${c.z.toFixed(0)}` : ''))].join()
     // On the walk the sun moves all the time; eight new pictures a second are plenty.
     const now = performance.now()
     const from = `${ox} ${oz}`
@@ -440,17 +527,26 @@ export class Towns {
     this.terrain.setAreas(tex, x0, z0, c.width * px, c.height * px)
   }
 
+  /** How much of the houses around a point stands, 0 to 1: for arriving in a town that is there already. */
+  laid(x: number, z: number) {
+    const m = this.meta
+    if (!m) return 0
+    const near = this.blocks.filter((b) => Math.hypot(Math.max(0, Math.abs((b.bx + 0.5) * m.block - x) - m.block / 2), Math.max(0, Math.abs((b.bz + 0.5) * m.block - z) - m.block / 2)) < 700)
+    return near.length ? near.reduce((n, b) => n + (b.state === 'none' ? 1 : b.mesh?.scale.y ?? 0), 0) / near.length : 1
+  }
+
   /** Something of each kind, so that the shaders can be prepared before the first town. */
-  samples = () => [this.mat, this.shadeMat].map((m) => new THREE.Mesh(new THREE.BufferGeometry(), m))
+  samples = () => [this.mat, this.shadeMat].map((m) => new THREE.Mesh(SAMPLE, m))
 
   /** `next`: where a flight is going to land. */
   update(dt: number, fx: number, fz: number, dist: number, ox: number, oz: number, next_?: { x: number; z: number; dist: number }) {
     const m = this.meta
     if (!m) return
     this.focus = { x: fx, z: fz, dist, ox, oz }
+    this.step(dt)
     if (!PHONE) {
       const [x, z, R] = this.reach()
-      const shown = dist < 4600 && U.uSun.value.y > 0 && U.uInside.value < 0.99
+      const shown = dist < 4600 && U.uSun.value.y > 0
       this.lay(x, z, shown ? R : -1e9, ox, oz)
     }
     const range = (d: number) => (d > 7000 ? 0 : PHONE ? 3500 : 5500)
@@ -488,7 +584,8 @@ export class Towns {
     }
     if (next && !this.busy) void this.fetch(next)
     // Building the shapes takes a few milliseconds of each frame until done.
-    const end = performance.now() + (dist > 45000 && next_ ? 8 : 3)
+    // Before the walk can start nobody sees a slow picture.
+    const end = performance.now() + (!get().ready ? (get().mode === 'overview' ? 10 : 24) : dist > 45000 && next_ ? 8 : 3)
     while (this.job && performance.now() < end) if (this.job.next().done) this.job = undefined
   }
 
@@ -522,6 +619,7 @@ export class Towns {
     const sIndex = new Pile(new Uint32Array(count * 48))
     const X = b.bx * m.block
     const Z = b.bz * m.block
+    const near = this.keep.some((k) => Math.abs(X + m.block / 2 - k.x) < k.half + m.block / 2 && Math.abs(Z + m.block / 2 - k.z) < k.half + m.block / 2)
     const inBlock = (a: number) => Math.min(m.block - 1, Math.max(1, a))
     const survey = (p: P2) => this.terrain.survey(X + inBlock(p[0]), Z + inBlock(p[1]))
     let top = 0
@@ -530,6 +628,7 @@ export class Towns {
     let at: number[] = [0, 0, 0]
     let wide = 0
     let deep = 0
+    let house: House | undefined
     const point = (): P2 => {
       const p: P2 = [view.getUint16(o, true) * m.unit - m.pad, view.getUint16(o + 2, true) * m.unit - m.pad]
       o += 4
@@ -593,6 +692,7 @@ export class Towns {
         wide = out > 14 ? Math.min(31, Math.round((out - 2) / 4)) : 0
         if (wide && (kind === 1 || kind === 2)) at[2] += 32768
       }
+      if (near) this.occupy(outer, mid, X, Z, this.terrain.survey(X + mid[0], Z + mid[1]) + eaves + rise, (house = flags & 2 && house ? house : { x: X + at[0] / 8 - m.pad, z: Z + at[1] / 8 - m.pad, stays: at[2] > 32767 }))
       const own = [at[0], at[1], at[2], Math.min(2047, Math.round(eaves * 8)) + 2048 * wide]
       top = Math.max(top, (at[2] % 32768) / 8 + eaves + rise)
       let v = pos.n / 3
@@ -748,6 +848,7 @@ export class Towns {
       this.group.add(b.shade)
     }
     b.state = 'ready'
+    if (near) this.version++
     this.busy = false
     this.group.add(b.mesh)
   }

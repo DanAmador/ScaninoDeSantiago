@@ -1,5 +1,7 @@
 import { DATA_BASE } from './config'
 import { file } from './net'
+import type { Setup } from './world/setup'
+import { moor } from './world/shift'
 
 export type Vec3 = [number, number, number]
 export interface Stage {
@@ -15,6 +17,9 @@ export interface Asset {
   type: string
   source?: string
   url: string
+  /** In the studio only: which training this is, and when it was finished, in seconds. */
+  way?: string
+  at?: number
 }
 /** Where to stand in a scan. `portrait` replaces what differs on upright phone screens. */
 export interface View {
@@ -22,6 +27,24 @@ export interface View {
   pitch?: number
   distance?: number
   focus?: Vec3
+  /** How far the view turns during a stay, in radians. */
+  turn?: number
+  /** The camera arrives exactly here, not in walking direction. In `portrait` it counts for upright screens only. */
+  fixed?: boolean
+}
+/** Added to every place by the laptop (pipeline/progress.py), never part of the published file. */
+export interface StudioInfo {
+  /** The place before the saved settings, for "Reset". */
+  base: Pick<Place, 'view' | 'scene'>
+  moved?: boolean
+  /** The light file for visitors was made from the cleaned-up scan, so points are missing in it already. */
+  cleaned?: boolean
+  /** The next four only for places with a finished splat. */
+  state?: 'look' | 'redo' | 'keep' | 'out'
+  stale?: boolean
+  way?: string
+  /** What visitors see now. */
+  published?: Pick<Place, 'position' | 'transform' | 'view' | 'scene' | 'assets' | 'fitted'> | null
 }
 export interface Place {
   id: string
@@ -37,8 +60,15 @@ export interface Place {
   transform?: { rotation?: [number, number, number, number]; scale?: number; offset?: Vec3 }
   /** False when size and heading are estimates (phone captures): shown on the land, not joined to it. */
   transformCertain?: boolean
+  /** What a drone scan was placed by, and the likely error in metres. */
+  fitted?: { by: 'map' | 'gps'; within: number; /** 2: its photos are lined up as they are now, see seats.ts. */ lineup?: number }
   /** focus: metres east, up and south of the place. */
   view?: View & { portrait?: View }
+  /** How it stands in the map, seen from the path, in metres: what is not given is worked out in world/shapes.ts. */
+  stand?: { across?: number; tall?: number; edge?: number; /** East, up, south of the place. */ focus?: Vec3; azimuth?: number; pitch?: number; distance?: number; /** Dan stands to the right (1) or left (-1). */ side?: number; /** Metres above its ground from which on nothing of it is shown. */ top?: number; /** Metres above its ground up to which nothing is shown: reflections in a floor. */ floor?: number; /** Metres before the eye that stay free of it, seen from the path. */ front?: number; /** Metres that Dan stands higher than the land, where its ground does. */ foot?: number; /** Where Dan stands: metres to the right of its middle, and towards the eye. */ dan?: [number, number]; /** There is no free spot for the drawn Dan beside it, or none on upright screens. */ alone?: 'all' | 'tall' }
+  /** How it is shown. Missing values mean the usual picture. */
+  scene?: Setup
+  studio?: StudioInfo
 }
 export interface GuidedPath {
   id: string
@@ -63,10 +93,10 @@ export interface SplatInfo {
   groundColor: Vec3
   /** Set for captures with a transform: numbers are metres east, up, south of the place. */
   metric?: boolean
-  patch?: { n: number; cell: number }
-  /** Least obstructed viewpoint, in splat space. */
+  patch?: { n: number; cell: number; /** Where it is, if not with the others in patches/. */ url?: string }
   /** Extra turn that makes y point down, for the few captures where it does not. Applied before centre and entry. */
   upright?: [number, number, number, number]
+  /** Least obstructed viewpoint, in splat space. */
   entry?: { dir: Vec3; dist: number }
 }
 export interface TerrainLevel<B> {
@@ -95,6 +125,8 @@ export interface PlaceNode extends Place {
   s: number
   /** When it was captured, or when the walk passed it. */
   when: number
+  /** The moment whose light falls on it, if another was chosen. */
+  lit?: number
   nearest: [number, number]
   splat?: Asset
 }
@@ -264,6 +296,26 @@ export interface World {
   info: Record<string, SplatInfo>
 }
 
+export interface Spot {
+  place?: PlaceNode
+  /** Route metres. */
+  s?: number
+}
+/** What an address points at: the id of a place or of a stage. `s` is the exact metre, if it is known. */
+export function locate(world: World, hash: string, s?: number): Spot | undefined {
+  let id = hash.replace(/^#/, '')
+  try {
+    id = decodeURIComponent(id)
+  } catch {
+    return
+  }
+  const place = world.byId.get(id)
+  if (place) return { place }
+  const stage = world.route.stages.findIndex((q) => q.id === id)
+  // One metre in, or rounding could end in the day before.
+  if (stage >= 0) return { s: s !== undefined && world.route.at(s).stage === stage ? s : world.route.stageStart(stage) + 1 }
+}
+
 export async function loadWorld(): Promise<World> {
   const [journey, terrain, info, names] = await Promise.all([
     json<Journey>('journey.json'),
@@ -281,8 +333,11 @@ export async function loadWorld(): Promise<World> {
   const route = new Route(stages, project)
   const places = journey.places.filter((p) => p.display !== 'none').map((p): PlaceNode => {
     const [x, z] = project(p.position[0], p.position[1])
-    const i = route.nearest(x, z, stages.findIndex((s) => s.id === p.stage))
-    return { ...p, x, z, s: route.s[i], when: p.date ? Date.parse(p.date) : route.time[i], nearest: [route.x[i], route.z[i]], splat: p.assets.find((a) => a.type === 'splat') }
+    const stage = stages.findIndex((s) => s.id === p.stage)
+    const i = route.nearest(x, z, stage)
+    const node: PlaceNode = { ...p, name: p.scene?.about?.name ?? p.name, x, z, s: route.s[i], when: p.date ? Date.parse(p.date) : route.time[i], nearest: [route.x[i], route.z[i]], splat: p.assets.find((a) => a.type === 'splat') }
+    moor(node, x, z, route, stage)
+    return node
   })
   const byId = new Map(places.map((p) => [p.id, p]))
   return { journey, terrain, route, places, byId, stops: path.stops.flatMap((id) => byId.get(id) ?? []), info, names }

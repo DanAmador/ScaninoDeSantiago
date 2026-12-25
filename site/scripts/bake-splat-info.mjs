@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
+import { pct, survey, turn } from './ground.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const env = path.join(here, '../.env.local')
@@ -30,125 +31,8 @@ function between(a, b) {
   const l = Math.hypot(...q)
   return q.map((v) => v / l)
 }
-const turn = ([x, y, z, w], [a, b, c]) => {
-  const t = [2 * (y * c - z * b), 2 * (z * a - x * c), 2 * (x * b - y * a)]
-  return [a + w * t[0] + y * t[2] - z * t[1], b + w * t[1] + z * t[0] - x * t[2], c + w * t[2] + x * t[1] - y * t[0]]
-}
-
-const pct = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]
 const out = {}
 
-/** Metric scenes: everything below is in metres east, up and south of the place. */
-function survey(place, asset, b) {
-  const n = b.readUInt32LE(8)
-  const frac = 1 / (1 << b[13])
-  const t = place.transform
-  const q = t.rotation ?? [0, 0, 0, 1]
-  const scale = t.scale ?? 1
-  const offset = t.offset ?? [0, 0, 0]
-  const alpha = 16 + n * 9
-  const col = alpha + n
-  const scl = col + n * 3
-  const N = 128
-  const CELL = 4
-  const half = (N * CELL) / 2
-  const cells = Array.from({ length: N * N }, () => [])
-  const pts = []
-  for (let i = 0; i < n; i++) {
-    const a = b[alpha + i] / 255
-    if (a < 0.35) continue
-    const size = Math.max(...[0, 1, 2].map((k) => Math.exp(b[scl + i * 3 + k] / 16 - 10))) * scale
-    if (size > 4) continue
-    const o = 16 + i * 9
-    const raw = [0, 1, 2].map((k) => (((b[o + k * 3] | (b[o + k * 3 + 1] << 8) | (b[o + k * 3 + 2] << 16)) << 8) >> 8) * frac)
-    const p = turn(q, raw).map((v, k) => v * scale + offset[k])
-    const cx = Math.floor((p[0] + half) / CELL)
-    const cz = Math.floor((p[2] + half) / CELL)
-    if (cx < 0 || cz < 0 || cx >= N || cz >= N) continue
-    const c = [0, 1, 2].map((k) => Math.min(1, Math.max(0, 0.5 + 0.282095 * ((b[col + i * 3 + k] / 255 - 0.5) / 0.15))))
-    cells[cz * N + cx].push([p[1], ...c, a])
-    if (i % 10 === 0) pts.push(p)
-  }
-  const near = (g, i, r, f) => {
-    const x = i % N
-    const z = (i - x) / N
-    const v = []
-    for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) if (x + dx >= 0 && z + dz >= 0 && x + dx < N && z + dz < N) v.push(g[(z + dz) * N + x + dx])
-    return f(v)
-  }
-  const mean = (v) => v.reduce((s, a) => s + a, 0) / v.length
-  // Covered means at least a sixth of the typical number of points per cell.
-  const counts = cells.map((c) => c.length)
-  const typical = pct(counts.filter((c) => c > 8).sort((a, z) => a - z), 0.5)
-  let solid = counts.map((c) => (c > typical / 6 ? 1 : 0))
-  // Keep the one connected piece around the middle, with its small holes closed.
-  solid = solid.map((_, i) => (near(solid, i, 1, mean) > 0.5 ? 1 : 0))
-  const seen = new Uint8Array(N * N)
-  let best = []
-  for (let i = 0; i < N * N; i++) {
-    if (!solid[i] || seen[i]) continue
-    const piece = [i]
-    seen[i] = 1
-    for (let k = 0; k < piece.length; k++)
-      for (const d of [1, -1, N, -N]) {
-        const j = piece[k] + d
-        if (j >= 0 && j < N * N && solid[j] && !seen[j]) {
-          seen[j] = 1
-          piece.push(j)
-        }
-      }
-    if (piece.length > best.length) best = piece
-  }
-  let mask = new Float32Array(N * N)
-  for (const i of best) mask[i] = 1
-  mask = mask.map((_, i) => near(mask, i, 2, mean))
-  // Ground: low points of each cell, opened so walls and tree crowns do not count, then smoothed.
-  let h = cells.map((c) => (c.length > 8 ? pct(c.map((p) => p[0]).sort((a, z) => a - z), 0.12) : NaN))
-  const inside = new Set(best)
-  h = h.map((v, i) => (inside.has(i) ? v : NaN))
-  const finite = (v) => v.filter((a) => !Number.isNaN(a))
-  const low = h.map((v, i) => (Number.isNaN(v) ? v : near(h, i, 2, (a) => pct(finite(a).sort((m, k) => m - k), 0.15))))
-  let ground = low.map((v, i) => (Number.isNaN(v) ? v : near(low, i, 2, (a) => mean(finite(a)))))
-  let rgb = [1, 2, 3].map((k) =>
-    cells.map((c, i) => {
-      if (!inside.has(i)) return NaN
-      const g = c.filter((p) => p[0] < ground[i] + 2.5)
-      const w = g.reduce((s, p) => s + p[4], 0)
-      return w ? g.reduce((s, p) => s + p[k] * p[4], 0) / w : NaN
-    }),
-  )
-  const spread = (g) => {
-    for (let k = 0; k < N && g.some(Number.isNaN); k++) g = g.map((v, i) => (Number.isNaN(v) ? near(g, i, 1, (a) => (finite(a).length ? mean(finite(a)) : NaN)) : v))
-    return g
-  }
-  // Beyond the capture both fade evenly, colour towards its average.
-  const relax = (g, pull) => {
-    const known = g.map((v) => !Number.isNaN(v))
-    const m = mean(finite(g))
-    g = spread(g)
-    for (let k = 0; k < 160; k++) g = g.map((v, i) => (known[i] ? v : near(g, i, 1, mean) * (1 - pull) + m * pull))
-    return g
-  }
-  ground = relax(ground, 0)
-  rgb = rgb.map((g) => relax(g, 0.01))
-  const file = Buffer.alloc(N * N * 6)
-  for (let i = 0; i < N * N; i++) {
-    for (let k = 0; k < 3; k++) file[i * 4 + k] = Math.round(near(rgb[k], i, 1, mean) * 255)
-    file[i * 4 + 3] = Math.round(mask[i] * 255)
-    file.writeInt16LE(Math.max(-32000, Math.min(32000, Math.round(ground[i] * 100))), N * N * 4 + i * 2)
-  }
-  fs.mkdirSync(path.join(dataDir, 'patches'), { recursive: true })
-  fs.writeFileSync(path.join(dataDir, 'patches', place.id + '.bin'), zlib.deflateRawSync(file, { level: 9 }))
-  const at = best.map((i) => Math.hypot(((i % N) + 0.5) * CELL - half, (Math.floor(i / N) + 0.5) * CELL - half)).sort((a, z) => a - z)
-  const round = (v) => Math.round(v * 1000) / 1000
-  const mid = near(ground, (N / 2) * N + N / 2, 2, mean)
-  const info = {
-    metric: true, points: n, center: [0, 0, 0], ground: round(mid), top: round(pct(pts.map((p) => p[1]).sort((a, z) => a - z), 0.98)),
-    radius: round(pct(at, 0.8)), groundColor: rgb.map((g) => round(mean(best.map((i) => g[i])))), patch: { n: N, cell: CELL },
-  }
-  console.log(asset.url, 'metric, covers', best.length * CELL * CELL, 'm2, radius', info.radius, 'ground', info.ground, 'colour', info.groundColor.join())
-  return info
-}
 for (const place of journey.places)
   for (const asset of place.assets) {
     if (asset.type !== 'splat') continue
@@ -159,7 +43,11 @@ for (const place of journey.places)
     }
     const b = zlib.gunzipSync(fs.readFileSync(file))
     if (place.transform && place.transformCertain !== false) {
-      out[asset.url] = { ...survey(place, asset, b), bytes: fs.statSync(file).size }
+      const { info, file: patch, covers } = survey(place, b)
+      fs.mkdirSync(path.join(dataDir, 'patches'), { recursive: true })
+      fs.writeFileSync(path.join(dataDir, 'patches', place.id + '.bin'), patch)
+      console.log(asset.url, 'metric, covers', covers, 'm2, radius', info.radius, 'ground', info.ground, 'colour', info.groundColor.join())
+      out[asset.url] = { ...info, bytes: fs.statSync(file).size }
       continue
     }
     const version = b.readUInt32LE(4)

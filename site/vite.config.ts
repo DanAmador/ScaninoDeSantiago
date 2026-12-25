@@ -87,5 +87,6 @@ export default defineConfig({
   // Served as it is while developing, so that it is repaired there too.
   optimizeDeps: { exclude: ['@sparkjsdev/spark'] },
   worker: { format: 'es' },
+  define: { __STUDIO__: 'false' },
   build: { target: 'es2022', chunkSizeWarningLimit: 5000 },
 })

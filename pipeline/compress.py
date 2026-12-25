@@ -4,25 +4,38 @@
     python pipeline/compress.py --only luma-memory-grave drone-0062
     python pipeline/compress.py --list             sizes so far, nothing is converted
 
-Each scan is thinned to the same number of points, sorted into a tree from coarse to fine and written
+Of a drone scan, first everything goes that the site never draws (site/scripts/shown.mjs): most of the points of a flight lie outside
+the ground it covers or the circle that is shown. Only what is still over the limit then is thinned. Each scan is sorted into a tree from coarse to fine and written
 as one .rad file, which the site reads piece by piece with Range requests: about 0.8 MB is enough for
 a first picture. Runs on the processor only. The originals are only ever read.
+
+What was marked in the studio under "Clean up" is taken out of a copy first (site/scripts/clean.mjs), so visitors never
+load it. A scan is converted again when its clean-up changes, or the part of it that is shown.
+
+pipeline/preview.py uses all this for a local look at new scans: CAMINO_WEB is the folder of the light files, CAMINO_DATA that of
+journey.json, CAMINO_SPLATS one with originals that come before all others.
 """
-import argparse, json, os, subprocess, sys, time
+import argparse, hashlib, json, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(ROOT, "site")
 WORK = os.path.join(os.environ.get("CAMINO_FOOTAGE", os.path.join(os.path.expanduser("~"), "Videos", "Camino")), "_work")
-OUT = os.path.join(WORK, "web", "splats")
-TEMP = os.path.join(WORK, "cache", "compress")
-MANIFEST = os.path.join(WORK, "web", "manifest.json")
-SOURCES = [os.path.join(ROOT, "public", "splats"), os.path.join(WORK, "splats")]
+WEB = os.environ.get("CAMINO_WEB") or os.path.join(WORK, "web")
+DATA = os.environ.get("CAMINO_DATA") or os.path.join(SITE, "public", "data")
+OUT = os.path.join(WEB, "splats")
+TEMP = os.path.join(WEB, "work") if os.environ.get("CAMINO_WEB") else os.path.join(WORK, "cache", "compress")
+MANIFEST = os.path.join(WEB, "manifest.json")
+SOURCES = [*filter(None, [os.environ.get("CAMINO_SPLATS")]), os.path.join(ROOT, "public", "splats"), os.path.join(WORK, "prep", "splats"), os.path.join(WORK, "splats")]  # as in build_journey.py: prep wins
 THIN = os.path.join(WORK, "tools/splat-transform/node_modules/@playcanvas/splat-transform/bin/cli.mjs")
 if not os.path.exists(THIN):  # on GitHub, where the site brings its own copy
     THIN = os.path.join(SITE, "node_modules/@playcanvas/splat-transform/bin/cli.mjs")
+SHOWN, SHOWN_RULE = os.path.join(SITE, "scripts/shown.mjs"), [os.path.join(SITE, f) for f in ("scripts/shown.mjs", "scripts/ground.mjs", "src/world/shown.ts")]
+CUT, RULE = os.path.join(SITE, "scripts/clean.mjs"), os.path.join(SITE, "src/studio/clean/cut.js")
+from build_journey import SAVED as SCENES  # what was saved in the studio
 SPARK = os.path.join(SITE, "node_modules/@sparkjsdev/spark/dist")
 DRONES, LIMIT, AIM = 41, 1000e6, 900e6
+MOST, MOST_DRONE = 600_000, 720_000  # points kept. The scans trained for the shown part have 675,000 and are never thinned
 VERSION = 1  # raise when ENCODER changes what it writes
 
 ENCODER = r'''
@@ -189,7 +202,7 @@ console.log(JSON.stringify({ points, nodes: tree.numSplats, bytes: file.length, 
 
 
 def scans():
-    journey = json.load(open(os.path.join(SITE, "public/data/journey.json"), encoding="utf8"))
+    journey = json.load(open(os.path.join(DATA, "journey.json"), encoding="utf8"))
     found, missing = [], []
     for p in journey["places"]:
         splat = next((a for a in p.get("assets", []) if a["type"] == "splat"), None)
@@ -199,6 +212,51 @@ def scans():
         path = next((f for f in (os.path.join(d, name) for d in SOURCES) if os.path.isfile(f)), None)
         found.append((p["id"], path)) if path else missing.append((p["id"], name))
     return found, missing
+
+
+def cuts():
+    """What the clean-up of the studio takes out of each scan: the job for clean.mjs, only where there is something to do."""
+    try:
+        said = json.load(open(SCENES, encoding="utf8")).get("places", {})
+    except FileNotFoundError:
+        return {}
+    journey = json.load(open(os.path.join(DATA, "journey.json"), encoding="utf8"))
+    out = {}
+    for p in journey["places"]:
+        clean = said.get(p["id"], {}).get("scene", {}).get("clean", {})
+        shapes = [s for s in clean.get("shapes", []) if not s.get("off")]
+        if p.get("transform") and (shapes or clean.get("loose")):
+            out[p["id"]] = {"transform": p["transform"], "shapes": shapes, "loose": clean.get("loose", 0)}
+    return out
+
+
+def views():
+    """The job for shown.mjs, for every drone scan: where it stands, how much of it is shown, and its water."""
+    read = lambda n: json.load(open(os.path.join(DATA, n), encoding="utf8"))
+    journey, water = read("journey.json"), read("water.json") if os.path.exists(os.path.join(DATA, "water.json")) else {}
+    out = {}
+    for p in journey["places"]:
+        if not p.get("transform") or p.get("transformCertain") is False: continue
+        s = p.get("scene") or {}
+        scene = {"clean": {k: v for k, v in s.get("clean", {}).items() if k in ("reach", "middle", "soft", "largest")}, "shift": {k: v for k, v in s.get("shift", {}).items() if k in ("turn", "size")}}
+        if "water" in s: scene["water"] = s["water"]
+        out[p["id"]] = {"place": {"id": p["id"], "transform": p["transform"], "scene": scene},
+                        "water": {k: {p["id"]: water[k][p["id"]]} for k in ("places", "frames") if p["id"] in water.get(k, {})}}
+    return out
+
+
+def shown_sign(view):
+    """A short name for the part that is shown. The same as long as the same points would stay."""
+    if not view: return None
+    return hashlib.md5((json.dumps(view, sort_keys=True) + "".join(open(f, encoding="utf8").read() for f in SHOWN_RULE)).encode()).hexdigest()[:10]
+
+
+def sign(job):
+    """A short name for a clean-up. The same as long as the same points would go."""
+    if not job:
+        return None
+    rule = open(RULE, encoding="utf8").read()
+    return hashlib.md5((json.dumps(job, sort_keys=True) + rule).encode()).hexdigest()[:10]
 
 
 def load():
@@ -217,8 +275,9 @@ def save(done):
 def stale():
     """Scans whose .rad was made from another version of the original. The site would draw those old points
     with the new position and ground, so build_journey.py asks for this after every change."""
-    done = load()
-    old = lambda i, p: i in done and done[i]["stamp"].split()[1:3] != stamp(p, 0, 0).split()[1:3]
+    done, jobs, seen = load(), cuts(), views()
+    old = lambda i, p: i in done and (done[i]["stamp"].split()[1:3] != stamp(p, 0, 0).split()[1:3] or done[i].get("cut") != sign(jobs.get(i))
+                                      or "shown" in done[i] and done[i]["shown"] != shown_sign(seen.get(i)))
     return [i for i, p in scans()[0] if old(i, p)]
 
 
@@ -234,26 +293,42 @@ def run(*cmd):
     return r.stdout
 
 
-def convert(id, path, points, base):
+def convert(id, path, points, base, job=None, view=None):
+    cut, note, part_ = os.path.join(TEMP, id + ".cut.spz"), os.path.join(TEMP, id + ".cut.json"), os.path.join(TEMP, id + ".shown.spz")
     ply, part = os.path.join(TEMP, id + ".ply"), os.path.join(TEMP, id + ".rad")
     t = time.time()
     try:
-        thin = lambda *how: run("node", THIN, "-w", "-g", "cpu", path, "-N", "-H", "0", *how, "--ply-logit-opacity", ply)
-        thin("--decimate-adaptive", str(points))
+        source, cleaned = path, {}
+        if job:
+            with open(note, "w", encoding="utf8") as f:
+                json.dump(job, f)
+            told = json.loads(run("node", CUT, path, note, cut))
+            cleaned = {"gone": told["gone"], "cut": sign(job)}
+            source = cut
+            # What stays is kept as fine as before, so what goes makes the file smaller.
+            if not view: points = max(1000, round(points * (1 - told["gone"] / told["points"])))
+        few = False
+        if view:
+            with open(note, "w", encoding="utf8") as f: json.dump(view, f)
+            told = json.loads(run("node", SHOWN, source, note, part_, path))
+            cleaned |= {"unseen": told["unseen"], "shown": shown_sign(view)}
+            few, source = told["points"] - told["unseen"] <= points, part_
+        thin = lambda *how: run("node", THIN, "-w", "-g", "cpu", source, "-N", "-H", "0", *how, "--ply-logit-opacity", ply)
+        thin(*([] if few else ["--decimate-adaptive", str(points)]))
         info = json.loads(run("node", os.path.join(TEMP, "encode.mjs"), SPARK, ply, part, str(base)).strip().splitlines()[-1])
         os.replace(part, os.path.join(OUT, id + ".rad"))
     finally:
-        for f in (ply, part):
+        for f in (ply, part, cut, note, part_):
             if os.path.exists(f):
                 os.remove(f)
-    return {**info, "source": os.path.basename(path), "was": os.path.getsize(path), "seconds": round(time.time() - t)}
+    return {**info, **cleaned, "source": os.path.basename(path), "was": os.path.getsize(path), "seconds": round(time.time() - t)}
 
 
 def report(done, ids):
     here = {i: done[i] for i in ids if i in done}
     size = sum(d["bytes"] for d in here.values())
     print(f"\n{len(here)} of {len(ids)} scans done, {size / 1e6:.0f} MB (were {sum(d['was'] for d in here.values()) / 1e6:.0f} MB)")
-    if not here:
+    if not here or os.environ.get("CAMINO_WEB"):  # a preview holds only a few scans, which says nothing about them all
         return
     mean = lambda drone: (lambda v: sum(v) / len(v) if v else size / len(here))([d["bytes"] for i, d in here.items() if i.startswith("drone-") == drone])
     phones = sum(not i.startswith("drone-") for i in ids)
@@ -265,15 +340,19 @@ def report(done, ids):
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--only", nargs="+", metavar="ID", help="place ids")
-    a.add_argument("--points", type=int, default=600_000, help="points kept per scan")
+    a.add_argument("--points", type=int, default=MOST, help="points kept per phone scan")
+    a.add_argument("--drone-points", type=int, default=MOST_DRONE, help="points kept per drone scan, after what is never shown is gone")
     a.add_argument("--base", type=float, default=3, help="how much coarser each level is; higher is smaller but rougher from afar")
     a.add_argument("--jobs", type=int, default=3, help="scans at a time, about 2 GB of memory each")
     a.add_argument("--list", action="store_true")
     a = a.parse_args()
+    if away := [os.path.basename(f) for f in (*SHOWN_RULE, CUT, RULE, SPARK) if not os.path.exists(f)]:
+        sys.exit(f"This does not work from here: {', '.join(away)} is not in {SITE}. Run it from _work/studio: python pipeline/compress.py")
     found, missing = scans()
     for id, name in missing:
         print("no file for", id, name)
-    ids, done = [i for i, _ in found], load()
+    ids, done, jobs, seen = [i for i, _ in found], load(), cuts(), views()
+    most = lambda i: a.drone_points if i in seen else a.points
     if a.list:
         return report(done, ids)
     if a.only:
@@ -284,15 +363,15 @@ def main():
     with open(os.path.join(TEMP, "encode.mjs"), "w", encoding="utf8", newline="\n") as f:
         f.write(ENCODER)
     todo = [(i, p) for i, p in found if (not a.only or i in a.only)
-            and not (done.get(i, {}).get("stamp") == stamp(p, a.points, a.base) and os.path.isfile(os.path.join(OUT, i + ".rad")))]
+            and not (done.get(i, {}).get("stamp") == stamp(p, most(i), a.base) and done[i].get("cut") == sign(jobs.get(i)) and done[i].get("shown") == shown_sign(seen.get(i)) and os.path.isfile(os.path.join(OUT, i + ".rad")))]
     print(f"{len(todo)} to convert")
     failed = 0
 
     def one(job):
         id, path = job
         try:
-            mark = stamp(path, a.points, a.base)
-            return id, {**convert(id, path, a.points, a.base), "stamp": mark}, None
+            mark = stamp(path, most(id), a.base)
+            return id, {**convert(id, path, most(id), a.base, jobs.get(id), seen.get(id)), "stamp": mark}, None
         except Exception as e:
             return id, None, e
 
@@ -304,7 +383,8 @@ def main():
                 continue
             done[id] = info
             save(done)
-            print(f"{id:36} {info['was'] / 1e6:5.1f} -> {info['bytes'] / 1e6:4.1f} MB, first picture {info['first'] / 1e6:.2f} MB, {info['seconds']} s", flush=True)
+            print(f"{id:36} {info['was'] / 1e6:5.1f} -> {info['bytes'] / 1e6:4.1f} MB, first picture {info['first'] / 1e6:.2f} MB, {info['seconds']} s"
+                  + (f", {info['points']:,} points, {info['unseen']:,} never shown" if "unseen" in info else "") + (f", {info['gone']} points cleaned away" if "gone" in info else ""), flush=True)
     report(done, ids)
     sys.exit(1 if failed else 0)
 

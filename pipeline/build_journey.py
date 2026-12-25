@@ -10,6 +10,11 @@ from datetime import datetime, timezone
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # What each flight filmed: found from GPS, gimbal direction and OpenStreetMap, then checked against the pictures.
 NAMES = json.load(open(os.path.join(ROOT, "pipeline", "drone_names.json"), encoding="utf8"))
+# Real size of every phone scan and how it was filmed; and from which side it is seen on the walk, where that was chosen.
+SIZES, STANDS = os.path.join(ROOT, "pipeline", "sizes.json"), os.path.join(ROOT, "pipeline", "stands.json")
+# What was saved in the studio. The page that saves it runs from the project's own folder, this file mostly from _work/studio.
+SAVED = os.environ.get("CAMINO_SCENES") or next((f for f in (os.path.join(ROOT, "pipeline", "scenes.json"), os.path.join(os.path.expanduser("~"), "OneDrive", "Documents", "Coding", "ScaninoDeSantiago", "pipeline", "scenes.json"))
+                                                 if os.path.exists(f)), os.path.join(ROOT, "pipeline", "scenes.json"))
 TRIP = ("2024-08-05", "2024-08-28")
 JOIN_METRES = 30
 SPACING_METRES = 25
@@ -51,6 +56,47 @@ def merge(base, extra):
     for k, v in extra.items():
         base[k] = merge(dict(base[k]), v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
     return base
+
+
+def indoors():
+    """The phone scans taken inside a building, from sizes.json."""
+    return {id for id, q in read(SIZES).items() if q.get("indoor")}
+
+
+def turns():
+    """How far one can turn beside the phone scans that were filmed from one side only, from stands.json."""
+    return {id: q["turn"] for id, q in read(STANDS).items() if q.get("turn")}
+
+
+def read(path):
+    if not os.path.exists(path): return {}
+    with open(path, encoding="utf8") as f: return json.load(f)
+
+
+def sized(p, sizes, stands):
+    """Give a phone scan its real size (sizes.json), and say from where it is seen on the walk (`stand`, with the directions of stands.json).
+    Comes before the settings of the studio: those were chosen on the scan at its real size."""
+    q = sizes.get(p["id"])
+    if not q or not p.get("transform") or p.get("transformCertain") is not False or not q.get("scale", 0) > 0: return
+    fine = lambda v: round(v, 4)
+    k = q["scale"] / p["transform"]["scale"]
+    if abs(k - 1) > 1e-4: p["transform"] = {**p["transform"], "scale": q["scale"]}
+    if not q.get("focus"): return
+    # The subject stands on the land. A scan whose floor lies lower than where the phone was held is lifted by that much.
+    up = max(0, -(q.get("base") or 0))
+    p["transform"]["offset"] = [q["offset"][0], fine(q["offset"][1] + up), q["offset"][2]]
+    focus = [q["focus"][0], fine(q["focus"][1] + up), q["focus"][2]]
+    # Looked at closely, it is seen as it was filmed.
+    p["view"] = {"azimuth": q["azimuth"], "pitch": q["pitch"], "distance": fine(q["viewDistance"] * .68), "focus": focus}
+    if q.get("indoor"): p["scene"] = {"setting": "indoor", **p.get("scene", {})}
+    # Filmed from one side only: whoever looks closely does not turn round to where there is nothing. The studio can change it.
+    stand = dict(stands.get(p["id"], {}))
+    turn = stand.pop("turn", None)
+    if turn: p["scene"] = {**p.get("scene", {}), "limits": {"yaw": turn, **p.get("scene", {}).get("limits", {})}}
+    # Something low is as wide as it was cut out, something tall about as wide as it is tall.
+    edge = min(q["radius"], 26)
+    p["stand"] = {"tall": q["height"], "across": fine(max(q["height"], 2 * (edge - q["height"]))), "edge": edge, "focus": focus,
+                  "azimuth": q["azimuth"], "distance": fine(min(q["viewDistance"], 45)), **stand}
 
 
 def thin(points, spacing=SPACING_METRES):
@@ -121,7 +167,8 @@ def on_map(p, fix):
     p["fitted"] = {"by": fix["by"], "within": fix["within"]}
 
 
-def build(tracks, luma, srts, overrides, results=(), anchors=None, scenes=None, out=()):
+def build(tracks, luma, srts, overrides, results=(), anchors=None, scenes=None, out=(), ready=None):
+    """ready: what was measured after a training (pipeline/preview.py), in the form of overrides.json. The owner's choices come after it."""
     stages, points = [], []
     for n, (name, start, coords) in enumerate(tracks, 1):
         full = [[p["lng"], p["lat"], p["alt"], start + p["t"] / 1000] for p in coords]
@@ -182,8 +229,10 @@ def build(tracks, luma, srts, overrides, results=(), anchors=None, scenes=None, 
     for p in places:
         if p["id"] in done:
             settle(p, done[p["id"]], anchors)
-    for extra in (anchors or {}, overrides, approved(scenes)):
+    for extra in (anchors or {}, ready or {}, overrides):
         places = [merge(p, extra.get("places", {}).get(p["id"], {})) for p in places]
+    for p in places: sized(p, read(SIZES), read(STANDS))
+    places = [chosen(p, (scenes or {}).get("places", {}).get(p["id"], {})) for p in places]
     for p in places:
         if p["id"] in out:  # known, but nothing of it is shown
             p.update(assets=[], display="none"); p.pop("scene", None)
@@ -219,11 +268,19 @@ def settle(p, r, anchors):
     before = (anchors or {}).get("earlier", {}).get(p["id"])
     if r.get("earlier") and fix: fix = older(before, fix)
     if fix: on_map(p, fix)
+    if not r.get("earlier"): p["fitted"] = {**p.get("fitted", {"by": "gps", "within": 4.6}), "lineup": 2}  # Dan's spot is written in these axes, see seats.ts
 
 
-def approved(scenes):
-    """The part of scenes.json that belongs in journey.json."""
-    return {"places": {id: {k: s[k] for k in ("scene", "view") if s.get(k)} for id, s in (scenes or {}).get("places", {}).items()}}
+def approved(scenes, studio=False):
+    """The part of scenes.json that belongs in journey.json. What the clean-up takes away is gone from the files of the site
+    (compress.py), so only the studio needs to hear of it."""
+    def own(k, v):
+        if k != "scene": return v
+        v = {q: x for q, x in v.items() if q != "checked"}  # what the owner has looked at is his own note
+        if studio or "clean" not in v: return v
+        clean = {q: x for q, x in v.pop("clean").items() if q not in ("shapes", "loose")}
+        return {**v, "clean": clean} if clean else v
+    return {"places": {id: {k: own(k, s[k]) for k in ("scene", "view") if s.get(k) and own(k, s[k])} for id, s in (scenes or {}).get("places", {}).items()}}
 
 
 def left_out(notes):
@@ -231,10 +288,55 @@ def left_out(notes):
     return {id for id, n in notes.items() if n.get("verdict") == "out"}
 
 
+def along(water, was, now):
+    """Waters written for a splat with the transform.offset `was`, for one with `now`. Every training puts the middle elsewhere.
+    The same as site/src/world/water/rebase.ts."""
+    d = [b - a for a, b in zip(was or [0, 0, 0], now or [0, 0, 0])]
+    if not water or sum(map(abs, d)) < .005: return water
+    ring = lambda r: [[round(q[0] + d[0], 2), round(q[1] + d[2], 2), *q[2:]] for q in r]
+    return [{**w, "level": round(w["level"] + d[1], 2), "outline": ring(w["outline"]), **({"holes": [ring(h) for h in w["holes"]]} if w.get("holes") else {}),
+             **({"spouts": ring(w["spouts"])} if w.get("spouts") else {}), **({"zones": [{**z, "at": ring(z["at"])} for z in w["zones"]]} if w.get("zones") else {})} for w in water]
+
+
+def carry(saved, was, now):
+    """What the owner saved (view, scene), with every point in it moved along from a splat with the offset `was` to one with `now`.
+    A new training puts the middle of a place elsewhere, and all points count from there. The same as site/src/studio/carry.ts."""
+    d = [b - a for a, b in zip(was or now or [0, 0, 0], now or was or [0, 0, 0])]
+    if sum(map(abs, d)) < .005: return saved
+    spot = lambda q: [round(a + b, 4) for a, b in zip(q, d)]
+    def group(v, *points): return {k: spot(x) if k in points and x else x for k, x in v.items()} if isinstance(v, dict) else v
+    def view(v):
+        v = group(v, "focus")
+        return {**v, "portrait": group(v["portrait"], "focus")} if isinstance(v, dict) and v.get("portrait") else v
+    out = {k: v for k, v in saved.items()}
+    if out.get("view"): out["view"] = view(out["view"])
+    c = out.get("scene")
+    if not c: return out
+    c = out["scene"] = dict(c)
+    if c.get("walk"): c["walk"] = view(c["walk"])
+    if c.get("dan"): c["dan"] = group(c["dan"], "at")
+    if c.get("notes"): c["notes"] = [{**group(n, "at"), **({"view": view(n["view"])} if n.get("view") else {})} for n in c["notes"]]
+    if (c.get("path") or {}).get("keys"): c["path"] = {**c["path"], "keys": [group(k, "eye", "look") for k in c["path"]["keys"]]}
+    if c.get("water"): c["water"] = along(c["water"], was, now)
+    if c.get("clean"):
+        q = c["clean"] = dict(c["clean"])
+        if q.get("shapes"): q["shapes"] = [group(x, "at") for x in q["shapes"]]
+        if q.get("middle"): q["middle"] = [round(q["middle"][0] + d[0], 4), round(q["middle"][1] + d[2], 4)]
+    return out
+
+
+def chosen(p, saved, studio=False):
+    """Lays what the owner saved over a place, where its scan stands now. Changes p."""
+    if saved.get("seat"): saved = carry(saved, saved["seat"].get("offset"), p.get("transform", {}).get("offset"))
+    return merge(p, approved({"places": {p["id"]: saved}}, studio)["places"][p["id"]])
+
+
 def moved(p, saved):
-    """Was the scan trained or placed again since these settings were saved? Then points given in metres from the place may be off."""
+    """Was the scan trained or placed again since its views and points were chosen? They move along, but should be looked at once more.
+    `look` stays until one of them is saved again."""
     seat, scene = saved.get("seat"), saved.get("scene", {})
-    if not seat or not (saved.get("view") or any(k in scene for k in ("limits", "path", "notes"))): return False
+    if not seat or not (saved.get("view") or any(k in scene for k in ("limits", "path", "notes", "walk", "dan", "water")) or scene.get("clean", {}).get("shapes")): return False
+    if seat.get("look"): return True
     was, now = seat.get("offset") or [0, 0, 0], p.get("transform", {}).get("offset") or [0, 0, 0]
     return metres(seat["position"], p["position"]) > .5 or max(abs(a - b) for a, b in zip(was, now)) > .5
 
@@ -258,7 +360,7 @@ def main():
     a = a.parse_args()
     load = lambda p: json.load(open(p, encoding="utf8"))
     over = os.path.join(ROOT, "pipeline", "overrides.json")
-    scenes = os.environ.get("CAMINO_SCENES") or os.path.join(ROOT, "pipeline", "scenes.json")  # saved by the studio
+    scenes = SAVED
     anchors = os.path.join(ROOT, "pipeline", "anchors.json")  # made by anchor_scans.py
     notes = os.environ.get("PROGRESS_NOTES") or os.path.join(a.footage, "_work", "prep", "comments.json")  # as in progress.py
     out = left_out(load(notes)) if os.path.exists(notes) else set()

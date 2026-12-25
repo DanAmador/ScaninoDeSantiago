@@ -104,14 +104,24 @@
   },
   "luma-abandoned-house": {
    "view": {
-    "azimuth": 1.2,
-    "pitch": 0.12,
-    "distance": 4,
+    "azimuth": -2.617,
+    "pitch": 0.174,
+    "distance": 4.31,
     "focus": [
-     -2.8,
-     1.35,
-     0
-    ]
+     0.81,
+     0.7,
+     1.59
+    ],
+    "portrait": {
+     "azimuth": -2.617,
+     "pitch": 0.174,
+     "distance": 3.81,
+     "focus": [
+      0.81,
+      0.7,
+      1.59
+     ]
+    }
    }
   },
   "luma-fiddler": {
@@ -165,19 +175,38 @@
       -3.1,
       1.31,
       -3.36
-     ]
-    }
+     ],
+     "distance": 9.09
+    },
+    "distance": 10.5,
+    "focus": [
+     -4.0,
+     1.8,
+     -2.3
+    ]
    }
   },
   "luma-padron-church": {
    "view": {
+    "turn": 0.05,
     "portrait": {
      "focus": [
-      3.68,
-      2.12,
-      -5.43
-     ]
-    }
+      -11.42,
+      1.84,
+      -7.37
+     ],
+     "azimuth": 1.472,
+     "pitch": -0.074,
+     "distance": 9.81
+    },
+    "azimuth": 1.442,
+    "pitch": -0.074,
+    "distance": 11.08,
+    "focus": [
+     -11.38,
+     1.84,
+     -7.7
+    ]
    }
   },
   "luma-goal-obelisk": {
@@ -188,7 +217,8 @@
       0.58,
       -1.18
      ]
-    }
+    },
+    "distance": 4.4
    }
   },
   "luma-memory-grave": {
@@ -198,6 +228,541 @@
       -1.38,
       2.03,
       -1.12
+     ]
+    }
+   }
+  },
+  "luma-scare-crow": {
+   "view": {
+    "portrait": {
+     "focus": [
+      -2.27,
+      1.41,
+      -1.41
+     ]
+    }
+   }
+  },
+  "luma-caxinas-brunnen": {
+   "view": {
+    "portrait": {
+     "focus": [
+      -0.1,
+      1.28,
+      -0.89
+     ]
+    }
+   }
+  },
+  "luma-tememos": {
+   "view": {
+    "azimuth": -0.506,
+    "pitch": 0.26,
+    "distance": 7.44,
+    "focus": [
+     -1.2,
+     0.38,
+     -1.72
+    ],
+    "portrait": {
+     "azimuth": -0.506,
+     "pitch": 0.21,
+     "distance": 6.58,
+     "focus": [
+      -2.2,
+      1.2,
+      0.09
+     ]
+    }
+   }
+  },
+  "luma-che-gue-bar-a": {
+   "view": {
+    "azimuth": -2.225,
+    "pitch": 0.222,
+    "distance": 3.88,
+    "focus": [
+     2.44,
+     0.66,
+     0.98
+    ],
+    "portrait": {
+     "azimuth": -2.225,
+     "pitch": 0.222,
+     "distance": 3.43,
+     "focus": [
+      2.44,
+      0.66,
+      0.98
+     ]
+    }
+   }
+  },
+  "luma-salvation-outpost": {
+   "view": {
+    "azimuth": 1.303,
+    "pitch": 0.323,
+    "distance": 2.2,
+    "focus": [
+     -1.87,
+     0.75,
+     0.24
+    ],
+    "portrait": {
+     "azimuth": 1.303,
+     "pitch": 0.323,
+     "distance": 1.95,
+     "focus": [
+      -1.87,
+      0.75,
+      0.24
+     ]
+    }
+   }
+  },
+  "luma-jalopi": {
+   "view": {
+    "azimuth": -0.535,
+    "pitch": 0.258,
+    "distance": 5.9,
+    "focus": [
+     -0.06,
+     0.06,
+     -2.34
+    ],
+    "portrait": {
+     "azimuth": -0.535,
+     "pitch": 0.258,
+     "distance": 5.22,
+     "focus": [
+      -0.31,
+      0.19,
+      -1.92
+     ]
+    }
+   }
+  },
+  "luma-horsey": {
+   "view": {
+    "azimuth": -0.44,
+    "pitch": -0.036,
+    "distance": 10.35,
+    "focus": [
+     0.39,
+     1.89,
+     0.31
+    ],
+    "portrait": {
+     "azimuth": -0.42,
+     "pitch": -0.036,
+     "distance": 9.24,
+     "focus": [
+      0.54,
+      1.92,
+      -0.49
+     ]
+    }
+   }
+  },
+  "luma-albergue-pontevedra": {
+   "view": {
+    "distance": 11.8,
+    "focus": [
+     1.69,
+     1.9,
+     2.16
+    ],
+    "portrait": {
+     "distance": 10.23,
+     "focus": [
+      1.69,
+      1.29,
+      2.16
+     ]
+    }
+   }
+  },
+  "luma-pontevedra-fountain": {
+   "view": {
+    "distance": 14.2,
+    "focus": [
+     -6.04,
+     0.35,
+     -6.91
+    ]
+   }
+  },
+  "luma-pontesures": {
+   "view": {
+    "azimuth": 0.876,
+    "pitch": 0.296,
+    "distance": 7.38,
+    "focus": [
+     -6.35,
+     -0.61,
+     -2.19
+    ],
+    "portrait": {
+     "azimuth": -0.42,
+     "pitch": 0.128,
+     "distance": 6.59,
+     "focus": [
+      -5.11,
+      -0.09,
+      -2.03
+     ]
+    }
+   }
+  },
+  "luma-caga-tio": {
+   "view": {
+    "azimuth": -0.708,
+    "pitch": -0.136,
+    "distance": 2.18,
+    "focus": [
+     0.59,
+     5.02,
+     -1.48
+    ],
+    "portrait": {
+     "azimuth": -0.878,
+     "pitch": -0.136,
+     "distance": 1.95,
+     "focus": [
+      1.14,
+      5.08,
+      -1.56
+     ]
+    }
+   }
+  },
+  "luma-sanatorio-psiquaitrico": {
+   "view": {
+    "azimuth": 0.252,
+    "pitch": -0.276,
+    "distance": 14.0,
+    "focus": [
+     -4.56,
+     4.6,
+     -7.56
+    ],
+    "portrait": {
+     "azimuth": 0.252,
+     "pitch": -0.276,
+     "distance": 12.39,
+     "focus": [
+      -4.32,
+      4.33,
+      -6.63
+     ]
+    }
+   }
+  },
+  "luma-baskets": {
+   "view": {
+    "azimuth": 1.623,
+    "pitch": 0.329,
+    "distance": 5.63,
+    "focus": [
+     -2.13,
+     -0.34,
+     0.53
+    ],
+    "portrait": {
+     "azimuth": 1.623,
+     "pitch": 0.329,
+     "distance": 4.98,
+     "focus": [
+      -1.75,
+      -0.21,
+      0.51
+     ]
+    }
+   }
+  },
+  "luma-cathedral-santiago-side": {
+   "view": {
+    "azimuth": 2.505,
+    "pitch": -0.551,
+    "distance": 11.81,
+    "focus": [
+     2.78,
+     6.61,
+     6.85
+    ],
+    "portrait": {
+     "azimuth": 2.505,
+     "pitch": -0.551,
+     "distance": 10.45,
+     "focus": [
+      2.78,
+      6.61,
+      6.85
+     ]
+    }
+   }
+  },
+  "luma-compostela-stairs": {
+   "view": {
+    "turn": 0.05,
+    "azimuth": 0.596,
+    "pitch": 0.328,
+    "distance": 6.23,
+    "focus": [
+     -0.44,
+     2.26,
+     -0.7
+    ],
+    "portrait": {
+     "azimuth": 0.596,
+     "pitch": 0.328,
+     "distance": 5.51,
+     "focus": [
+      -0.44,
+      2.26,
+      -0.7
+     ]
+    }
+   }
+  },
+  "luma-vending-machine-of-hope": {
+   "view": {
+    "azimuth": -0.918,
+    "pitch": 0.114,
+    "distance": 3.68,
+    "focus": [
+     2.02,
+     1.36,
+     -2.58
+    ],
+    "portrait": {
+     "azimuth": -1.088,
+     "pitch": 0.114,
+     "distance": 3.26,
+     "focus": [
+      2.35,
+      1.36,
+      -2.06
+     ]
+    }
+   }
+  },
+  "luma-corzon-grave": {
+   "view": {
+    "turn": 0.05,
+    "portrait": {
+     "focus": [
+      -0.4,
+      -0.12,
+      -3.75
+     ]
+    }
+   }
+  },
+  "luma-conch-necklace-obelisk": {
+   "view": {
+    "distance": 4.5,
+    "focus": [
+     -1.67,
+     0.9,
+     -3.58
+    ]
+   }
+  },
+  "luma-fisterra-way-sunrise": {
+   "view": {
+    "azimuth": -0.974,
+    "pitch": -0.063,
+    "distance": 9.66,
+    "focus": [
+     2.47,
+     3.03,
+     0.52
+    ],
+    "portrait": {
+     "azimuth": -1.044,
+     "pitch": -0.063,
+     "distance": 5,
+     "focus": [
+      -0.31,
+      2.8,
+      2.92
+     ]
+    }
+   }
+  },
+  "luma-giuseppe-stand": {
+   "view": {
+    "azimuth": 2.79,
+    "pitch": 0.367,
+    "distance": 5.69,
+    "focus": [
+     -0.85,
+     -0.12,
+     2.98
+    ],
+    "portrait": {
+     "azimuth": 2.79,
+     "pitch": 0.367,
+     "distance": 5.04,
+     "focus": [
+      -0.69,
+      0.06,
+      2.54
+     ]
+    }
+   }
+  },
+  "luma-fisterra-beach": {
+   "view": {
+    "azimuth": -1.722,
+    "pitch": 0.437,
+    "distance": 14.0,
+    "focus": [
+     15.19,
+     -4.73,
+     10.91
+    ],
+    "portrait": {
+     "azimuth": -1.722,
+     "pitch": 0.437,
+     "distance": 12.39,
+     "focus": [
+      15.19,
+      -4.73,
+      10.91
+     ]
+    }
+   }
+  },
+  "luma-postcard-alley": {
+   "view": {
+    "azimuth": -0.357,
+    "pitch": -0.313,
+    "distance": 5.02,
+    "focus": [
+     1.06,
+     2.44,
+     -2.66
+    ],
+    "portrait": {
+     "azimuth": -0.297,
+     "pitch": -0.313,
+     "distance": 4.44,
+     "focus": [
+      0.79,
+      2.44,
+      -2.75
+     ]
+    }
+   }
+  },
+  "luma-muxia-albergue-rooftop": {
+   "view": {
+    "azimuth": -1.096,
+    "pitch": 0.083,
+    "distance": 12.44,
+    "focus": [
+     11.39,
+     1.51,
+     -6.58
+    ],
+    "portrait": {
+     "azimuth": -1.096,
+     "pitch": 0.083,
+     "distance": 11.01,
+     "focus": [
+      11.39,
+      1.51,
+      -6.58
+     ]
+    }
+   }
+  },
+  "luma-brunnen": {
+   "view": {
+    "azimuth": 0.225,
+    "pitch": -0.047,
+    "distance": 6.67,
+    "focus": [
+     -1.11,
+     1.4,
+     -2.69
+    ],
+    "portrait": {
+     "azimuth": 0.225,
+     "pitch": -0.047,
+     "distance": 5.9,
+     "focus": [
+      -1.04,
+      1.39,
+      -2.4
+     ]
+    }
+   }
+  },
+  "luma-cruceiro-da-armada": {
+   "view": {
+    "azimuth": 2.841,
+    "pitch": 0.068,
+    "distance": 8.91,
+    "focus": [
+     0.17,
+     1.57,
+     4.52
+    ],
+    "portrait": {
+     "azimuth": 2.541,
+     "pitch": 0.068,
+     "distance": 7.88,
+     "focus": [
+      -2.22,
+      1.57,
+      3.36
+     ]
+    }
+   }
+  },
+  "luma-gallego-boats": {
+   "view": {
+    "azimuth": 0.562,
+    "pitch": 0.123,
+    "distance": 6.42,
+    "focus": [
+     6.07,
+     0.39,
+     -1.22
+    ],
+    "portrait": {
+     "azimuth": 1.3382,
+     "pitch": -0.021,
+     "distance": 5.68,
+     "focus": [
+      4.01,
+      0.85,
+      0.78
+     ]
+    }
+   }
+  },
+  "luma-wooden-statues": {
+   "view": {
+    "azimuth": -0.153,
+    "pitch": 0.098,
+    "distance": 7.42,
+    "focus": [
+     0.46,
+     0.17,
+     -3.11
+    ],
+    "portrait": {
+     "azimuth": -0.153,
+     "pitch": 0.098,
+     "distance": 6.62,
+     "focus": [
+      0.08,
+      0.41,
+      -0.64
      ]
     }
    }

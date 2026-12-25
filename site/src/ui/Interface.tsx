@@ -2,19 +2,21 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { PHONE, timeZoneAt } from '../config'
 import { countEvent } from '../count'
 import type { PlaceNode, World } from '../journey'
-import { set, useStore } from '../store'
+import { type Quality, choose, useQuality } from '../quality'
+import { get, set, useStore } from '../store'
+import { foundAt, plays, tally } from '../world/hidden'
 import { api, rigRef } from '../world/Scene'
-
-const day = (t: number | string, tz: string, long = true) =>
-  new Intl.DateTimeFormat('en-GB', { weekday: long ? 'long' : 'short', day: 'numeric', month: long ? 'long' : 'short', timeZone: tz }).format(new Date(t))
-const clock = (t: number, tz: string) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz }).format(new Date(t))
+import { Days } from './Days'
+import { closeDays, followAddress, openDays, say, share } from './address'
+import { chapter, clock, day, nearby } from './words'
 
 export function Interface({ world }: { world: World }) {
-  const { mode, playing, stage, km, time, lat, active, loading, failed, zoom, brightSky, townCredit, stagesOpen, title, ready, progress, waiting, offline, lost } = useStore()
+  const { mode, playing, stage, km, time, lat, active, loading, failed, zoom, brightSky, townCredit, stagesOpen, title, notice, missed, ready, progress, waiting, offline, lost, met } = useStore()
   const { route, journey } = world
   const rig = () => rigRef.current
   /** The world takes a moment to stand; an early click waits for it. */
   const begin = () => (rig() ? rig()!.begin() : void setTimeout(begin, 50))
+  const watch = () => (rig() ? rig()!.togglePlay() : void setTimeout(watch, 50))
   const total = Math.round(route.km[route.km.length - 1])
   const tz = timeZoneAt(lat)
   const st = route.stages[stage]
@@ -22,8 +24,19 @@ export function Interface({ world }: { world: World }) {
   const place = active ? world.byId.get(active) : undefined
   const pct = active ? loading[active] : undefined
   const placeTz = timeZoneAt(place?.position[1] ?? lat)
-  // Standing in a scan, whether the walk led here or you are looking around.
+  // Beside a scan, or looking at it closely.
   const inside = !!place && (mode === 'place' || mode === 'path')
+
+  useEffect(() => followAddress(world), [world])
+  useTakeOver()
+  useAwake(playing)
+  // The sign comes once the reward has had its moment.
+  useEffect(() => {
+    if (!met) return
+    const { found, of } = tally(world.places)
+    const timer = setTimeout(() => say(found < of ? `You found me, ${found} of ${of}` : of > 1 ? `You found me, ${found} of ${of}. That is all of them!` : 'You found me!'), 900)
+    return () => clearTimeout(timer)
+  }, [met, world])
 
   const step = (d: 1 | -1) => {
     const p = rig()?.neighbour(d)
@@ -31,7 +44,8 @@ export function Interface({ world }: { world: World }) {
   }
 
   return (
-    <div className={`ui ${mode} ${inside ? 'inside' : ''} ${brightSky && !inside ? 'sky' : ''} ${ready ? '' : 'early'}`}>
+    <div className={`ui ${mode} ${inside ? 'inside' : ''} ${brightSky && !inside ? 'sky' : ''} ${playing ? 'playing' : ''} ${ready ? '' : 'early'}`}>
+      <p className='sr' role='status'>{notice ?? (inside ? `${place.name}, ${day(place.when, placeTz)}` : title && mode === 'path' ? `Day ${title.stage + 1}, ${chapter(world, title.stage)}` : '')}</p>
       <header>
         <h1>{journey.title}</h1>
         <p>{new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(new Date(route.stages[0].start))}</p>
@@ -41,6 +55,9 @@ export function Interface({ world }: { world: World }) {
         <div className='opening'>
           <button className='primary' onClick={() => { countEvent('camino-start'); begin() }} style={{ '--done': `${progress * 100}%` } as React.CSSProperties}>
             Start walking
+          </button>
+          <button className='watch' onClick={() => { countEvent('camino-start'); watch() }}>
+            or sit back and watch
           </button>
           <p className='progress' role='status'>{ready ? '' : offline ? 'No connection. Trying again…' : waiting ? `Setting off in a moment… ${Math.round(progress * 100)}%` : `Preparing the land… ${Math.round(progress * 100)}%`}</p>
           <p className='by'>
@@ -56,20 +73,26 @@ export function Interface({ world }: { world: World }) {
       )}
 
       {inside && (
-        <section key={place.id} className='place' aria-live='polite'>
+        <section key={place.id} className='place'>
           <h2>{place.name}</h2>
           <p>
             {place.date ? `${day(place.date, placeTz)}, ${clock(Date.parse(place.date), placeTz)}` : ''}
             {place.date && place.dateCertain === false ? ' (date uncertain)' : ''}
           </p>
-          {failed[place.id] ? <p>This capture could not be loaded.</p> : pct !== undefined && pct < 1 && <p className='soft'>Gathering the points… {Math.round(pct * 100)}%</p>}
+          {failed[place.id] ? <p>This scan could not be loaded.</p> : pct !== undefined && pct < 1 && <p className='soft wait'>Gathering the points… {Math.round(pct * 100)}%</p>}
           <Facts items={[
             ['Position', degrees(place.position[1], place.position[0])],
             ['Height', `${Math.round(place.position[2] ?? route.at(place.s).alt)} m`],
             ['On the walk', `${route.at(place.s).km.toFixed(1)} km`],
           ]} />
-          <p className='soft'>{place.id.startsWith('drone') ? 'Filmed from the air. Placed by the drone’s GPS.' : 'Scanned by phone. Placed by GPS; size and direction are estimated.'}</p>
-          <button onClick={() => rig()?.leave()}>{mode === 'place' ? 'Back to the path' : 'Walk on'}</button>
+          <p className='soft'>{place.id.startsWith('drone') ? `Filmed from the air. ${place.fitted?.by === 'map' ? 'Fitted to the map.' : 'Placed by the drone’s GPS.'}` : 'Scanned by phone. Placed by GPS; size and direction are estimated.'}</p>
+          {plays(place) && foundAt(place.id) && <p className='met'><svg viewBox='0 0 20 20' aria-hidden><path d='M10 16 3 9M10 16 5.5 5M10 16V3M10 16l4.5-11M10 16l7-7M7 17.5h6' /></svg>You found me here</p>}
+          <div className='acts'>
+            {mode === 'place' ? <button onClick={() => rig()?.leave()}>Back to the path</button> : !failed[place.id] && <button onClick={() => rig()?.enter(place)}>Look closer</button>}
+            <button onClick={() => void share(`${place.name}, ${journey.title}`, place.id)}>Share</button>
+            {/* For whoever cannot point at things: seen only when the keyboard comes to it, and the same at every scan. */}
+            {!failed[place.id] && <button className='ask' onClick={() => { if (!api.ask(place.id)) say('Not here.') }}>Is Dan here?</button>}
+          </div>
         </section>
       )}
 
@@ -79,6 +102,7 @@ export function Interface({ world }: { world: World }) {
           <p>
             {day(time || st.start, tz)}, {clock(time || Date.parse(st.start), tz)}
           </p>
+          {missed && mode === 'path' && <p>The scan here could not be loaded.</p>}
           <Facts items={[
             ['Walked', `${km.toFixed(1)} of ${total} km`],
             ['Height', `${Math.round(here.alt)} m`],
@@ -88,6 +112,8 @@ export function Interface({ world }: { world: World }) {
         </section>
       )}
       {!inside && mode === 'path' && title && <Title key={title.stage} world={world} stage={title.stage} />}
+
+      {notice && <p className='notice-line' aria-hidden>{notice}</p>}
 
       {mode === 'free' && (
         <button className='return' onClick={() => rig()?.toPath()}>
@@ -107,31 +133,29 @@ export function Interface({ world }: { world: World }) {
         </div>
       )}
 
-      {(
-        <footer>
-          {!inside && <p className='hint'>{hint(mode)}</p>}
-          <div className='bar'>
-            <button className='play' onClick={() => rig()?.togglePlay()} aria-label={playing ? 'Pause' : 'Walk by itself'}>
-              <svg viewBox='0 0 20 20' aria-hidden>
-                {playing ? <path d='M5 3h3.5v14H5zM11.5 3H15v14h-3.5z' /> : <path d='M5.5 2.5v15l12-7.5z' />}
-              </svg>
-            </button>
-            <button className='step' onClick={() => step(-1)} aria-label='Previous scan'>
-              <svg viewBox='0 0 20 20' aria-hidden><path d='M12.5 4l-6 6 6 6' /></svg>
-            </button>
-            <Timeline world={world} />
-            <button className='step' onClick={() => step(1)} aria-label='Next scan'>
-              <svg viewBox='0 0 20 20' aria-hidden><path d='M7.5 4l6 6-6 6' /></svg>
-            </button>
-            <button onClick={() => set({ stagesOpen: !stagesOpen })} aria-expanded={stagesOpen}>
-              Days
-            </button>
-            {mode !== 'overview' && <button onClick={() => rig()?.toOverview()}>Whole route</button>}
-          </div>
-        </footer>
-      )}
+      <footer>
+        {!inside && <p className='hint'>{hint(mode)}</p>}
+        <div className='bar'>
+          <button className='play' onClick={() => rig()?.togglePlay()} aria-label={playing ? 'Pause' : 'Walk by itself'}>
+            <svg viewBox='0 0 20 20' aria-hidden>
+              {playing ? <path d='M5 3h3.5v14H5zM11.5 3H15v14h-3.5z' /> : <path d='M5.5 2.5v15l12-7.5z' />}
+            </svg>
+          </button>
+          <button className='step' onClick={() => step(-1)} aria-label='Previous scan'>
+            <svg viewBox='0 0 20 20' aria-hidden><path d='M12.5 4l-6 6 6 6' /></svg>
+          </button>
+          <Timeline world={world} />
+          <button className='step' onClick={() => step(1)} aria-label='Next scan'>
+            <svg viewBox='0 0 20 20' aria-hidden><path d='M7.5 4l6 6-6 6' /></svg>
+          </button>
+          <button onClick={stagesOpen ? closeDays : openDays} aria-haspopup='dialog'>
+            Days
+          </button>
+          {mode !== 'overview' && <button onClick={() => rig()?.toOverview()}>Whole route</button>}
+        </div>
+      </footer>
 
-      {stagesOpen && <Stages world={world} stage={stage} />}
+      {stagesOpen && <Days world={world} />}
       <details className='credit'>
         <summary>{townCredit ? '© OpenStreetMap, terrain credits' : 'Terrain credits'}</summary>
         <p>
@@ -143,9 +167,59 @@ export function Interface({ world }: { world: World }) {
             </>
           )}
         </p>
+        <Detail />
       </details>
     </div>
   )
+}
+
+/** How much grows along the path. Less of it is easier on an older phone. */
+function Detail() {
+  const { quality } = useQuality()
+  const names: Record<Quality, string> = { full: 'Full', light: 'Light' }
+  return (
+    <p className='detail' role='group' aria-label='Detail along the path'>
+      Detail along the path:{' '}
+      {(['full', 'light'] as const).map((q) => (
+        <button key={q} aria-pressed={q === quality} onClick={() => choose(q)}>{names[q]}</button>
+      ))}
+    </p>
+  )
+}
+
+/** While it walks by itself, any touch, wheel or key hands the walk back at once. Only the play button is left alone. */
+function useTakeOver() {
+  useEffect(() => {
+    const take = (e: Event) => {
+      if (!get().playing) return
+      const on = e.target as HTMLElement
+      if (on.closest?.('.play')) return
+      if (e instanceof KeyboardEvent && (['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key) || (e.key === ' ' && !on.closest?.('button')))) return
+      rigRef.current?.stop()
+    }
+    const on = ['pointerdown', 'wheel', 'keydown']
+    for (const k of on) addEventListener(k, take, { capture: true, passive: true })
+    return () => on.forEach((k) => removeEventListener(k, take, true))
+  }, [])
+}
+
+/** Keeps the screen on while watching. */
+function useAwake(playing: boolean) {
+  useEffect(() => {
+    if (!playing) return
+    let lock: WakeLockSentinel | undefined
+    let over = false
+    const ask = () => {
+      if (document.visibilityState === 'visible') navigator.wakeLock?.request('screen').then((l) => (over ? void l.release() : (lock = l)), () => {})
+    }
+    ask()
+    document.addEventListener('visibilitychange', ask)
+    return () => {
+      over = true
+      void lock?.release()
+      document.removeEventListener('visibilitychange', ask)
+    }
+  }, [playing])
 }
 
 const degrees = (lat: number, lon: number) => `${Math.abs(lat).toFixed(4)}° ${lat < 0 ? 'S' : 'N'}, ${Math.abs(lon).toFixed(4)}° ${lon < 0 ? 'W' : 'E'}`
@@ -163,25 +237,11 @@ function Facts({ items }: { items: [string, string][] }) {
   )
 }
 
-const chapter = (world: World, i: number) => {
-  const s = world.route.stages[i]
-  const n = world.names[s.id]
-  return n?.from && n.to ? (n.from === n.to ? n.to : `${n.from} to ${n.to}`) : s.name
-}
-/** The town or village you are passing. */
-const nearby = (world: World, stage: number, index: number) => {
-  const along = world.names[world.route.stages[stage].id]?.along ?? []
-  const i = index - world.route.first[stage]
-  let name = along[0]?.[1]
-  for (const [k, n] of along) if (k <= i) name = n
-  return name ?? world.route.stages[stage].name
-}
-
 /** Shown for a few seconds as a new day begins. */
 function Title({ world, stage }: { world: World; stage: number }) {
   const s = world.route.stages[stage]
   return (
-    <div className='title' aria-live='polite'>
+    <div className='title'>
       <p>Day {stage + 1}</p>
       <h2>{chapter(world, stage)}</h2>
       <p>
@@ -193,7 +253,7 @@ function Title({ world, stage }: { world: World; stage: number }) {
 
 const hint = (mode: string) =>
   PHONE
-    ? mode === 'free' ? 'Drag to move, pinch to zoom, twist to turn' : 'Slide along the line to walk, pinch to zoom'
+    ? mode === 'free' ? 'Drag to move, pinch to zoom, twist to turn' : 'Slide up to walk, pinch to zoom'
     : mode === 'free' ? 'Drag to move, right-drag to turn, scroll to zoom' : 'Scroll to walk from scan to scan, Shift and scroll to zoom, drag to leave the path'
 
 /** Scans whose marks would touch share one; clicking it goes through them in turn. */
@@ -275,7 +335,7 @@ function Timeline({ world }: { world: World }) {
       <u style={{ left: `${(day0 / route.length) * 100}%`, width: `${((day1 - day0) / route.length) * 100}%` }} />
       <svg viewBox='0 0 1000 40' preserveAspectRatio='none' aria-hidden>
         <clipPath id='walked'>
-          <rect x='0' y='0' width={at} height='40' />
+          <rect x='0' y='0' width={Math.max(0, at)} height='40' />
         </clipPath>
         <path d={line} className='ahead' />
         <path d={line} className='walked' clipPath='url(#walked)' />
@@ -298,64 +358,5 @@ function Timeline({ world }: { world: World }) {
       />
       <Marks world={world} width={width} />
     </div>
-  )
-}
-
-/** Every day with its own height profile, drawn to one (square root) scale so that hard days look hard and flat ones still show. */
-function Stages({ world, stage }: { world: World; stage: number }) {
-  const { route } = world
-  const ref = useRef<HTMLElement>(null)
-  const active = useStore((q) => q.active)
-  useEffect(() => ref.current?.querySelector<HTMLElement>('[aria-current="true"]')?.focus(), [])
-  const days = useMemo(() => {
-    const top = Math.max(...route.alt)
-    const far = Math.max(...route.stages.map((s) => s.distance))
-    return route.stages.map((s, i) => {
-      const a = route.stageStart(i)
-      const b = route.s[(route.first[i + 1] ?? route.s.length) - 1]
-      const w = (s.distance / far) * 300
-      let d = 'M0 44'
-      for (let k = 0; k <= 90; k++) d += `L${((k / 90) * w).toFixed(1)} ${(42 - Math.sqrt(Math.max(0, route.at(a + ((b - a) * k) / 90).alt) / top) * 40).toFixed(1)}`
-      return {
-        s, a, line: `${d}L${w.toFixed(1)} 44Z`, up: route.climb(i),
-        hours: (Date.parse(s.end) - Date.parse(s.start)) / 36e5,
-        scans: world.stops.filter((p) => p.splat && p.s >= a && p.s <= b + 1),
-      }
-    })
-  }, [world, route])
-  return (
-    <nav className='stages' ref={ref} aria-label='Days'>
-      <div className='head'>
-        <h2>{route.stages.length} days</h2>
-        <button className='close' onClick={() => set({ stagesOpen: false })}>
-          Close
-        </button>
-      </div>
-      <ol>
-        {days.map(({ s, a, line, up, hours, scans }, i) => (
-          <li key={s.id} className={i === stage ? 'here' : ''}>
-            <button className='go' aria-current={i === stage || undefined} onClick={() => rigRef.current?.jump(a)}>
-              <b>{chapter(world, i)}</b>
-              <span>{day(s.start, 'Europe/Madrid', false)}</span>
-              <svg viewBox='0 0 300 44' preserveAspectRatio='none' aria-hidden>
-                <path d={line} />
-              </svg>
-              <em>
-                {(s.distance / 1000).toFixed(1)} km, {Math.round(up)} m up, {Math.floor(hours)} h {String(Math.round((hours % 1) * 60) % 60).padStart(2, '0')}
-              </em>
-            </button>
-            {scans.length > 0 && (
-              <p className='scans'>
-                {scans.map((p) => (
-                  <button key={p.id} className={p.id.startsWith('drone') ? 'air' : ''} aria-current={p.id === active || undefined} onClick={() => { set({ stagesOpen: false }); api.visit(p) }}>
-                    {p.name}
-                  </button>
-                ))}
-              </p>
-            )}
-          </li>
-        ))}
-      </ol>
-    </nav>
   )
 }

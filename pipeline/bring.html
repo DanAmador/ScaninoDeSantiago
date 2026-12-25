@@ -1,0 +1,32 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Send videos to the laptop</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#14161f;color:#efe9dd;font:17px/1.5 -apple-system,system-ui,sans-serif;padding:24px max(18px,env(safe-area-inset-left)) 60px;max-width:640px;margin:auto}
+h1{font-size:26px;line-height:1.2;margin:0 0 8px}p{margin:0 0 16px;color:#c4bfb4}label{display:block;background:#f0b469;color:#1c1408;font-weight:600;text-align:center;padding:16px;border-radius:12px;margin:12px 0;cursor:pointer}
+label.two{background:none;color:#f0b469;border:1px solid #f0b469}input{position:absolute;opacity:0;width:1px;height:1px}input:focus-visible+span{outline:3px solid #fff;outline-offset:6px}
+#sum{font-size:19px;font-weight:600;color:#efe9dd;margin:20px 0 6px}progress{width:100%;height:12px;accent-color:#f0b469}ul{list-style:none;padding:0;margin:18px 0}li{padding:9px 0;border-top:1px solid #2c3040;display:flex;gap:12px;font-size:15px}li span{flex:1;overflow-wrap:anywhere}li b{font-weight:500;color:#c4bfb4;white-space:nowrap}li.ok b{color:#8fd19e}li.no b{color:#ff9c8a;white-space:normal}
+</style>
+<h1>Send videos to the laptop</h1>
+<p>They go straight there over your own Wi-Fi. Nothing is removed from the phone.</p>
+<label><input type=file id=files multiple accept="video/*,.mp4,.mov,.json"><span>Choose videos</span></label>
+<label class=two id=whole><input type=file id=folder webkitdirectory><span>Or choose the whole Luma folder</span></label>
+<p>Press "Choose File", then "On My iPhone" and the Luma folder. Keep this page open and the screen on. If it stops, choose the same ones again: it goes on where it was.</p>
+<p id=who></p><p id=other role=status></p><div id=now hidden aria-live=polite><p id=sum></p><progress id=bar max=1 value=0></progress></div><ul id=list></ul>
+<script>
+const $=i=>document.getElementById(i),PIECE=8<<20,wait=t=>new Promise(r=>setTimeout(r,t)),mb=n=>n>1e9?(n/1e9).toFixed(1)+' GB':Math.max(1,Math.round(n/1e6))+' MB'
+if(!('webkitdirectory' in document.createElement('input')))$('whole').hidden=true
+// Each phone keeps a name of its own, so that one never counts what another has sent.
+let phone='';try{phone=localStorage.phone||(localStorage.phone=Date.now().toString(36).slice(-6))}catch{phone=Date.now().toString(36).slice(-6)}
+$('who').textContent='This is phone "'+phone+'". Only what this phone has sent counts here.'
+const queue=[];let busy=false,left={}
+for(const i of ['files','folder'])$(i).onchange=e=>{for(const f of e.target.files){const name=f.webkitRelativePath||f.name;if(!/\.(mp4|mov|m4v|json|plist|zip|luma|jpe?g|heic|png|hevc|bin|ply|txt|csv)$/i.test(name)){const k=(/\.\w{1,8}$/.exec(name)||['without an ending'])[0];left[k]=(left[k]||0)+1;continue}
+const li=document.createElement('li'),s=document.createElement('span'),b=document.createElement('b');s.textContent=name;b.textContent='Waiting';li.append(s,b);$('list').append(li);queue.push({f,name,li,b,done:0,state:''})}const l=Object.entries(left).map(([k,n])=>n+' '+k);$('other').textContent=l.length?'Not sent, another kind of file: '+l.join(', '):e.target.files.length?'':'The phone gave this page no files. Try "Choose videos" and select them in the folder.';e.target.value='';show();run()}
+function show(){const all=queue.reduce((s,q)=>s+q.f.size,0),done=queue.reduce((s,q)=>s+q.done,0),ok=queue.filter(q=>q.state==='ok').length,no=queue.filter(q=>q.state==='no').length
+$('now').hidden=!queue.length;$('bar').value=all?done/all:0;$('sum').textContent=!queue.length?'':ok+no===queue.length?(no?`${ok} arrived, ${no} did not`:`All ${ok} arrived. You can close this page.`):`${ok} of ${queue.length} arrived, ${mb(done)} of ${mb(all)}`}
+async function tell(url,o){for(let n=0;;n++){try{const r=await fetch(url,o);if(r.ok)return await r.json();if(r.status<500&&r.status!==408)return{error:'The laptop did not take it.'}}catch{}if(n>=40)return{error:'The laptop does not answer. Choose it again later.'};await wait(Math.min(15000,1000*(n+1)))}}
+async function send(q){const about='phone='+phone+'&name='+encodeURIComponent(q.name)+'&size='+q.f.size;let a=await tell('/bring/have?'+about),stuck=0;q.had=a.have===q.f.size
+while(!a.error&&(q.done=a.have)<q.f.size){show();q.b.textContent=Math.floor(100*q.done/q.f.size)+'%';let body;try{body=await q.f.slice(q.done,q.done+PIECE).arrayBuffer()}catch{return'The phone could not read it'}
+const was=q.done;a=await tell('/bring?'+about+'&at='+was,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body});stuck=a.have===was?stuck+1:0;if(stuck>5)return'It got stuck'}
+return a.error||''}
+async function run(){if(busy)return;busy=true;for(let q;q=queue.find(q=>!q.state);){const wrong=q.f.size?await send(q):'It is empty';q.state=wrong?'no':'ok';q.li.className=q.state;q.b.textContent=wrong||(q.had?'Was here already':'Arrived, '+mb(q.f.size));show()}busy=false}
+addEventListener('beforeunload',e=>{if(busy)e.preventDefault()})
+</script></html>

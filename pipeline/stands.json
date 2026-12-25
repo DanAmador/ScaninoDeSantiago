@@ -1,0 +1,350 @@
+{
+ "luma-porto-angel": {
+  "azimuth": 0.158,
+  "pitch": 0.24
+ },
+ "luma-scare-crow": {
+  "azimuth": 0.7,
+  "pitch": 0.22,
+  "edge": 4.6,
+  "dan": [
+   1.9,
+   1.9
+  ],
+  "alone": "tall",
+  "turn": [
+   0.905,
+   0.785
+  ]
+ },
+ "luma-villa-cha": {
+  "azimuth": 2.611,
+  "pitch": 0.24,
+  "top": 2.7,
+  "floor": 0.08,
+  "alone": "tall"
+ },
+ "luma-caxinas-brunnen": {
+  "azimuth": -0.8,
+  "pitch": 0.24,
+  "side": 1
+ },
+ "luma-fiddler": {
+  "azimuth": 0.05,
+  "pitch": 0.24
+ },
+ "luma-miguel-conch-tree": {
+  "azimuth": 2.393,
+  "pitch": 0.24
+ },
+ "luma-tememos": {
+  "azimuth": 0.431,
+  "pitch": 0.24
+ },
+ "luma-che-gue-bar-a": {
+  "azimuth": 1.512,
+  "pitch": 0.24,
+  "alone": "all",
+  "turn": [
+   1.905,
+   1.178
+  ]
+ },
+ "luma-memory-grave": {
+  "azimuth": 1.444,
+  "pitch": 0.24,
+  "turn": [
+   2.229,
+   1.309
+  ]
+ },
+ "luma-salvation-outpost": {
+  "azimuth": 1.418,
+  "pitch": 0.24,
+  "alone": "tall",
+  "turn": [
+   1.287,
+   0.45
+  ]
+ },
+ "luma-brunnen": {
+  "edge": 5.4,
+  "focus": [
+   -1.5,
+   1.45,
+   -0.1
+  ],
+  "azimuth": 1.23,
+  "pitch": 0.24,
+  "alone": "all",
+  "turn": [
+   1.5,
+   0.45
+  ]
+ },
+ "luma-fisherman-caminha": {
+  "azimuth": 1.001,
+  "pitch": 0.24
+ },
+ "luma-jalopi": {
+  "azimuth": 0.789,
+  "pitch": 0.24
+ },
+ "luma-fountain-roundabout": {
+  "azimuth": 0.349,
+  "pitch": 0.24
+ },
+ "luma-piedras-do-caminho": {
+  "azimuth": 2.741,
+  "pitch": 0.24
+ },
+ "luma-horsey": {
+  "azimuth": -0.145,
+  "pitch": 0.24,
+  "alone": "all",
+  "turn": [
+   0.771,
+   1.178
+  ]
+ },
+ "luma-memorial": {
+  "azimuth": 0.841,
+  "pitch": 0.24,
+  "turn": [
+   1.103,
+   1.309
+  ]
+ },
+ "luma-albergue-pontevedra": {
+  "azimuth": -2.299,
+  "pitch": 0.24
+ },
+ "luma-pontevedra-fountain": {
+  "azimuth": 0.351,
+  "pitch": 0.24,
+  "foot": 0.3
+ },
+ "luma-wooden-statues": {
+  "azimuth": -0.6,
+  "pitch": 0.24,
+  "top": 1.65
+ },
+ "luma-pilgrim-statue": {
+  "azimuth": 0.62,
+  "pitch": 0.24,
+  "side": -1
+ },
+ "luma-pontesures": {
+  "azimuth": 0.595,
+  "pitch": 0.24,
+  "front": 6.4
+ },
+ "luma-padron-square": {
+  "azimuth": -0.315,
+  "pitch": 0.24
+ },
+ "luma-padron-church": {
+  "azimuth": 1.088,
+  "pitch": 0.24,
+  "alone": "all",
+  "turn": [
+   0.913,
+   0.45
+  ]
+ },
+ "luma-caga-tio": {
+  "azimuth": -0.161,
+  "pitch": 0.24,
+  "dan": [
+   1.0,
+   -0.9
+  ]
+ },
+ "luma-sanatorio-psiquaitrico": {
+  "azimuth": 0.842,
+  "pitch": 0.24,
+  "turn": [
+   0.58,
+   0.785
+  ]
+ },
+ "luma-carts": {
+  "azimuth": 1.963,
+  "pitch": 0.24,
+  "top": 1.9
+ },
+ "luma-facistol": {
+  "azimuth": -2.559,
+  "pitch": 0.24
+ },
+ "luma-baskets": {
+  "azimuth": -1.397,
+  "pitch": 0.24
+ },
+ "luma-galician-spring-costumes": {
+  "azimuth": 0.584,
+  "pitch": 0.24,
+  "alone": "all",
+  "turn": [
+   0.584,
+   0.45
+  ]
+ },
+ "luma-gallego-boats": {
+  "azimuth": -1.498,
+  "pitch": 0.24
+ },
+ "luma-cathedral-santiago-side": {
+  "azimuth": 2.911,
+  "pitch": 0.24,
+  "turn": [
+   2.911,
+   1.047
+  ]
+ },
+ "luma-compostela-stairs": {
+  "azimuth": -2.074,
+  "pitch": 0.6,
+  "turn": [
+   -2.423,
+   1.309
+  ]
+ },
+ "luma-goal-obelisk": {
+  "azimuth": 2.216,
+  "pitch": 0.24
+ },
+ "luma-heavy-water-stone-bridge": {
+  "azimuth": -1.857,
+  "pitch": 0.24
+ },
+ "luma-negreira": {
+  "azimuth": -0.3,
+  "pitch": 0.24
+ },
+ "luma-abandoned-house": {
+  "azimuth": -0.345,
+  "pitch": 0.24,
+  "front": 3.8
+ },
+ "luma-vending-machine-of-hope": {
+  "azimuth": -0.821,
+  "pitch": 0.24,
+  "turn": [
+   -1.475,
+   1.178
+  ]
+ },
+ "luma-stone-house": {
+  "azimuth": 2.512,
+  "pitch": 0.24
+ },
+ "luma-corzon-grave": {
+  "azimuth": -0.655,
+  "pitch": 0.4
+ },
+ "luma-conch-necklace-obelisk": {
+  "azimuth": 0.161,
+  "pitch": 0.24
+ },
+ "luma-vakner": {
+  "azimuth": -0.742,
+  "pitch": 0.24
+ },
+ "luma-caravana-de-lys": {
+  "azimuth": 1.234,
+  "pitch": 0.24,
+  "top": 2.5
+ },
+ "luma-cruceiro-da-armada": {
+  "azimuth": 2.313,
+  "pitch": 0.24
+ },
+ "luma-cee-no-camino": {
+  "azimuth": -0.624,
+  "pitch": 0.24,
+  "side": 1
+ },
+ "luma-plaza-8-de-marzo-dia-de-muller": {
+  "azimuth": -1.069,
+  "pitch": 0.24
+ },
+ "luma-os-defensores-das-liberdades": {
+  "azimuth": -1.774,
+  "pitch": 0.24
+ },
+ "luma-fisterra-way-sunrise": {
+  "azimuth": 2.095,
+  "pitch": 0.24
+ },
+ "luma-giuseppe-stand": {
+  "azimuth": 1.924,
+  "pitch": 0.24
+ },
+ "luma-fisterra-beach": {
+  "azimuth": 0.206,
+  "pitch": 0.24
+ },
+ "luma-fisterra-roundabout": {
+  "azimuth": 3.067,
+  "pitch": 0.24
+ },
+ "luma-alley-way": {
+  "azimuth": -2.58,
+  "pitch": 0.4,
+  "turn": [
+   -1.489,
+   0.916
+  ]
+ },
+ "luma-fisterra-ancla": {
+  "azimuth": 1.211,
+  "pitch": 0.24,
+  "top": 2.35
+ },
+ "luma-the-pilgrim": {
+  "azimuth": 1.274,
+  "pitch": 0.24
+ },
+ "luma-postcard-alley": {
+  "azimuth": -0.095,
+  "pitch": 0.24,
+  "turn": [
+   0.036,
+   1.178
+  ]
+ },
+ "luma-as-eiras-pilgrim-statue": {
+  "azimuth": -1.337,
+  "pitch": 0.24,
+  "top": 2.85
+ },
+ "luma-weirdest-fucking-shower-ever": {
+  "azimuth": -2.4,
+  "pitch": 0.24,
+  "turn": [
+   -2.645,
+   0.654
+  ]
+ },
+ "luma-lires-tractor-lookout": {
+  "azimuth": -0.206,
+  "pitch": 0.24
+ },
+ "luma-sports-car": {
+  "azimuth": -0.624,
+  "pitch": 0.5
+ },
+ "luma-random-muxia-plaza": {
+  "azimuth": -1.394,
+  "pitch": 0.24,
+  "turn": [
+   -1.263,
+   0.916
+  ]
+ },
+ "luma-muxia-albergue-rooftop": {
+  "azimuth": 2.325,
+  "pitch": 0.24
+ }
+}
