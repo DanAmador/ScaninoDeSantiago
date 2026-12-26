@@ -1,0 +1,15 @@
+[
+ {
+  "title": "A Vaca",
+  "uuid": "own-a-vaca",
+  "date": "2024-08-19T13:30:00.000Z",
+  "dateCertain": false,
+  "status": {
+   "stage": "Finished"
+  },
+  "location": {
+   "longitude": -8.734866,
+   "latitude": 42.909578
+  }
+ }
+]

@@ -139,7 +139,7 @@ class Phone:
 def raws():
     """{(name, date): folder of Luma's files}. Only the names are taken from that private list."""
     out = {}
-    for r in load(os.path.join(WORK, "studio", "public", "rawRequest.json"))["response"]: out.setdefault((r["title"].strip(), r["date"]), []).append(r["uuid"])
+    for r in load(os.path.join(WORK, "studio", "public", "rawRequest.json"))["response"] + load(os.path.join(ROOT, "pipeline", "own_scans.json")): out.setdefault((r["title"].strip(), r["date"]), []).append(r["uuid"])
     return out
 
 
@@ -151,7 +151,8 @@ BY_EYE = {
     "luma-caga-tio": ([(.55, 1.68, .43), (.35, 1.65, .36), (.15, 1.6, .3), (-.03, 1.55, .3), (-.2, 1.5, .3)], (.45, 1.5, -.95)),   # in front of its cage, not through the hedge
     "luma-gallego-boats": ([(-.9, 1.6, .9), (-.7, 1.6, .45), (-.4, 1.6, 0), (0, 1.55, -.37), (.5, 1.5, -.7)], (2.6, .9, .5)),   # round the bow that the phone saw best
     "luma-wooden-statues": ([(.7, 1.9, 1.75), (.35, 1.9, 1.7), (0, 1.9, 1.6), (-.35, 1.9, 1.45), (-.65, 1.9, 1.25)], (.3, .8, -1.4)),   # over the grass
-    "luma-villa-cha": ([(4.2, 1.7, -1.6), (3.95, 1.7, -2.1), (3.6, 1.7, -2.6), (3.05, 1.7, -3.05), (2.4, 1.7, -3.4)], (.2, 1, .1)),   # the boat and both figures
+    "luma-villa-cha": ([(-2, 2.2, 2.5), (-2.7, 2.2, 1.9), (-2.8, 2.2, 1.3), (-2.3, 2.2, .5), (-1.1, 2.2, -.5)], (.8, 1.25, .4)),   # where the phone was: the boat, the figures and the wall of pictures
+    "luma-a-vaca": ([(-1.6, 2.6, -11.39), (-4.12, 2.6, -10.74), (-6.43, 2.6, -9.53), (-8.41, 2.6, -7.84), (-9.96, 2.6, -5.75)], (0, 2.1, 0)),   # the sides that were filmed, from the cow's head round
 }
 RAW = {}
 def poses(p):

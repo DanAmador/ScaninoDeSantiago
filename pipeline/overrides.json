@@ -1,5 +1,6 @@
 {
  "places": {
+ "luma-a-vaca": {"transform": {"rotation": [-0.6882249, -0.1623159, -0.1623159, 0.6882249], "scale": 1.062, "offset": [-14.809, 0.34, 6.059]}, "transformCertain": false},
   "drone-0001": {
    "view": {
     "portrait": {

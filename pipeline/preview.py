@@ -104,7 +104,7 @@ def journey(take, scenes, notes, waiting):
     # The other places stay as they are on the site.
     results += [r for r in B.trained(WORK) if r["id"] not in take and r["id"] in public]
     raw = os.path.join(B.ROOT, "public", "rawRequest.json")
-    return B.build(load(os.path.join(WORK, "cache", "komoot_tracks.json")), load(raw)["response"], glob.glob(os.path.join(FOOTAGE, "*.SRT")),
+    return B.build(load(os.path.join(WORK, "cache", "komoot_tracks.json")), load(raw)["response"] + load(B.OWN), glob.glob(os.path.join(FOOTAGE, "*.SRT")),
                    B.read(os.path.join(HERE, "overrides.json")), results, anchors, scenes, B.left_out(notes), {"places": ready})
 
 

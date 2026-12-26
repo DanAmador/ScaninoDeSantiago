@@ -16,6 +16,7 @@ LOWEST, HIGHEST, STEEPER = .04, 1.35, math.radians(15)  # as PITCH in site/src/w
 # The page on 5230 runs from another folder and names the one of the studio (start_page.py).
 FITS = os.environ.get("CAMINO_FITS") or os.path.join(ROOT, "pipeline")
 SIZES, STANDS = os.path.join(FITS, "sizes.json"), os.path.join(FITS, "stands.json")
+OWN = os.path.join(ROOT, "pipeline", "own_scans.json")  # phone scans Luma never had, trained here from the recording; in the form of Luma's list
 # What was saved in the studio. The page that saves it runs from the project's own folder, this file mostly from _work/studio.
 SAVED = os.environ.get("CAMINO_SCENES") or next((f for f in (os.path.join(ROOT, "pipeline", "scenes.json"), os.path.join(os.path.expanduser("~"), "OneDrive", "Documents", "Coding", "ScaninoDeSantiago", "pipeline", "scenes.json"))
                                                  if os.path.exists(f)), os.path.join(ROOT, "pipeline", "scenes.json"))
@@ -214,7 +215,7 @@ def build(tracks, luma, srts, overrides, results=(), anchors=None, scenes=None, 
         title = x["title"].strip()
         places.append({
             "id": f"luma-{slug(title)}", "name": title, "stage": f"stage-{stage:02d}",
-            "date": x["date"], "dateCertain": True, "position": pos, "positionCertain": certain,
+            "date": x["date"], "dateCertain": x.get("dateCertain", True), "position": pos, "positionCertain": certain,
             "routeDistance": round(away), "display": "splat",
             "assets": [{"type": "splat", "source": "luma", "url": again(f"luma-{slug(title)}") or
                         "splats/" + re.sub(r"\s+", "_", re.sub(r'[/\\?%*:|"<>]', "", x["title"])) + ".spz"}],
@@ -420,7 +421,7 @@ def main():
     out = left_out(load(notes)) if os.path.exists(notes) else set()
     if not os.path.exists(notes): print(f"no decisions found ({notes}), so nothing is left out")
     data = build(load(os.path.join(a.footage, "_work", "cache", "komoot_tracks.json")),
-                 load(os.path.join(ROOT, "public", "rawRequest.json"))["response"],
+                 load(os.path.join(ROOT, "public", "rawRequest.json"))["response"] + load(OWN),
                  glob.glob(os.path.join(a.footage, "*.SRT")), load(over) if os.path.exists(over) else {},
                  trained(os.path.join(a.footage, "_work")),
                  load(anchors) if os.path.exists(anchors) else {},

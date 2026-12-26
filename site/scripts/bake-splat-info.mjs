@@ -2,8 +2,9 @@
 // average ground colour) so the site can stand it on the terrain before the 15 MB file has arrived.
 // Captures with a transform in journey.json (drone scenes, in metres) also get a patch file: ground
 // height, ground colour and coverage every 4 m, which the terrain uses to grow into the capture.
-// Usage: node scripts/bake-splat-info.mjs
-// Looks in ../public/splats and in the folders named by SPLAT_DIRS in site/.env.local.
+// Usage: node scripts/bake-splat-info.mjs [luma-vakner ...]     no ids: all. With ids the entries of all others stay as they are:
+// after a scan was replaced by a newly trained one, whose file has another name.
+// Looks in ../public/splats and in the folders named by SPLAT_DIRS, here or in site/.env.local. CAMINO_DATA: another folder of journey.json.
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
@@ -14,8 +15,9 @@ import { pct, survey, turn } from './ground.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const env = path.join(here, '../.env.local')
 const extra = fs.existsSync(env) ? /^SPLAT_DIRS=(.*)$/m.exec(fs.readFileSync(env, 'utf8'))?.[1] ?? '' : ''
-const folders = [path.join(here, '../../public/splats'), ...extra.trim().split(';').filter(Boolean)]
-const dataDir = path.join(here, '../public/data')
+const folders = [path.join(here, '../../public/splats'), ...(process.env.SPLAT_DIRS ?? extra).trim().split(';').filter(Boolean)]
+const dataDir = process.env.CAMINO_DATA || path.join(here, '../public/data')
+const only = process.argv.slice(2)
 const journey = JSON.parse(fs.readFileSync(path.join(dataDir, 'journey.json'), 'utf8'))
 
 // Luma's y axis normally points down. These captures were stored with another "up", judged by eye.
@@ -32,10 +34,11 @@ function between(a, b) {
   const l = Math.hypot(...q)
   return q.map((v) => v / l)
 }
-const out = {}
+const out = only.length ? JSON.parse(fs.readFileSync(path.join(dataDir, 'splat-info.json'), 'utf8')) : {}
+for (const id of only) if (!journey.places.some((p) => p.id === id)) throw new Error(`journey.json has no place ${id}`)
 
 for (const place of journey.places)
-  for (const asset of place.assets) {
+  for (const asset of only.length && !only.includes(place.id) ? [] : place.assets) {
     if (asset.type !== 'splat') continue
     const file = folders.map((f) => path.join(f, path.basename(asset.url))).find((f) => fs.existsSync(f))
     if (!file) {
