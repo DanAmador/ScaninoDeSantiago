@@ -22,6 +22,8 @@ export function spun([x, y, z]: readonly number[], turn = 0, size = 1): Vec3 {
   const [c, s] = [Math.cos(turn) * size, Math.sin(turn) * size]
   return [x * c + z * s, y * size, z * c - x * s]
 }
+/** The same backwards: from where it lies now to where it was measured. */
+export const unspun = (v: readonly number[], s?: Setup['shift']): Vec3 => (s?.turn || s?.size ? spun(spun(v, 0, 1 / (s.size ?? 1)), -(s.turn ?? 0)) : [v[0], v[1], v[2]])
 /** A view that was measured in the scan turns and grows with it. One that somebody chose stays as it was chosen. */
 export function carried<T extends { azimuth?: number; distance?: number; focus?: Vec3; fixed?: boolean }>(v: T | undefined, s?: Setup['shift']): T | undefined {
   if (!v || v.fixed || !(s?.turn || s?.size)) return v

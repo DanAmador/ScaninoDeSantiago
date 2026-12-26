@@ -7,7 +7,7 @@ import { type Walker as Whereabouts, smooth } from '../way'
 import { Shade, card } from './paint'
 import { Drone, POSES, type Pose, Walker, alive, gaze, mix, outfit, rise, risen, step, stride, walk } from './walker'
 
-export type Dan = Whereabouts & { place: PlaceNode; seat?: Seat }
+export type Dan = Whereabouts & { place: PlaceNode; seat?: Seat; /** The land already has the shape of the scan's own ground, and he stands this many metres above it. */ firm?: number }
 /** Metres from the eye at which a man on a path can still be made out. Further off he is a light. */
 const SEEN = [260, 110]
 const PACE = 1.25
@@ -52,7 +52,7 @@ export class Companion {
     const land = height(dan.x, dan.z)
     // At his seat the scan is the ground.
     const up = seat ? smooth(4, 0.6, Math.hypot(dan.x - dan.place.x - seat.feet[0], dan.z - dan.place.z - seat.feet[2])) : 0
-    const y = (land + (up ? up * (base + seat!.feet[1] - land) : dan.turned * (dan.place.stand?.foot ?? 0) * (dan.place.scene?.shift?.size ?? 1))) * U.uExag.value
+    const y = (land + (up ? up * (base + seat!.feet[1] - land) : dan.turned * (dan.firm ?? dan.place.stand?.foot ?? 0) * (dan.firm === undefined ? dan.place.scene?.shift?.size ?? 1 : 1))) * U.uExag.value
     this.feet.set(dan.x - origin.x, y, dan.z - origin.z)
     // Always as tall as he is: he is the measure of everything around him.
     const want = smooth(SEEN[0], SEEN[1], eye.distanceTo(this.feet)) * (1 - (dan.away ?? 0))

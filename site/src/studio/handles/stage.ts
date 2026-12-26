@@ -5,19 +5,23 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { get } from '../../store'
 import type { Entry } from '../api'
 import { ground, ndc, site } from '../frame'
-import { backTo, frameBall, keep } from '../move/move'
+import { frameBall } from '../move/move'
 import { take } from '../move/handover'
 import * as scan from '../move/scan'
 import { comparing, now, first as presses, running, useStudio } from '../state'
 import { after, editable, entry, peek } from '../world'
-import { put as lay } from '../settings'
 import { type Grip, type Icon, type Press, type Seg, kind, moving, scenery, side } from './kinds'
 import { count } from '../clean/live'
 import { gesture } from './history'
-import { type Ctx, beat, circle, ctx, viewOf } from './look'
-import { byEye, choose, is, put, useHandles } from './store'
+import { type Ctx, beat, ctx, floor as floorOf, viewOf } from './look'
+import { choose, is, put, useHandles } from './store'
 import './water'
+import './partLines'
+import { pressLine } from './partKinds'
+import { isPart, sphere, stateOf } from './parts'
+import { useRide } from './ride'
 import { type Item, all, changed, find, lines as itemsOf, usual } from './table'
+import { ball, wrap } from './veil'
 
 // Draws the handles: lines on the graphics card, names and buttons as part of the page. Lines are made anew only when something
 // changed; in every other frame only the names move along. Whatever happens here never touches how the splat itself is drawn.
@@ -84,6 +88,7 @@ const ICONS: Record<Icon, string> = {
   person: 'M10 2.6a2 2 0 1 0 0 4 2 2 0 0 0 0-4M10 7v6M6 9.6L10 8l4 1.6M7.4 18L10 13l2.6 5',
   eye: 'M1.8 10S5 4.8 10 4.8 18.2 10 18.2 10 15 15.2 10 15.2 1.8 10 1.8 10M10 7.7a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6',
   size: 'M4 16L16 4M16 4h-4.5M16 4v4.5M4 16h4.5M4 16v-4.5',
+  in: 'M6 4l9 6-9 6z', out: 'M5.5 5.5h9v9h-9z', dot: 'M10 7.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8', bin: 'M5 5l10 10M15 5L5 15',
 }
 const svg = (i: Icon) => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[i]}"/></svg>`
 
@@ -172,8 +177,7 @@ function name(c: Ctx, i: Item, edge: boolean) {
 // ---- making it anew
 let key = ''
 let again = true
-/** What "Show all settings" shows, and which of it always keeps its name in the picture. */
-const MAIN = ['circle', 'arrive', 'closer', 'from', 'whole', 'stop', 'gone', 'sun']
+/** Which of them always keep their name in the picture. */
 const MARKS = ['from', 'whole', 'gone']
 /** Where the cameras stand whose lines are drawn: from inside one of them, its lines would only cross the picture. */
 let eyes: { key: string; at: THREE.Vector3; r: number }[] = []
@@ -187,43 +191,43 @@ function build(c: Ctx) {
     group.remove(m)
   }
   used = new Set()
-  const { key: chosen, group: open, tip, all: every, more } = is()
+  const { key: chosen, group: open, more } = is()
   const film = running.on
-  eyes = itemsOf(c).filter((i) => i.view && (i.key === chosen || i.group === open || (every && MAIN.includes(i.key)))).map((i) => { const { eye, look } = viewOf(c, i.view!.first, i.view!.tall); return { key: i.key, at: eye, r: Math.max(0.4, eye.distanceTo(look) * 0.12) } })
+  eyes = itemsOf(c).filter((i) => i.view && (i.key === chosen || i.group === open)).map((i) => { const { eye, look } = viewOf(c, i.view!.first, i.view!.tall); return { key: i.key, at: eye, r: Math.max(0.4, eye.distanceTo(look) * 0.12) } })
   inside = standing()
   const lines = (i: Item, e: Entry) => (inside.split(',').includes(i.key) ? [] : kind(i.key)?.lines?.(c, e) ?? [])
   count(stir)
   const faint: Seg[] = []
-  // Light is judged on the bare picture.
-  const eye = !!tip && byEye(tip.key)
-  if (open && !eye) faint.push(...(scenery.get(open)?.(c) ?? []))
+  // Of the five parts only the open one is there, and its dots carry their own names.
+  const simple = isPart(chosen)
+  if (open && !simple) faint.push(...(scenery.get(open)?.(c) ?? []))
   for (const i of itemsOf(c)) {
     const k = kind(i.key)
-    if (eye || !k || (i.key !== chosen && k.idle?.(c))) continue
-    const own = i.group === open || (every && MAIN.includes(i.key))
+    if (simple || i.group === 'simple' || !k || (i.key !== chosen && k.idle?.(c))) continue
+    const own = i.group === open
     if (own && i.key !== chosen) faint.push(...lines(i, c.e))
     const mark = MARKS.includes(i.key) && (film || (own && !chosen))
     // With one chosen, the names of the others are only in the way.
-    // Seen all together, the cameras may stand far outside: their names wait at the edge.
-    if (i.key === chosen || mark || (own && !chosen)) name(c, i, mark || (every && !!i.view))
+    if (i.key === chosen || mark || (own && !chosen)) name(c, i, mark)
   }
   if (moving.at) tag('film', 'word', moving.at, 5, () => { const s = document.createElement('span'); s.className = 'word seat'; s.innerHTML = `${svg('camera')}Visitor`; return s }).edge = true
-  draw('faint', faint, 20)
   const i = find(chosen)
   const k = kind(chosen)
-  if (i && k && !eye) {
-    // The default, or what is suggested, as a broken line beside what is there now.
-    const other = tip?.key === i.key && tip.part ? (lay(c.e, tip.part) as Entry) : changed(i, c) && !i.apart ? usual(i, c) : undefined
-    if (other && k.lines && !['size', 'name', 'fog'].includes(i.key)) {
+  if (simple && k?.faint) faint.push(...k.faint(c))
+  draw('faint', faint, 20)
+  if (i && k) {
+    // The default as a broken line beside what is there now.
+    const other = changed(i, c) && !i.apart ? usual(i, c) : undefined
+    if (other && k.lines && !['size', 'name', 'water'].includes(i.key)) {
       const segs = k.lines(c, other)
-      draw('ghost', segs, 22, tip ? 'dots' : 'dashes')
-      const [what, value] = [tip ? 'Suggested' : 'Default', i.read(c, other)]
+      draw('ghost', segs, 22, 'dashes')
+      const [what, value] = [simple ? 'Worked out' : 'Default', i.read(c, other)]
       const pts = segs.flatMap((s) => s.pts)
       if (pts.length) {
         const t = tag('ghost', 'word', pts[0], 2.5, () => { const s = document.createElement('span'); s.className = 'word other'; return s })
         t.any = pts
         t.at = nearestFree(pts)
-        const text = value.length > 24 || i.view ? what : `${what}: ${value}`
+        const text = simple || value.length > 24 || i.view ? what : `${what}: ${value}`
         if (t.text !== text) t.el.textContent = t.text = text
       }
     }
@@ -308,10 +312,19 @@ function grip(of: string, g: Grip) {
     return b
   })
   const text = g.word ?? g.name
-  if (t.text === text) return
-  t.text = text
+  if (t.text === text + !!g.picked) return
+  t.text = text + !!g.picked
   t.el.lastElementChild!.textContent = text
   t.el.classList.toggle('said', !!g.word)
+  if (!g.form) return
+  // The last dot between may become "Out", and the other way round.
+  t.el.classList.remove('round', 'square', 'diamond', 'in', 'pin')
+  t.el.classList.add('form', g.form)
+  t.el.firstElementChild!.outerHTML = svg(g.icon)
+  t.el.classList.toggle('picked', !!g.picked)
+  if (g.picked !== undefined) t.el.setAttribute('aria-pressed', String(g.picked))
+  // Which one it is stands in it, too, when it has a number.
+  if (/^\d$/.test(text)) t.el.classList.remove('said'), t.el.firstElementChild!.outerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true"><text x="10" y="15">${text}</text></svg>`
 }
 function grasp(dx: number, dy: number) {
   if (!held) return false
@@ -328,6 +341,8 @@ function begin(id: string, item: string, gripId: string, el: HTMLElement, at: { 
   held = { id, el, item, grip: gripId, g: gesture(place), e0: entry(place), x: at.x, y: at.y, last, from: scan.ray(p.x, p.y), moved: false }
   put({ dragging: true })
   el.classList.add('held')
+  const c = ctx()
+  if (c) kind(item)?.grips?.(c).find((q) => q.id === gripId)?.hold?.()
 }
 function let_go(keep: boolean) {
   if (!held) return
@@ -368,25 +383,6 @@ export function show(k = is().key) {
   frameBall(b.center, Math.max(b.radius, c.size * 0.35))
 }
 
-let before: { id: string; stand: ReturnType<typeof keep> } | undefined
-/** The main settings together, round the scan. Pressed again: put away, and back to where one stood. */
-export function showAll() {
-  const c = ctx()
-  if (!c) return
-  if (is().all) {
-    put({ all: false })
-    if (before?.id === c.id) backTo(before.stand)
-    before = undefined
-    return
-  }
-  before = { id: c.id, stand: keep() }
-  choose()
-  put({ all: true, group: undefined, hidden: false })
-  // What lies further out than the circle is named at the edge of the picture.
-  const { outer, middle } = circle(c)
-  frameBall(new THREE.Vector3(middle[0], 0, middle[1]), outer * 1.05)
-}
-
 // ---- every frame
 const v = new THREE.Vector3()
 /** Where each name has room. */
@@ -413,7 +409,7 @@ function nearestFree(pts: THREE.Vector3[]) {
 }
 /** The nearest free spot for a button: its own, or beside those already there. */
 function aside(x: number, y: number): [number, number] {
-  const free = (dx: number, dy: number) => grips.every((b) => Math.hypot(b[0] - x - dx, b[1] - y - dy) >= APART)
+  const free = (dx: number, dy: number) => grips.every((b) => Math.hypot(b[0] - x - dx, (b[1] - y - dy) * 0.75) >= APART)
   if (free(0, 0)) return [0, 0]
   for (const far of [16, 30, 45, 60, 78, 98, 120]) for (const a of [0, 180, 90, 45, 135, 270, 315, 225]) {
     const [dx, dy] = [Math.cos((a * Math.PI) / 180) * far, Math.sin((a * Math.PI) / 180) * far]
@@ -445,9 +441,11 @@ function place(cam: THREE.PerspectiveCamera) {
   for (const t of list) {
     let [x, y] = spot(t)
     if (t.any && (v.z > 1 || x < 60 || y < 100 || x > r.width - 60 || y > r.height - floor() || covered(x, y))) { t.at = nearestFree(t.any); [x, y] = spot(t) }
+    // No room for a mere word: then only the broken line says it.
+    const full = !!t.any && isPart(is().key) && (covered(x, y) || grips.some((g) => Math.abs(g[0] - x) < 90 && Math.abs(g[1] - y - 14) < 52))
     if (t.kind === 'grip' && t.off) { x += t.off[0]; y += t.off[1] }
     const behind = v.z > 1
-    let hide = behind || x < -20 || y < -20 || x > r.width + 20 || y > r.height + 20
+    let hide = full || behind || x < -20 || y < -20 || x > r.width + 20 || y > r.height + 20
     let tight = false
     far = false
     if (t.edge) {
@@ -505,6 +503,7 @@ function place(cam: THREE.PerspectiveCamera) {
     if (t.el.hidden !== hide) t.el.hidden = hide
     if (!hide) t.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`
   }
+  if (isPart(is().key)) away = !grips.length ? false : grips.some(([x, y]) => x < 8 || y < 60 || x > r.width - 8 || y > r.height - floor()) || list.some((t) => t.kind === 'grip' && t.el.hidden)
   if (is().away !== away) put({ away })
 }
 /** The part of the picture that lies under the panel on phones, or under the bar below. */
@@ -514,14 +513,15 @@ function step(_: number, cam: THREE.PerspectiveCamera) {
   if (group.parent !== ground) ground.add(group)
   const s = now()
   const q = is()
-  const visible = !!root && editable(s.id!) && !q.hidden && !q.preview && !s.raw && !s.bare && !comparing(s) && s.camera !== 'photo' && !(s.camera === 'visitor' && (s.guest && !q.group)) && get().ready
+  const visible = !!root && editable(s.id!) && !q.hidden && !q.preview && !s.raw && !s.bare && !comparing(s) && s.camera !== 'photo' && !(s.camera === 'visitor' && (s.guest && !q.group)) && !useRide.getState().on && get().ready
   group.visible = visible
   if (root && root.hidden === visible) root.hidden = !visible
+  if (ball.parent !== group) group.add(ball)
   if (!visible) return void (key = '')
   pull()
   // In steps, so that the signs are not drawn anew in every picture of a zoom, and never while one is in the hand.
   if (!held) side.far = 1.4 ** Math.round(Math.log(Math.max(0.5, v.copy(scan.scope().mid).applyMatrix4(ground.matrixWorld).distanceTo(site.cam!.position))) / Math.log(1.4))
-  const next = `${side.far}|${beat()}|${q.key}|${q.group}|${q.tip?.key}|${q.all}|${q.more}|${running.on}|${site.cam!.aspect < 0.8}|${s.shots.length}`
+  const next = `${side.far}|${beat()}|${q.key}|${q.group}|${q.more}|${q.dot}|${q.aim}|${q.pond}|${running.on}|${site.cam!.aspect < 0.8}|${s.shots.length}`
   const e = s.drafts[s.id!] ?? s.saved[s.id!]
   if (again || next !== key || (eyes.length && !held && inside !== standing()) || e !== shownEntry || q.before !== wasBefore) {
     again = false
@@ -531,6 +531,8 @@ function step(_: number, cam: THREE.PerspectiveCamera) {
     const c = ctx()
     if (c) build(c)
   }
+  const d = q.key === 'sphere' ? ctx() : undefined
+  wrap(d && sphere(d), cam, !!d && stateOf('sphere', d.own, d.b).state === 'yours')
   place(cam)
 }
 let shownEntry: Entry | undefined
@@ -544,7 +546,7 @@ export function board(el: HTMLElement | null) {
   key = ''
   if (el) {
     after.add(step)
-    const size = () => void (low = matchMedia('(max-width: 800px)').matches ? innerHeight * 0.45 + 62 : 70)
+    const size = () => void (low = floorOf())
     size()
     addEventListener('resize', size)
   } else {
@@ -553,13 +555,15 @@ export function board(el: HTMLElement | null) {
   }
 }
 // A press beside the handles only lets go of the one that was chosen.
-presses.press = () => {
+presses.press = (e) => {
   if (!is().key || !root || root.hidden) return false
+  // With one of the five parts open a press beside its dots does nothing, but on the line of the path it makes a new one.
+  if (isPart(is().key)) { if (e && is().key === 'path') pressLine(e); return true }
   choose()
   return true
 }
 // Another place: its own settings, nothing chosen.
-useStudio.subscribe((a, b) => { if (a.id !== b.id) { cancel(); peek(b.id!); put({ key: undefined, tip: undefined, before: false, all: false, round: [], taken: [] }) } })
+useStudio.subscribe((a, b) => { if (a.id !== b.id) { cancel(); peek(b.id!); put({ key: undefined, ...(isPart(is().key) && { group: undefined }), before: false, dot: 0, aim: false, pond: 0 }) } })
 useHandles.subscribe((a, b) => { if (a.key !== b.key && a.key && site.cam) side.az = azimuth() })
 /** For tests. */
 export const seen = () => ({ tags: [...tags].map(([id, t]) => ({ id, hidden: t.el.hidden, at: t.at.toArray(), box: t.el.getBoundingClientRect().toJSON() as DOMRect })), lines: drawn.length, items: all().length })

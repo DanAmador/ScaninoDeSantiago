@@ -13,7 +13,7 @@
     "terrain": "node scripts/bake-terrain.mjs",
     "captures": "node scripts/bake-splat-info.mjs",
     "stills": "node scripts/bake-stills.mjs",
-    "check": "node scripts/check-sun.mjs && node scripts/check-terrain.mjs",
+    "check": "node scripts/check-sun.mjs && node scripts/check-terrain.mjs && node --max-old-space-size=5000 ../tests/grounded.mjs",
     "build:pages": "npm run build && node scripts/pages.mjs"
   },
   "dependencies": {

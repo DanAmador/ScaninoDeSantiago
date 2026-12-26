@@ -1,9 +1,8 @@
 import * as THREE from 'three'
 import type { Vec3 } from '../../journey'
-import { pathOf } from '../../world/setup'
 import { hourOf } from '../../world/shift'
 import { sunAtTime, sunVector } from '../../world/sun'
-import { follow, toView } from '../../world/pose'
+import { toView } from '../../world/pose'
 import type { Entry } from '../api'
 import { written } from '../arrive'
 import { lookFrom } from '../camera'
@@ -11,7 +10,7 @@ import { site } from '../frame'
 import * as scan from '../move/scan'
 import { now, tell } from '../state'
 import type { Part } from './history'
-import { type Ctx, V, circle, comes, danOf, deg, metres, onPath, onScreen, round, viewOf } from './look'
+import { type Ctx, V, circle, comes, danOf, deg, metres, onPath, round, viewOf } from './look'
 import { limit, type Group, facing, fit, join, pitchOf, rangeOf, room, setCome, sightOf, tilt, turnTo } from './table'
 
 // How each setting looks in the scene, and how it is taken hold of. One entry for each line of table.ts that has a place in
@@ -21,7 +20,7 @@ export interface Seg {
   pts: THREE.Vector3[]
   loop?: boolean
 }
-export type Icon = 'move' | 'turn' | 'up' | 'across' | 'along' | 'camera' | 'look' | 'sun' | 'person' | 'eye' | 'size'
+export type Icon = 'move' | 'turn' | 'up' | 'across' | 'along' | 'camera' | 'look' | 'sun' | 'person' | 'eye' | 'size' | 'in' | 'out' | 'dot' | 'bin'
 export interface Ray {
   o: THREE.Vector3
   d: THREE.Vector3
@@ -45,6 +44,12 @@ export interface Grip {
   word?: string
   /** Only there once somebody asked for more. */
   extra?: boolean
+  /** Told apart by its outline, not only by its colour. */
+  form?: 'round' | 'square' | 'diamond' | 'in' | 'pin'
+  /** It is the chosen one of several. */
+  picked?: boolean
+  /** It was taken hold of, or only pressed. */
+  hold?: () => void
   drag: (d: Drag) => Part | undefined
 }
 export interface Press {
@@ -61,6 +66,8 @@ export interface Kind {
   spot: (c: Ctx) => THREE.Vector3 | undefined
   /** e: what is in force, or the default for its ghost. */
   lines?: (c: Ctx, e: Entry) => Seg[]
+  /** What belongs to it and is only drawn thinly. */
+  faint?: (c: Ctx) => Seg[]
   grips?: (c: Ctx) => Grip[]
   presses?: (c: Ctx) => Press[]
   /** Says nothing of its own at present: only seen when it is chosen. */
@@ -107,7 +114,7 @@ export function nearest(pts: THREE.Vector3[], px: THREE.Vector2) {
   return best
 }
 /** Lies on the ground without following every bush: single peaks go, and what is left is evened out. */
-const ring = (c: Ctx, x: number, z: number, r: number, n = 96): Seg => {
+export const ring = (c: Ctx, x: number, z: number, r: number, n = 96): Seg => {
   const pts = Array.from({ length: n }, (_, i) => { const a = (i / n) * Math.PI * 2; const [u, w] = [x + Math.sin(a) * r, z + Math.cos(a) * r]; return new THREE.Vector3(u, c.high(u, w), w) })
   const round_ = (h: number[], f: (l: number[]) => number, k: number) => h.map((_, i) => f(Array.from({ length: 2 * k + 1 }, (_, j) => h[(i + j - k + n) % n])))
   let h = round_(pts.map((p) => p.y), (l) => l.sort((a, b) => a - b)[l.length >> 1], 4)
@@ -209,17 +216,9 @@ const knob = (c: Ctx, t = shiftOf(c.e).turn) => lifted(c, -Math.sin(t) * base(c)
 const figureAt = (c: Ctx) => { const p = dir(side.az + 1, Math.min(2.5, base(c) * 0.4)); return lifted(c, p.x, p.z) }
 
 // ---- how it is shown
+/** Where the grip of a circle lies: to the side of the camera, or on the far side if the camera stands within the circle. */
 const rim = (c: Ctx, r: number, turn: number) => { const [x, z] = circle(c).middle; const p = dir(side.az + turn, r); return lifted(c, x + p.x, z + p.z) }
 add(
-  {
-    key: 'circle',
-    spot: (c) => rim(c, circle(c).outer, 0.9),
-    lines: (c, e) => { const k = circle(c, e); return [ring(c, ...k.middle, k.outer, 128)] },
-    grips: (c) => [{
-      id: 'edge', at: rim(c, circle(c).outer, 0.9), icon: 'across', name: 'Larger or smaller',
-      drag: ({ c, ray }) => { const [x, z] = circle(c).middle; const p = rim(c, circle(c).outer, 0.9); const b = flat(ray, p.y); return b && { scene: { clean: { reach: round(Math.min(400, Math.max(c.drone ? 10 : 2, Math.hypot(b.x - x, b.z - z))), 1) } } } },
-    }],
-  },
   {
     key: 'soft',
     spot: (c) => rim(c, circle(c).inner, -0.9),
@@ -228,12 +227,6 @@ add(
       id: 'inner', at: rim(c, circle(c).inner, -0.9), icon: 'across', name: 'Where it begins to melt',
       drag: ({ c, ray }) => { const k = circle(c); const b = flat(ray, rim(c, k.inner, -0.9).y); return b && { scene: { clean: { soft: round(Math.min(0.9, Math.max(0, 1 - Math.hypot(b.x - k.middle[0], b.z - k.middle[1]) / k.outer)), 3) } } } },
     }],
-  },
-  {
-    key: 'middle',
-    spot: (c) => lifted(c, ...circle(c).middle),
-    lines: (c, e) => { const k = circle(c, e); const m = lifted(c, ...k.middle); return [ring(c, ...k.middle, k.outer, 128), ...cross(m, base(c) * 0.06)] },
-    grips: (c) => [{ id: 'middle', at: lifted(c, ...circle(c).middle), icon: 'move', name: 'Move the circle', drag: ({ c, ray }) => { const b = flat(ray, lifted(c, ...circle(c).middle).y); return b && { scene: { clean: { middle: [round(clamp(b.x, 400), 1), round(clamp(b.z, 400), 1)] } } } } }],
   },
   {
     key: 'largest',
@@ -251,16 +244,11 @@ const ball = (c: Ctx) => lifted(c, 0, 0).add(new THREE.Vector3(0, base(c) * 0.12
 
 // ---- where one looks from
 const sizeOf = (d: number) => Math.max(0.12, d * 0.045)
-/** Writes a camera down as one of the four views. */
-export function putView(c: Ctx, first: boolean, tall: boolean, eye: THREE.Vector3, look: THREE.Vector3): Part {
+/** Writes a camera down as one of the closer views. */
+const putView = (c: Ctx, first: boolean, tall: boolean, eye: THREE.Vector3, look: THREE.Vector3): Part => {
   const v = toView(eye, look)
   // On upright screens the site steps back by an eighth on its own, see rig.ts.
   const as = { azimuth: round(v.azimuth, 3), pitch: round(v.pitch, 3), distance: round(tall ? v.distance / 1.12 : v.distance), focus: v.focus.map((x) => round(x)) as Vec3 }
-  if (first) {
-    // The walk stays outside of what is shown: a view drawn nearer is kept as far off as visitors will stand.
-    const { dist } = onScreen(tall, () => site.stage!.rig.berth({ ...c.p, view: c.e.view, scene: { ...c.e.scene, walk: { ...as, portrait: as } } }))
-    as.distance = Math.max(as.distance, round(tall ? dist / 1.12 : dist))
-  }
   return join(first ? { scene: { walk: tall ? { portrait: as } : as } } : { view: written(as, tall, c.e.view, c.b.view) }, fit(c, as))
 }
 /** Looks through one of the cameras, in the shape of its screen. */
@@ -271,8 +259,6 @@ export function through(c: Ctx, first: boolean, tall: boolean) {
 }
 const cameraKind = (key: string, first: boolean, tall: boolean): Kind => ({
   key,
-  // Until one is chosen for phones it lies behind the one for computers, only further off.
-  idle: (c) => first && tall && !c.e.scene?.walk?.portrait,
   spot: (c) => { const v = viewOf(c, first, tall); return v.eye.clone().add(new THREE.Vector3(0, sizeOf(v.eye.distanceTo(v.look)) * (first ? 1.9 : 1.2), 0)) },
   lines: (c, e) => { const v = viewOf(c, first, tall, e === c.e ? undefined : e); const d = v.eye.distanceTo(v.look); return [...camera(v.eye, v.look, sizeOf(d), tall), { pts: [v.eye, v.look] }, ...cross(v.look, d * 0.02)] },
   presses: (c) => [{ id: 'through', at: viewOf(c, first, tall).eye, icon: 'eye', name: 'Look through', go: () => through(c, first, tall) }],
@@ -293,7 +279,7 @@ const cameraKind = (key: string, first: boolean, tall: boolean): Kind => ({
 const focus = (c: Ctx) => { const v = viewOf(c, false, false); return { ...v, d: v.eye.distanceTo(v.look), az: Math.atan2(v.eye.x - v.look.x, v.eye.z - v.look.z) } }
 const arc = (n: number, f: (t: number) => THREE.Vector3): THREE.Vector3[] => Array.from({ length: n + 1 }, (_, i) => f(i / n))
 add(
-  cameraKind('arrive', true, false), cameraKind('arrivePhone', true, true), cameraKind('closer', false, false), cameraKind('closerPhone', false, true),
+  cameraKind('closer', false, false), cameraKind('closerPhone', false, true),
   {
     key: 'around',
     spot: (c) => { const f = focus(c); const y = c.e.scene?.limits?.yaw?.[0] ?? f.az; return f.look.clone().add(dir(y, f.d * 0.55)) },
@@ -351,12 +337,6 @@ add(
         return limit(c, 'distance', k, Math.min(5000, Math.max(0.1, t)))
       },
     })),
-  },
-  {
-    key: 'path',
-    spot: (c) => { const p = pathOf(c.e.scene); return p && V(p.keys[0].eye) },
-    lines: (_, e) => { const p = pathOf(e.scene); return p ? [{ pts: arc(96, (t) => follow(p.keys, t).eye) }, ...p.keys.flatMap((k) => camera(V(k.eye), V(k.look), sizeOf(V(k.eye).distanceTo(V(k.look))) * 0.6, false))] : [] },
-    grips: (c) => { const p = pathOf(c.e.scene); return p ? p.keys.map((k, i): Grip => ({ id: 'view' + i, at: V(k.eye), icon: 'camera', name: `View ${i + 1}`, drag: ({ ray }) => { const b = flat(ray, k.eye[1]); return b && b.distanceTo(V(k.look)) > 0.3 ? { scene: { path: { ...p, keys: p.keys.map((q, j) => (j === i ? { ...q, eye: b.toArray().map((x) => round(x)) as Vec3 } : q)) } } } : undefined } })) : [] },
   },
 )
 const rise = (c: Ctx, p: number) => { const f = focus(c); return f.look.clone().add(dir(f.az + 0.5, f.d * 0.5 * Math.cos(p))).add(new THREE.Vector3(0, f.d * 0.5 * Math.sin(p), 0)) }
@@ -433,7 +413,6 @@ function sky(c: Ctx) {
 }
 add(
   { key: 'sight', spot: sightAt, lines: sight, grips: (c) => [{ id: 'far', at: sightAt(c), icon: 'across', name: 'How far one sees', drag: ({ c, ray }) => { const { eye } = viewOf(c, false, false); const b = flat(ray, sightAt(c).y); return b && { scene: { look: { sight: Math.round(Math.min(5000, Math.max(10, Math.hypot(b.x - eye.x, b.z - eye.z)))) } } } } }] },
-  { key: 'fog', spot: () => undefined, lines: sight },
   {
     key: 'sun', spot: (c) => sunAt(c, c.p.lit ?? c.p.when),
     lines: (c, e) => {

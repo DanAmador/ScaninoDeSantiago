@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { AMOUNT, Quality } from '../quality'
 import { type Ground, KIND, chance } from './ground'
 import { U } from './shared'
+import type { Box } from './terrain'
 import { eyes, grove } from './trees'
 
 /** Woods, hedges and gorse, all with real leaves (trees.ts), fewer and larger ones the further off they stand. Only a small table says
@@ -89,19 +90,42 @@ export class Plants {
     this.stats.plants = all
   }
 
+  /** The land changes its shape: what stands there goes with it. */
+  follow(where?: Box[]) {
+    if (this.job) this.late = true
+    const { terrain } = this.ground
+    for (const r of this.rings) {
+      let any = false
+      for (let i = 0; i < r.n * 8; i += 8) {
+        const [x, z] = [r.data[i], r.data[i + 2]]
+        if (where && !where.some((b) => x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3])) continue
+        r.data[i + 1] = terrain.height(x, z) * U.uExag.value - 0.1
+        any = true
+      }
+      if (any) r.tex.needsUpdate = true
+    }
+  }
+  /** It moved while new ones were being chosen. */
+  private late = false
+
   update(o: { x: number; z: number }, eye: THREE.Vector3, focus: { x: number; z: number; az: number }, shown: boolean) {
     this.group.visible = shown
     if (!shown) return
     const { terrain } = this.ground
     const [x, z] = [eye.x + o.x, eye.z + o.z]
-    const key = `${Math.round(focus.az * 4)}|${this.ground.state}`
+    const key = `${Math.round(focus.az * 4)}|${this.ground.state}|${terrain.version}`
     if (!this.job && (Math.hypot(x - this.from.x, z - this.from.z) > 9 || key !== this.from.key)) {
       this.from = { x, z, key }
       this.job = this.plant(x, z, focus.az, U.uExag.value)
     }
     if (this.job) {
       const t = performance.now()
-      while (performance.now() - t < 1.5) if (this.job.next().done) { this.job = undefined; break }
+      while (performance.now() - t < 1.5) if (this.job.next().done) {
+        this.job = undefined
+        if (this.late) this.follow()
+        this.late = false
+        break
+      }
       this.stats.ms = Math.max(this.stats.ms, performance.now() - t)
     }
     eyes.uOrg.value.set(o.x, 0, o.z)

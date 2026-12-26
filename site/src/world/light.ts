@@ -59,8 +59,9 @@ export class Light {
   }
 
   /** Follows a wanted moment. Hours turn the short way in the right direction, so changing stage
-   *  runs through one evening, night and dawn instead of jumping or spinning through many days. */
-  update(dt: number, time: number, lat: number, lon: number) {
+   *  runs through one evening, night and dawn instead of jumping or spinning through many days.
+   *  landing: seconds until a flight comes down. Then the light is right before that, and goes there through the day, not the night. */
+  update(dt: number, time: number, lat: number, lon: number, landing?: number) {
     const hod = (time % 864e5) / 36e5
     if (Number.isNaN(this.date)) {
       this.date = time
@@ -76,8 +77,11 @@ export class Light {
     if (Math.abs(short) < 3.5) turn = short
     else if (Math.abs(apart) < 24) turn = turn + 24 * Math.round((apart - turn) / 24)
     else if (Math.sign(turn) !== Math.sign(apart)) turn += 24 * Math.sign(apart)
+    const soon = landing === undefined || REDUCED_MOTION ? 0 : Math.min(1, dt / Math.max(dt, 0.8 * landing - 0.4))
+    // The plain difference of two hours never leads over midnight.
+    if (soon) turn = hod - (((this.hours % 24) + 24) % 24)
     // Never faster than a five hour sweep per second, so an evening is seen as one.
-    const step = REDUCED_MOTION ? turn : Math.sign(turn) * Math.min(Math.abs(turn) * k, 5 * dt)
+    const step = REDUCED_MOTION ? turn : soon ? turn * Math.max(k, soon) : Math.sign(turn) * Math.min(Math.abs(turn) * k, 5 * dt)
     this.hours += step
     // Within a day the clock and the date move together; the rest of a longer gap is only a season.
     this.date += (time - this.date) * k

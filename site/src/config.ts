@@ -16,6 +16,9 @@ export const splatUrl = (name: string) => (/^https?:/.test(name) ? name : SPLAT_
 export const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches
 export const PHONE = matchMedia('(max-width: 700px), (pointer: coarse)').matches
 
+/** The drawn figure of Dan on the walk. Off: nobody is drawn, the camera alone goes the way. */
+export const FIGURE = false
+
 /** Luma does not record real size or heading. Phones were held about 1.2 units above the ground in
  *  most captures, so one unit is taken as roughly 1.4 m until places[].transform says otherwise. */
 export const DEFAULT_METRES_PER_UNIT = 1.4

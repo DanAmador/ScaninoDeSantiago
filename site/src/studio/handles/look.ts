@@ -4,10 +4,12 @@ import { hidings, plays } from '../../world/hidden'
 import { REACH } from '../../world/seats'
 import { COME, SOFT } from '../../world/setup'
 import { pieceOf } from '../../world/shapes'
+import { shownOf } from '../../world/wide'
 import { type Footing, footing, risen } from '../../world/splats'
 import type { Pose } from '../../world/rig'
 import type { Entry } from '../api'
 import { here, live, site } from '../frame'
+import { clear } from '../move/move'
 import * as scan from '../move/scan'
 import { now } from '../state'
 import { base, chosen, entry } from '../world'
@@ -51,14 +53,24 @@ export const beat = () => {
  *  itself and a piece of ground around it. */
 const usual = (c: Ctx, e = c.e) => {
   if (c.drone) return { edge: REACH[c.id] ?? (c.info?.radius ? c.foot.radius : 40), x: 0, z: 0 }
-  return pieceOf({ ...c.p, view: e.view, scene: { ...e.scene, clean: undefined } }, c.info)
+  const p = { ...c.p, view: e.view, scene: { ...e.scene, clean: undefined } }
+  const piece = pieceOf(p, c.info)
+  // Shown wider than its subject, it is not round: the circle has the mean size of what is seen closer, as the studio opens it. That is
+  // the largest it ever is, so that a circle drawn wider always shows more.
+  const wide = shownOf(p, c.info)
+  return { ...piece, edge: wide?.broad ?? piece.edge, ...(wide && { walk: wide.mean }) }
+}
+/** How far a phone scan is shown on the walk as usual, if that is less than for whoever looks closer. */
+export const onWalk = (c: Ctx, e = c.e) => {
+  const { edge, walk } = usual(c, e) as { edge: number; walk?: number }
+  return e.scene?.clean?.reach === undefined && walk !== undefined && walk < edge - 0.5 ? walk : undefined
 }
 export const edge = (c: Ctx) => usual(c).edge
 export function circle(c: Ctx, e = c.e) {
   const by = usual(c, e)
   const { reach, soft = SOFT, middle = [by.x, by.z] } = e.scene?.clean ?? {}
   const outer = reach ?? by.edge
-  return { outer, inner: outer * (1 - soft), soft, middle: (c.drone ? middle : [by.x, by.z]) as [number, number] }
+  return { outer, inner: outer * (1 - soft), soft, middle: (c.drone || e.scene?.sphere ? middle : [by.x, by.z]) as [number, number] }
 }
 
 // ---- views
@@ -173,3 +185,18 @@ export const wind = (x: number, z: number) => WIND[((Math.round(Math.atan2(x, -z
 export const metres = (v: number) => { const a = Math.abs(v); return a < 10 ? `${v.toFixed(1)} m` : a < 1000 ? `${Math.round(v)} m` : `${(v / 1000).toFixed(1)} km` }
 export const deg = (r: number) => Math.round((r * 180) / Math.PI)
 export const rad = (d: number) => round((d * Math.PI) / 180, 4)
+
+/** How much of the picture lies under the panel (on phones) or the bar below, in pixels. */
+export const floor = () => (matchMedia('(max-width: 800px)').matches ? innerHeight * 0.45 + 62 : 70)
+/** Where the camera looks, as a spot of the picture, -1 to 1 (on phones that is above its middle), and what lies there: the scan, else
+ *  the land. */
+export function centre() {
+  const { cam } = site
+  if (!cam) return new THREE.Vector2()
+  const p = cam.getWorldDirection(new THREE.Vector3()).add(cam.position).project(cam)
+  return new THREE.Vector2(p.x, p.y)
+}
+export const ahead = () => scan.spot(centre())
+/** What lies in the middle of the part of the picture one sees. */
+export const middle = () => { const { up } = clear(); return up ? new THREE.Vector2(0, up) : centre() }
+export const amid = () => scan.spot(middle())

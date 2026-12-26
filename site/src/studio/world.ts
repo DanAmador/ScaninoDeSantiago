@@ -16,6 +16,7 @@ import { equal, favourites, order, refresh, useDesk } from './desk'
 import { ground, here, lay, live, site } from './frame'
 import { choose, is, put as use } from './handles/store'
 import type { Ask } from './order'
+import { cut, yields } from './handles/simple'
 import * as photos from './photos'
 import { type Bag, changes, own, put, rejoin } from './settings'
 import { now, running, tell, useStudio } from './state'
@@ -58,7 +59,11 @@ const pick = ({ view, scene }: Entry): Entry => ({ ...(view && { view }), ...(sc
 /** The place without anything saved, for "Reset". */
 export const base = (id: string): Entry => pick(given.get(id)?.studio?.base ?? given.get(id) ?? {})
 /** What it is drawn with now, or would be: the place itself with what was saved, or changed since, on top. */
-export const entry = (id: string): Entry => put(base(id), peeked?.id === id ? peeked.entry : now().drafts[id] ?? now().saved[id]) as Entry
+export function entry(id: string): Entry {
+  const [b, own] = [base(id), peeked?.id === id ? peeked.entry : now().drafts[id] ?? now().saved[id]]
+  const e = put({ ...b, scene: yields(b.scene, own?.scene) }, own) as Entry
+  return e.scene ? { ...e, scene: cut(e.scene, own?.scene) } : e
+}
 /** Shows a place for a moment as if this were chosen, without changing anything. Nothing: back to what is. */
 export function peek(id: string, as?: Entry) {
   if (!as && !peeked) return
@@ -83,7 +88,7 @@ function dress(p: PlaceNode) {
   const shift = p.scene?.shift
   const laid = (s?: typeof p.scene) => JSON.stringify([s?.clean?.reach, s?.clean?.middle, s?.clean?.soft, s?.shift, s?.water])
   // All that says where the walk comes down, from how far it looks and where Dan stands meanwhile.
-  const walked = () => JSON.stringify([p.s, p.x, p.z, p.view, p.scene?.walk, p.scene?.shift, p.scene?.clean?.reach, p.scene?.clean?.middle, p.scene?.limits?.yaw, p.scene?.dan])
+  const walked = () => JSON.stringify([p.s, p.x, p.z, p.view, p.scene?.walk, p.scene?.path, p.scene?.sphere, p.scene?.shift, p.scene?.clean?.reach, p.scene?.clean?.middle, p.scene?.limits?.yaw, p.scene?.dan])
   const reach = p.scene?.clean?.reach
   const was = laid(p.scene)
   const before = walked()

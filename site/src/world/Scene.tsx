@@ -12,6 +12,8 @@ import { Markers, PathRibbon, makeSky } from './path'
 import { Rig } from './rig'
 import { Scenery } from './scenery'
 import { U, near } from './shared'
+import { largest } from './setup'
+import { hit, points } from './sight'
 import { Splats } from './splats'
 import { type Box, Terrain } from './terrain'
 import { Towns } from './towns'
@@ -48,7 +50,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
   const canvas = useCanvas()
   const w = useMemo(() => {
     const terrain = new Terrain(world.terrain)
-    const ribbon = new PathRibbon(world.route, terrain)
+    const ribbon = new PathRibbon(world.route, terrain, world.places.filter((p) => p.splat))
     const markers = new Markers(world.places, terrain)
     const splats = new Splats(gl, terrain, world.places, world.info)
     const towns = new Towns(terrain)
@@ -57,7 +59,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     rig.foot = (p) => splats.foot(p)
     rig.formed = (p) => splats.formOf(p.id)
     rig.base = (p) => splats.base(p)
-    rig.roof = towns.roof
+    rig.roof = towns.top
     rig.part = (eye, at, wide) => towns.part(splats.grounds, eye, at, wide)
     const scenery = new Scenery(world, terrain, towns, splats, gl)
     const sky = makeSky()
@@ -68,13 +70,16 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
 
   useEffect(() => {
     rigRef.current = w.rig
+    // Only in a build made for scripts/try-wide.mjs.
+    if (import.meta.env.VITE_TRY) Object.assign(window, { camino: w })
     const at = locate(world, location.hash, history.state?.s)
     // After a fall the walk goes on where it was, unless the address leads somewhere else.
     if (!(resumeAt !== undefined && w.rig.resume(resumeAt, at)) && at) w.rig.arrive(at)
-    const drape = (where?: Box[]) => {
+    const drape = (where?: Box[], moving = false) => {
       w.ribbon.drape(where)
       w.markers.drape()
-      w.scenery.relay()
+      if (where) w.towns.reseat(where)
+      w.scenery.relay(where, moving)
     }
     w.terrain.onChange = drape
     let over = false
@@ -142,6 +147,42 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       const p = ray.ray.at(t, new THREE.Vector3())
       return { x: p.x + w.origin.x, z: p.z + w.origin.z }
     }
+    /** The spot under a finger or the pointer, for exploring: on the scan, else on the land, else as far as what is looked at. */
+    const spot = (cx: number, cy: number) => {
+      const r = el.getBoundingClientRect()
+      ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -(((cy - r.top) / r.height) * 2 - 1)), cam)
+      const { origin: o, direction: d } = ray.ray
+      const dist = w.rig.pose.dist
+      let far = Infinity
+      const l = w.splats.live.get(get().active ?? '')
+      const all = l?.mesh && l.ready ? points(l.mesh) : undefined
+      if (l?.mesh && all) {
+        l.mesh.updateWorldMatrix(true, false)
+        const own = l.mesh.worldToLocal(o.clone())
+        const to = l.mesh.worldToLocal(o.clone().add(d)).sub(own)
+        const t = hit(all, own, to.clone().normalize(), largest(l.place.scene)[1] / l.foot.scale)
+        if (t !== undefined) far = t / to.length()
+      }
+      for (let t = dist * 0.1; t < Math.min(far, dist * 5); t += dist * 0.05) if (w.terrain.height(o.x + d.x * t + w.origin.x, o.z + d.z * t + w.origin.z) > o.y + d.y * t) far = t
+      if (!(far < dist * 5)) far = dist
+      // Beside the scan it is the point on that line next to its middle: nobody is led away into the grass behind it.
+      const room = w.rig.explorer?.room
+      if (room) {
+        const mid = v.set(room.c.x - w.origin.x, room.c.y, room.c.z - w.origin.z).sub(o)
+        if (mid.distanceTo(d.clone().multiplyScalar(far)) > room.r) far = Math.max(0.2 * dist, Math.min(far, mid.dot(d)))
+      }
+      return { x: o.x + d.x * far + w.origin.x, y: o.y + d.y * far, z: o.z + d.z * far + w.origin.z, far }
+    }
+    /** At a scan on the walk: whoever turns or pinches there begins to explore it. */
+    const begin = () => {
+      const p = w.rig.now.by?.p
+      if (get().mode === 'path' && p && get().active === p.id && w.rig.near > 0.6 && !get().failed[p.id]) w.rig.explore(p)
+      return get().mode === 'place'
+    }
+    /** What a hand holds on to, from the first movement until it lets go. */
+    let held: ReturnType<typeof spot> | undefined
+    let tapped: { x: number; y: number; t: number } | undefined
+    let wheeled: { x: number; y: number; t: number; at: ReturnType<typeof spot> } | undefined
     const ptr = new Map<number, { x: number; y: number }>()
     let moved = 0
     let calm = false
@@ -163,6 +204,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
         walked = undefined
       }
       pinch = ptr.size === 2 ? measure() : undefined
+      held = undefined
     }
     const move = (e: PointerEvent) => {
       const p = ptr.get(e.pointerId)
@@ -173,14 +215,28 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       p.y = e.clientY
       moved += Math.abs(dx) + Math.abs(dy)
       if (moved < 5) return
-      if (ptr.size === 2 && pinch) {
+      const metres = () => (2 * Math.tan(fov() / 2) * (held ??= spot(e.clientX, e.clientY)).far) / el.clientHeight
+      if (ptr.size === 2 && pinch && begin()) {
+        const m = measure()
+        held ??= spot(pinch.x, pinch.y)
+        const k = metres()
+        w.rig.explorer?.zoom(pinch.d / Math.max(m.d, 1), held, 16)
+        w.rig.explorer?.shift(-(m.x - pinch.x) * k, (m.y - pinch.y) * k)
+        w.rig.explorer?.turn(-Math.atan2(Math.sin(m.a - pinch.a), Math.cos(m.a - pinch.a)), 0)
+        pinch = m
+      } else if (ptr.size === 2 && pinch) {
         const m = measure()
         w.rig.zoom(pinch.d / Math.max(m.d, 1), under(m.x, m.y))
         w.rig.orbit(-Math.atan2(Math.sin(m.a - pinch.a), Math.cos(m.a - pinch.a)), (m.y - pinch.y) * 0.004)
         pinch = m
       } else if (ptr.size === 1) {
-        if (e.buttons & 2 || e.ctrlKey || e.shiftKey) w.rig.orbit(dx * 0.005, dy * 0.005)
-        else if (e.pointerType === 'touch' && get().mode === 'path') {
+        const touch = e.pointerType === 'touch'
+        const slide = e.buttons & 6 || e.ctrlKey || e.shiftKey
+        if (get().mode === 'place' || (!touch && begin())) {
+          if (slide) w.rig.explorer?.shift(-dx * metres(), dy * metres())
+          else w.rig.orbit(dx * (touch ? 0.0065 : 0.005), dy * (touch ? 0.0065 : 0.005))
+        } else if (slide) w.rig.orbit(dx * 0.005, dy * 0.005)
+        else if (touch && get().mode === 'path') {
           const d = -dy * SWIPE
           const dt = Math.max(1, e.timeStamp - (walked?.t ?? e.timeStamp - 16))
           walked = { v: walked ? walked.v * 0.6 + (d / dt) * 0.4 : d / dt, t: e.timeStamp }
@@ -193,16 +249,24 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
         const r = el.getBoundingClientRect()
         // Whoever finds Dan has found them, also with the tap that stops the walk. In the studio presses are for other things.
         if (!__STUDIO__ && e.button === 0 && w.finder.press(e.clientX - r.left, e.clientY - r.top, e.pointerType !== 'mouse', cam, el)) moved = 0
-        else {
+        else if (get().mode === 'place') {
+          const last = tapped
+          tapped = { x: e.clientX, y: e.clientY, t: e.timeStamp }
+          if (last && e.button === 0 && e.timeStamp - last.t < 340 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 26) {
+            tapped = undefined
+            w.rig.explorer?.nearer(spot(e.clientX, e.clientY))
+          }
+        } else {
           const p = pick(e.clientX, e.clientY)
           // A tap that stops the walk by itself does only that.
-          if (p && !calm) press(p)
+          if (p && !calm) visit(p)
         }
       }
       if (walked && ptr.size === 0) w.rig.walk(walked.v * 260)
       if (ptr.size === 0) w.rig.grip(false)
       walked = undefined
       pinch = undefined
+      held = undefined
       moved = ptr.size ? 10 : moved
     }
     const pick = (cx: number, cy: number) => {
@@ -210,14 +274,9 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       const r = el.getBoundingClientRect()
       let best: PlaceNode | undefined
       let bd = 26
-      // The scan you stand beside is pressed anywhere on it.
-      const by = w.rig.now.by
-      if (get().mode === 'path' && by && get().active === by.p.id && w.rig.near > 0.6) {
-        v.set(w.rig.pose.x - w.origin.x, w.terrain.height(w.rig.pose.x, w.rig.pose.z) * U.uExag.value + w.rig.pose.lift, w.rig.pose.z - w.origin.z).project(cam)
-        const d = Math.hypot(((v.x + 1) / 2) * r.width - (cx - r.left), ((1 - v.y) / 2) * r.height - (cy - r.top))
-        if (d < 0.2 * r.height) return by.p
-      }
       for (const p of world.places) {
+        // Beside a scan a press on it does nothing: it is explored with the button, or by turning it.
+        if (get().mode === 'path' && get().active === p.id && w.rig.near > 0.6) continue
         const q = screen(p)
         if (!q) continue
         const live = w.splats.live.get(p.id)
@@ -230,8 +289,6 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       return best
     }
     const visit = (p: PlaceNode) => (p.splat && !get().failed[p.id] ? w.rig.visit(p) : w.rig.look(p))
-    /** Somebody presses a scan or its name: from afar the walk goes there, beside it this leads close to it. */
-    const press = (p: PlaceNode) => (get().active === p.id && get().mode === 'path' && w.rig.near > 0.6 && !get().failed[p.id] ? w.rig.enter(p) : visit(p))
     const hover = (e: PointerEvent) => {
       const p = e.pointerType === 'mouse' ? pick(e.clientX, e.clientY) : undefined
       el.style.cursor = p ? 'pointer' : 'grab'
@@ -245,7 +302,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     }
     api.screen = screen
     api.visit = visit
-    api.press = press
+    api.press = visit
     api.ask = (id) => w.finder.ask(id, cam, el)
     const wheel = (e: WheelEvent) => {
       if ((e.target as HTMLElement).closest?.('dialog, details')) return
@@ -256,6 +313,13 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       // On the path the wheel walks and does nothing else; with Ctrl, Shift or a pinch, or off the path, it zooms.
       if (mode !== 'free' && mode !== 'place' && !e.ctrlKey && !e.shiftKey) return w.rig.walk(d * 7)
       const z = e.shiftKey && !d ? e.deltaX : d
+      if (begin()) {
+        // One turn of the wheel goes for one spot, also when the picture moves under the pointer.
+        const { clientX: x, clientY: y, timeStamp: t } = e
+        if (!wheeled || t - wheeled.t > 300 || Math.hypot(x - wheeled.x, y - wheeled.y) > 12) wheeled = { x, y, t, at: spot(x, y) }
+        wheeled.t = t
+        return w.rig.explorer?.zoom(Math.exp(z * (e.ctrlKey && Math.abs(z) < 40 ? 0.012 : 0.0016)), wheeled.at)
+      }
       w.rig.zoom(Math.exp(z * (e.ctrlKey && Math.abs(z) < 40 ? 0.012 : 0.0016)), under(e.clientX, e.clientY))
     }
     const keys = (e: KeyboardEvent) => {
@@ -264,6 +328,19 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       // A focused slider keeps its own arrow keys.
       if (on.closest?.('dialog') || e.altKey || e.metaKey || e.ctrlKey || (on.closest?.('input') && e.key !== 'Escape' && e.key !== ' ')) return
       const { mode } = get()
+      const hand = w.rig.explorer
+      if (hand) {
+        const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
+        const way = { ArrowLeft: [-1, 0], a: [-1, 0], ArrowRight: [1, 0], d: [1, 0], ArrowUp: [0, 1], w: [0, 1], ArrowDown: [0, -1], s: [0, -1] }[k]
+        if (way) {
+          e.preventDefault()
+          if (e.shiftKey || k.length === 1) {
+            const step = 0.1 * w.rig.pose.dist
+            hand.shift(way[0] * step, way[1] * step, 8)
+          } else hand.turn(way[0] * 0.12, way[1] * 0.08, 8)
+          return
+        }
+      }
       if (e.key === 'Escape') {
         if (mode === 'place') w.rig.leave()
         else if (mode === 'free') w.rig.toPath()
@@ -326,7 +403,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     const own = act && visit?.p.id !== act ? world.byId.get(act)! : undefined
     const now = own ? own.lit ?? own.when : rig.moment
     const T = world.terrain
-    w.light.update(dt, now, T.origin[1] - rig.pose.z / T.mPerLat, T.origin[0] + rig.pose.x / T.mPerLon)
+    w.light.update(dt, now, T.origin[1] - rig.pose.z / T.mPerLat, T.origin[0] + rig.pose.x / T.mPerLon, rig.landingIn)
     terrain.tint.value.copy(w.light.tint)
     if (act) terrain.tint.value.lerp(WHITE, 0.8 * rig.near * near.dawn)
     U.uView.value.set(size.width / 2, size.height / 2)
@@ -342,7 +419,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     w.scenery.update(dt, scene as THREE.Scene, camera, rig, origin)
     markers.fade[world.places.length] = w.scenery.light
     markers.update(origin.x, origin.z, world.route.at(rig.s))
-    splats.update(dt, { fx: rig.pose.x, fz: rig.pose.z, dist: rig.pose.dist, ox: origin.x, oz: origin.z, speed: rig.speed, ground: height, near: rig.near, full: rig.full, eye: camera.position, tall: Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360), tint: w.light.tint, ahead: rig.ahead() })
+    splats.update(dt, { fx: rig.pose.x, fz: rig.pose.z, dist: rig.pose.dist, ox: origin.x, oz: origin.z, speed: rig.speed, ground: height, near: rig.near, open: rig.open, full: rig.full, eye: camera.position, tall: Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360), tint: w.light.tint, ahead: rig.ahead() })
 
     w.finder.update(dt)
 
@@ -401,7 +478,7 @@ function layoutLabels(world: World, root: HTMLDivElement | null, rig: Rig) {
   // The title of a new day has the picture for itself.
   if (get().mode !== 'place' && !get().title) {
     for (const p of world.places) {
-      const hov = p.id === hovered && !(rig.near > 0.6 && p.id === get().active)
+      const hov = p.id === hovered && rig.near < 0.6
       const d = Math.hypot(p.x - rig.pose.x, p.z - rig.pose.z)
       if (!hov && (rig.pose.dist > 16000 || !p.assets.length || rig.near > 0.6 || d > 600 + rig.pose.dist * 0.9)) continue
       const q = api.screen(p)

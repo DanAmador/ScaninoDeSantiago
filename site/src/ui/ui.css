@@ -8,6 +8,11 @@ html, body { overscroll-behavior: none; }
 .watch { color: var(--amber); padding: 10px 0; }
 .ui section.place .acts { display: flex; gap: 14px; margin: 6px 0 0 -8px; }
 .ui section.place .acts button { margin: 0; }
+/* The one thing to do at a scan besides walking on. */
+.ui section.place .acts .explore { padding: 0 20px; margin-left: 8px; border: 1.5px solid var(--amber); border-radius: 22px; background: #161d30b8; color: var(--amber); text-shadow: none; }
+.ui section.place .acts .explore:hover { background: var(--amber); color: #161d30; }
+@media (hover: none) { .ui section.place .acts .explore:hover { background: #161d30b8; color: var(--amber); } }
+.ui section.place .acts .explore:disabled { opacity: 0.45; cursor: default; background: #161d30b8; color: var(--amber); }
 /* A place where Dan was found, and the button that asks for them: there only while the keyboard is on it. */
 .ui section.place .met { display: flex; align-items: center; gap: 7px; margin-top: 2px; color: var(--soft); font-size: 15px; }
 .met svg { width: 17px; fill: none; stroke: var(--amber); stroke-width: 1.5; stroke-linecap: round; }
@@ -88,8 +93,11 @@ footer { left: max(34px, env(safe-area-inset-left)); right: max(34px, env(safe-a
   .ui.inside::before { opacity: 0; }
   section.place::before { content: ''; position: absolute; z-index: -1; left: -20px; width: 100vw; top: -64px; bottom: calc(env(safe-area-inset-bottom) * -1 - 126px); background: linear-gradient(transparent, #1218295c 64px, #12182980 60%, #121829b8); }
   section.place { --soft: #f4e8d6e0; }
-  /* Beside a scan the picture counts. The figures come with looking closer. */
-  .path section.place .facts, .path section.place .soft:not(.wait) { display: none; }
+  /* Beside a scan the picture counts. */
+  section.place .facts, section.place .soft:not(.wait) { display: none; }
+  /* The two lines of the hint take the room of the name's own second line. */
+  .place section.place { bottom: calc(env(safe-area-inset-bottom) + 150px); }
+  .place section.place > p { display: none; }
   .zoom { top: auto; transform: none; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 160px); }
   .credit { top: calc(env(safe-area-inset-top) + 12px); right: 20px; }
   .free .hint { display: none; }
@@ -132,6 +140,10 @@ footer { left: max(34px, env(safe-area-inset-left)); right: max(34px, env(safe-a
 
 /* On wide screens the route runs below the button: keep words off it. */
 @media (min-width: 701px) {
+  /* Pale stone behind pale letters: the shade is as high as the words, whatever they are. */
+  section.place::before { content: ''; position: absolute; z-index: -1; inset: -110px -190px -150px -60px; pointer-events: none; background: radial-gradient(ellipse 100% 62% at 0% 62%, #121829cc 12%, #1218299c 48%, #1218294a 74%, transparent); }
+  .ui.inside::before { opacity: 0.5; }
+  section.place { --soft: #f4e8d6e6; }
   .opening { grid-auto-flow: row; grid-template-columns: auto auto; align-items: center; gap: 0 20px; }
   .opening .progress { grid-column: 1 / -1; }
   .opening .by { position: fixed; right: max(34px, env(safe-area-inset-right)); bottom: calc(env(safe-area-inset-bottom) + 92px); margin: 0; }

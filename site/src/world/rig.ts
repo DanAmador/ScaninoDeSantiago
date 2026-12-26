@@ -2,15 +2,15 @@ import * as THREE from 'three'
 import { PHONE, REDUCED_MOTION } from '../config'
 import type { PlaceNode, Spot, World } from '../journey'
 import { type Mode, get, set } from '../store'
+import { Explorer, aimOf, glide, poseOf } from './explore'
 import { over } from './over'
-import { along as pathView } from './pose'
 import { plays } from './hidden'
 import { seatOf } from './seats'
-import { PITCH, pathOf } from './setup'
-import { shapeOf } from './shapes'
+import { PITCH } from './setup'
+import { shapeOf, sphereOf } from './shapes'
 import { carried } from './shift'
 import { type Footing, walk } from './splats'
-import { type Mark, type Moment, type Pose, STAY, type Stop, Way, clamp, haste, lens, lerp, mix, smooth, turn } from './way'
+import { type Mark, type Moment, PACE, type Pose, type Stop, Way, clamp, haste, lens, lerp, mix, most, smooth, turn } from './way'
 
 export { type Pose, mix }
 interface Flight {
@@ -21,18 +21,28 @@ interface Flight {
   /** Below 1 it gets going sooner. */
   lead: number
   done?: () => void
+  /** Exploring begins when it is over. Until then a hand changes nothing, or it would end on the free map. */
+  held?: boolean
+  /** How large the scan was in the picture as it began, see `near`. */
+  near: number
+  /** Not far: true heights are kept, so that the camera does not follow every bump on the way. */
+  level: boolean
 }
 
-/** How far the wheel can get ahead of the walk. */
-const AHEAD = 3000
-/** Seconds without a push after which the next one is a new one, and how long a scan holds somebody who goes on pushing. */
+/** How far the wheel can get ahead of the walk: high above the land, and at a scan. */
+const AHEAD = [3000, 1800]
+/** How quickly the walk follows the hand. */
+const FOLLOW = 7
+/** The same while the walk plays by itself. */
+export const STROLL = 5
+/** Seconds without a push after which the next one is a new one. For whoever wants no motion: one push, one scan. */
 const PAUSE = 0.25
-const LINGER = 0.9
-/** Scrolling that ends this close before a scan is led on to it. */
-const DRAWN = 2400
-/** Looked at closely, outdoors: how near you start and how near you can get, as shares of the distance on the walk. The land stays in the picture. */
+/** The closer view of the studio, outdoors: how near it starts, as a share of the distance on the walk. */
 const CLOSER = 0.7
-const CLOSEST = 0.48
+/** Scrolling between two spots at which the houses in the way are looked for. */
+const CELL = 160
+/** Radians that the camera tips at most for one of scrolling, to pass over a house. */
+const EVEN = 0.0012
 const MIN = 14
 const MAX = 420000
 /** Seconds a flight takes. */
@@ -48,7 +58,7 @@ const hold = (az: number, limit?: [number, number]) => (limit && limit[1] < Math
 /** From one time of day to another the short way round the clock; the date does not matter. */
 const between = (a: number, b: number, k: number) => a + (b - a - Math.round((b - a) / DAY) * DAY) * k
 
-/** The camera. On the walk it follows way.ts and nothing else; it goes nearer to a scan only when asked to (enter). */
+/** The camera. On the walk it follows way.ts and nothing else; somebody who explores a scan moves it by hand (explore). */
 export class Rig {
   pose: Pose
   goal: Pose
@@ -63,35 +73,50 @@ export class Rig {
   /** Seconds this has been running. */
   private clock = 0
   private pushed = -1e9
-  /** A finger is on the picture. */
-  private finger = false
-  /** The scan at which the push under way comes to rest, in which direction, and since when the camera is there. */
-  private rest?: { v: Stop; dir: number; since?: number; /** However long that push goes on. */ whole?: boolean }
-  /** The last direction somebody pushed the walk in, until it has come to rest. */
+  /** How fast u goes. */
+  private rush = 0
+  /** The last direction somebody pushed the walk in, for whoever wants no motion. */
   private dir = 0
   /** How much of a scan has formed, and the ground it stands on. */
   formed: (p: PlaceNode) => number = () => 0
   base: (p: PlaceNode) => number = () => 0
-  /** Looking closely: how far the foot of the scan lies above the land under the point looked at, when the camera was last placed. */
-  private step?: { id: string; up: number }
   private ground: (x: number, z: number) => number = () => 0
   /** Height of a house at a point, for passing over it. */
   roof: (x: number, z: number) => number = () => -1e4
   /** Houses that hide the scan step aside: told where the eye is, what it looks at, and how much that matters. */
   part: (eye?: THREE.Vector3Like, at?: THREE.Vector3Like, wide?: number) => void = () => {}
-  private steeper = 0
+  /** Height of the land, and how much steeper the walk has to look down, for every CELL of scrolling. */
+  private cells = new Map<number, [number, number]>()
+  private turnOf = 0
+  /** What is left of a change that nobody made by scrolling: land or houses that came late, another screen, other settings. It
+   *  dies away, and then the picture is again exactly the one of this spot of the walk. */
+  private left?: { x: number; z: number; dist: number; az: number; pitch: number; lift: number; near: number }
   speed = 0
   /** How near the camera is to the scan it is at: 1 when it has come down to it, or closer. */
   near = 0
+  /** 0 on the walk, 1 while somebody explores and may come lower. */
+  private low = 0
+  /** The hand of whoever explores, and the height its scan stood on. */
+  private hand?: Explorer
+  private stood = 0
+  /** How far below the ground of the map lay what was looked at as exploring began. */
+  private sunk = 0
+  private wrote?: Pose
+  /** 1 on the walk, where the horizon is in the picture. */
+  private tilt = 0
+  /** What is left of a change of `near` where the camera did not fly. */
+  private gap = 0
+  private was?: Mode
   /** 1 while an indoor scan is looked at closely. Only then nothing of the land is drawn. */
   room = 0
+  /** How far the surroundings of the phone scan the walk is at have come, 0 to 1, see wide.ts. Only its subject comes along the way:
+   *  the rest opens once the camera is down, or it would pass through their torn backs. */
+  open = 0
   private flight?: Flight
   private back?: { mode: Mode; pose: Pose }
   private aspect = 1
   /** Seconds spent waiting for a scan, or looking at one that does not move. */
   private held = 0
-  /** Seconds along the camera path of the place that is looked at closely, until the visitor takes over. */
-  private run?: number
   /** The first frame has been drawn. */
   running = false
   foot: (p: PlaceNode) => Footing = () => { throw new Error('not ready') }
@@ -105,7 +130,7 @@ export class Rig {
     walk.route = world.route
     walk.through = (p) => {
       const v = this.stopOf(p)
-      return v ? clamp((this.u - v.u0) / STAY, 0, 1) : this.s > p.s ? 1 : 0
+      return v ? clamp((this.u - v.u0) / v.long, 0, 1) : this.s > p.s ? 1 : 0
     }
     this.now = this.way.look(0)
     this.pose = this.overview()
@@ -115,7 +140,8 @@ export class Rig {
   private plan() {
     const way = new Way(this.world.route, this.world.stops.filter((p) => p.splat).map(this.own), this.aspect)
     way.still = REDUCED_MOTION
-    way.rise = (v) => v.shape.focus[1] + this.base(v.p) - this.ground(v.pose.x, v.pose.z)
+    way.rise = (p) => this.base(p)
+    this.cells.clear()
     return way
   }
   // Where Dan is to be found in the scan itself, the figure does not sit down in their place.
@@ -124,15 +150,16 @@ export class Rig {
   replan() {
     const old = this.way
     this.way = this.plan()
-    this.rest = undefined
     const same = (u: number) => {
       const mark = old.mark(u)
       // A scan that has left the walk: stay on that piece of the path.
       return mark.id && !this.stops.some((v) => v.p.id === mark.id) ? this.way.of(old.look(u).s) : this.way.spot(mark)
     }
+    // Its limits may be others now.
+    this.hand = undefined
     this.u = same(this.u)
     this.uGoal = same(this.uGoal)
-    this.now = this.way.look(this.u)
+    this.now = this.picture(this.u)
   }
   get stops() {
     return this.way.stops
@@ -146,10 +173,10 @@ export class Rig {
   /** Where the walk comes down to a scan. */
   berth(p: PlaceNode): Pose {
     const v = this.stopFor(p)
-    return { ...v.pose, lift: this.way.rise(v) }
+    return { ...v.pose, lift: v.pose.lift + this.base(p) - this.ground(v.pose.x, v.pose.z) }
   }
   /** From how far the walk looks at it. Nothing, if it does not come by. */
-  private beside = (p: PlaceNode) => (this.stopOf(p) ? this.berth(p).dist : undefined)
+  private beside = (p: PlaceNode) => (this.stopOf(p) ? this.stopFor(p).full : undefined)
   /** Where in a stay you stand when you come by a link or a click. */
   private mid = (v: Stop) => (v.u0 + v.u1) / 2
 
@@ -189,9 +216,14 @@ export class Rig {
   get flying() {
     return !!this.flight
   }
+  /** Seconds until a flight to a spot of the walk is over. */
+  get landingIn() {
+    const f = this.flight
+    return f && get().mode === 'path' && get().ready ? (1 - f.t) * f.dur : undefined
+  }
   /** On the way to somewhere, by hand or by itself. */
   get moving() {
-    return get().playing || Math.abs(this.uGoal - this.u) > 4
+    return get().playing || Math.abs(this.uGoal - this.u) > 4 || Math.abs(this.rush) > 20
   }
 
   // ---- poses
@@ -209,17 +241,61 @@ export class Rig {
     return this.way.end
   }
   /** The walk: along the path, down to each scan and up again. */
-  along = (u: number): Pose => this.way.look(u).pose
+  along = (u: number): Pose => this.picture(u).pose
+  /** The picture of a spot of the walk: always the same one, however it was reached. */
+  picture(u: number): Moment {
+    const m = this.way.look(u)
+    const { pose } = m
+    pose.lift += (m.land && m.land * this.curve(u, (k) => this.cell(k)[0])) - this.ground(pose.x, pose.z)
+    pose.pitch += this.steep(u)
+    return m
+  }
+  /** What the walk has to know of the land here: how high it lies, and how much steeper the camera looks down because of it and
+   *  of the houses. The nearer the scan, the less because of houses: there the few in between step aside. */
+  private survey(k: number): [number, number] {
+    const { pose, near, land, by } = this.way.look(clamp(k * CELL, 0, this.end))
+    const high = this.ground(pose.x, pose.z)
+    pose.lift += land * high - high
+    const eye = pose.dist * Math.cos(pose.pitch)
+    const floor = this.ground(pose.x + Math.sin(pose.az) * eye, pose.z + Math.cos(pose.az) * eye) + 1.3 * this.least(pose.dist, by?.chosen ? near : 0)
+    const up = Math.asin(clamp((floor - high - pose.lift) / pose.dist, -1, 0.95)) - pose.pitch
+    return [high, Math.max(0, up, near > 0.95 ? 0 : over(pose, this.ground, this.roof) * (1 - smooth(0.35, 0.95, near)))]
+  }
+  /** Metres that the eye stays above the ground: on the walk as high as the eyes of a man, unless something small is looked at.
+   *  Whoever explores (free: 1), and a path that was chosen, may go lower. */
+  private least(dist: number, free: number) {
+    const low = Math.max(0.2, dist * 0.035)
+    return lerp(Math.max(low, Math.min(1.9, 0.26 * dist)), low, free)
+  }
+  private cell(k: number) {
+    let v = this.cells.get(k)
+    if (!v) this.cells.set(k, (v = this.survey(k)))
+    return v
+  }
+  /** A curve without corners through what is known for every CELL. */
+  private curve(u: number, at: (k: number) => number) {
+    const x = u / CELL
+    const i = Math.floor(x)
+    const t = x - i
+    const [t2, t3] = [t * t, t * t * t]
+    return (at(i - 1) * (1 - t) ** 3 + at(i) * (3 * t3 - 6 * t2 + 4) + at(i + 1) * (-3 * t3 + 3 * t2 + 3 * t + 1) + at(i + 2) * t3) / 6
+  }
+  /** Looks ahead and back, so that it begins before a house is reached, and not faster than one can follow. */
+  private steep(u: number) {
+    const at = (k: number) => {
+      let v = 0
+      for (let j = -8; j <= 8; j++) v = Math.max(v, this.cell(k + j)[1] - Math.max(0, Math.abs(j) - 2) * EVEN * CELL)
+      return v
+    }
+    return this.curve(u, at)
+  }
 
   /** Where to stand close to a scan on this screen. */
   view = (p: PlaceNode) => carried(this.aspect < 0.8 ? { ...p.view, ...p.view?.portrait } : p.view, p.scene?.shift)
 
-  /** Close to a scan, because somebody asked for it. The land stays around it. `az` is the way the walk faces, `run` (0..1)
-   *  leads along the scan's own camera path. */
-  private at(p: PlaceNode, az: number, run = 0): Pose {
+  /** The closer view of a scan, as the studio sets it. The land stays around it. `az` is the way the walk faces. */
+  private at(p: PlaceNode, az: number): Pose {
     const f = this.foot(p)
-    const track = pathOf(p.scene)
-    if (track) return this.onPath(p, pathView(track.keys, REDUCED_MOTION ? 0 : run))
     const tall = this.aspect < 0.8
     const view = this.view(p)
     const [x, y, z] = view?.focus ?? [0, f.eye, 0]
@@ -236,19 +312,6 @@ export class Rig {
     }
   }
 
-  /** One view of a camera path. The point looked at is moved along the line of sight, which leaves the picture as it is:
-   *  too far away, the land around would come back; and the camera is kept a share of that distance above the ground. */
-  private onPath(p: PlaceNode, v: ReturnType<typeof pathView>): Pose {
-    const f = this.foot(p)
-    const [x, y, z] = v.focus
-    const c = Math.cos(v.pitch)
-    const [dx, dy, dz] = [Math.sin(v.azimuth) * c, Math.sin(v.pitch), Math.cos(v.azimuth) * c]
-    const [ex, ey, ez] = [x + dx * v.distance, y + dy * v.distance, z + dz * v.distance]
-    const over = this.base(p) + ey - this.ground(p.x + ex, p.z + ez)
-    const dist = Math.min(v.distance, f.entry * (f.metric ? 1.5 : 1), Math.max(over / 0.036, v.distance * 0.2))
-    const [fx, fz] = [p.x + ex - dx * dist, p.z + ez - dz * dist]
-    return { x: fx, z: fz, dist, az: v.azimuth, pitch: v.pitch, lift: ey - dy * dist + this.base(p) - this.ground(fx, fz) }
-  }
   /** Not so near that the land around is lost. Indoors there is none. */
   private outside(p: PlaceNode, dist: number, share: number) {
     return p.scene?.setting === 'indoor' ? dist : Math.max(dist, share * (this.beside(p) ?? 0))
@@ -257,27 +320,31 @@ export class Rig {
   full = (p: PlaceNode) => this.beside(p) ?? this.foot(p).entry * 2
   /** Distance at which a scan is first seen when somebody goes close to it on this screen. */
   arrival = (p: PlaceNode) => this.at(p, 0).dist
-  /** How near, how far and at which angles somebody can look at it closely. The one place where this is decided: the studio asks
-   *  here too. Further away than `far` one is back on the walk. */
+  /** How near, how far and at which angles somebody can explore it. The one place where this is decided: the studio asks here too. */
   bounds(p: PlaceNode): { near: number; far: number; yaw?: [number, number]; pitch: [number, number] } {
     const { yaw, pitch, distance } = p.scene?.limits ?? {}
-    const first = this.arrival(p)
+    const { r } = this.sphere(p)
+    const near = distance?.[0] ?? Math.max(0.25, 0.12 * r)
     return {
-      near: distance ? Math.min(distance[0], first) : Math.min(first, this.outside(p, this.foot(p).entry * 0.45, CLOSEST)),
-      // Never so near that arriving would be leaving.
-      far: Math.max(distance?.[1] ?? (this.beside(p) ?? first * 2) * 1.5, first * 1.15),
+      near,
+      far: Math.max(distance?.[1] ?? Math.max(2.6 * r, 1.6 * (this.beside(p) ?? 0)), near * 1.5),
       // A window is only worth seeing from the side that was filmed.
       yaw: yaw ?? (p.display === 'window' && p.view?.azimuth !== undefined ? [p.view.azimuth, 1] : undefined),
       pitch: pitch ?? PITCH,
     }
   }
+  /** What is shown of a scan and what exploring stays around, metres from the place. */
+  sphere = (p: PlaceNode) => sphereOf(p, p.splat && this.world.info[p.splat.url])
 
   // ---- actions
-  private fly(to: () => Pose, done?: () => void, lead = 1) {
+  private fly(to: () => Pose, done?: () => void, lead = 1, quick = false) {
     const a = this.pose
     const b = to()
-    const dur = airtime(a, b)
-    this.flight = { from: { ...a }, to, t: 0, dur: dur * (0.3 + 0.7 * lead), lead, done }
+    // Back from exploring it is only a few steps.
+    const dur = quick && !REDUCED_MOTION ? Math.min(airtime(a, b), 1.5) : airtime(a, b)
+    this.hand = this.left = undefined
+    this.gap = 0
+    this.flight = { from: { ...a }, to, t: 0, dur: dur * (0.3 + 0.7 * lead), lead, done, near: this.near, level: Math.hypot(a.x - b.x, a.z - b.z) < 2 * Math.max(a.dist, b.dist) }
   }
   begin() {
     if (!get().ready) return set({ waiting: 'walk' })
@@ -312,10 +379,14 @@ export class Rig {
   }
   /** Stands at u at once. */
   private put() {
-    this.now = this.way.look(this.u)
+    this.now = this.picture(this.u)
     this.s = this.now.s
     this.pose = { ...this.now.pose }
     this.goal = { ...this.pose }
+    this.near = this.now.close
+    this.rush = this.gap = 0
+    this.tilt = 1
+    this.left = undefined
   }
   toOverview() {
     set({ mode: 'overview', playing: false, active: undefined })
@@ -335,13 +406,13 @@ export class Rig {
   }
   /** Fly to a point of the walk. */
   private go(u: number) {
-    this.rest = undefined
-    this.dir = 0
+    const quick = get().mode === 'place' && Math.abs(u - this.u) < 1
     this.u = this.uGoal = u
-    this.now = this.way.look(u)
+    this.rush = 0
+    this.now = this.picture(u)
     this.s = this.now.s
     set({ mode: 'path', playing: false, stagesOpen: false })
-    this.fly(() => this.along(this.u))
+    this.fly(() => this.along(this.u), undefined, 1, quick)
   }
   /** Go to a scan as a stop on the walk: beside it, with the land around. Scrolling on leads away on the other side. */
   visit(p: PlaceNode) {
@@ -364,8 +435,8 @@ export class Rig {
   scrub(s: number) {
     const u = this.way.of(clamp(s, 0, this.world.route.length))
     // A long way is flown, over the land in between.
-    if (get().mode === 'path' && Math.abs(u - this.uGoal) < AHEAD && !this.flight) return this.move(u)
-    if (get().mode === 'path' && this.flight) return void (this.u = this.uGoal = u)
+    if (get().mode === 'path' && Math.abs(u - this.uGoal) < AHEAD[0] && !this.flight) return this.move(u)
+    if (get().mode === 'path' && this.flight) return void (this.u = this.uGoal = u, this.rush = 0)
     this.go(u)
   }
   private move(u: number) {
@@ -376,7 +447,7 @@ export class Rig {
     this.u = this.uGoal
     this.fly(() => this.along(this.u))
   }
-  /** Scrolling. A push that reaches a scan comes to rest there, however strong it was, and the next one leads on. */
+  /** Scrolling: everything pushed is walked, and what lies on the way is passed at a pace at which it can be seen. */
   walk(d: number) {
     if (!d) return
     const dir = Math.sign(d)
@@ -388,40 +459,15 @@ export class Rig {
       const p = fresh ? this.neighbour(dir as 1 | -1) : undefined
       return p && this.visit(p)
     }
-    if (this.rest) {
-      const { since, dir: to, whole } = this.rest
-      if (dir === to && !(since !== undefined && (whole ? fresh && !this.flight : fresh || this.clock - since > LINGER))) return
-      this.rest = undefined
-    }
-    const u = clamp(this.uGoal + d, this.u - AHEAD, this.u + AHEAD)
-    const on = get().mode === 'path'
-    const met = on ? this.stops.filter((v) => (this.mid(v) - this.uGoal) * dir > 1 && (this.mid(v) - u) * dir <= 0) : []
-    const v = dir > 0 ? met[0] : met[met.length - 1]
-    if (v) this.rest = { v, dir }
-    this.move(v ? this.mid(v) : u)
+    const ahead = lerp(AHEAD[0], AHEAD[1], this.now.near)
+    // Turning round counts at once.
+    const from = (this.uGoal - this.u) * dir < 0 ? this.u : this.uGoal
+    this.move(clamp(from + d, this.u - ahead, this.u + ahead))
   }
   /** A finger comes down (true) or goes up: every touch is a push of its own. */
   grip(down: boolean) {
-    this.finger = down
     if (down) this.pushed = -1e9
-  }
-  /** Once per frame: a walk that ends just before a scan is led on to it. */
-  private settle() {
-    const r = this.rest
-    if (r) {
-      if (r.since === undefined && Math.abs(this.u - this.uGoal) < 90) r.since = this.clock
-      return
-    }
-    if (REDUCED_MOTION || !this.dir || this.finger || get().playing || this.flight || this.clock - this.pushed < 0.4) return
-    const { dir } = this
-    this.dir = 0
-    const v = this.stops.find((q) => {
-      const way = (this.mid(q) - this.uGoal) * dir
-      return way > 1 && way < DRAWN + STAY / 2
-    })
-    if (!v) return
-    this.uGoal = this.mid(v)
-    this.rest = { v, dir, since: this.clock }
+    this.hand?.grip(down)
   }
   togglePlay() {
     if (!get().ready) return set({ waiting: 'play' })
@@ -458,29 +504,76 @@ export class Rig {
     this.uGoal = Math.min(this.end, this.uGoal + (wait ? 0 : this.pace(this.uGoal, this.now.near)) * dt)
     if (this.uGoal >= this.end) set({ playing: false })
   }
-  /** How fast the walk goes by itself here, in scrolling a second: about nine seconds at a scan; the way down to it and up
+  /** How fast the walk goes by itself here, in scrolling a second: about eight seconds along a scan; the way down to it and up
    *  again take about four each. */
-  pace(u: number, near: number) {
-    const { stop, t } = this.way.look(u)
-    return stop ? STAY * lerp(0.2, 0.095, smooth(0, 0.15, t) * (1 - smooth(0.85, 1, t))) : lerp(850, 440, near)
+  pace(_: number, near: number) {
+    return lerp(850, PACE, near)
   }
-  /** Goes close to a scan, which only happens when somebody asks for it. `stay`: keep the picture and only let go of the walk. */
-  enter(p: PlaceNode, stay = false) {
+  /** Lets go of the walk at a scan: from the picture that is there, by hand. The walk waits where it is. */
+  explore(p: PlaceNode) {
+    const { mode } = get()
+    if (mode === 'place' && get().active === p.id && !this.flight) return
+    // Still on the way there: it goes on, and exploring begins beside the scan.
+    if (mode === 'path' && this.flight && this.now.by?.p === p) {
+      this.flight.held = true
+      this.flight.done = () => get().mode === 'path' && this.now.by?.p === p && this.explore(p)
+      return
+    }
+    // From somewhere else it goes there first.
+    const away = (mode === 'path' ? this.near : this.nearnessOf(p, this.pose)) < 0.3 || Math.hypot(this.pose.x - p.x, this.pose.z - p.z) > 3 * this.full(p)
+    if (mode !== 'place') this.back = { mode, pose: { ...this.pose } }
+    // The way back leads to this scan, wherever one came from.
+    if (mode !== 'path' && this.stopOf(p) && this.now.by?.p !== p) {
+      this.u = this.uGoal = this.mid(this.stopOf(p)!)
+      this.now = this.picture(this.u)
+    }
+    // What was still to be scrolled is forgotten.
+    this.uGoal = this.u
+    this.rush = 0
+    this.flight = this.left = undefined
+    set({ mode: 'place', active: p.id, playing: false, stagesOpen: false })
+    if (away) return this.fly(() => (this.stopOf(p) ? this.berth(p) : this.at(p, this.pose.az)))
+    this.take(p)
+  }
+  private take(p: PlaceNode) {
+    const { x, z, dist, az, pitch } = this.pose
+    const q = this.bounds(p)
+    const { c, r } = this.sphere(p)
+    const [base, land] = [this.base(p), this.ground(x, z)]
+    const at = aimOf(this.pose, land)
+    const mid = { x: p.x + c[0], y: base + c[1], z: p.z + c[2] }
+    // Wherever somebody starts, it is allowed there.
+    this.hand = new Explorer(at, {
+      c: mid, r: Math.max(r, Math.hypot(at.x - mid.x, at.y - mid.y, at.z - mid.z) + 0.15 * dist),
+      // On a path that leads close by, one can still go nearer, unless somebody chose where it ends.
+      near: Math.min(q.near, p.scene?.limits?.distance ? dist : 0.6 * dist), far: Math.max(q.far, dist * 1.02),
+      yaw: q.yaw && [q.yaw[0], Math.max(q.yaw[1], Math.abs(turn(q.yaw[0], az)))],
+      pitch: [Math.min(q.pitch[0], pitch), Math.max(q.pitch[1], pitch)],
+    }, REDUCED_MOTION)
+    this.stood = base
+    this.sunk = Math.max(0, land - at.y)
+    this.wrote = undefined
+  }
+  /** The hand of whoever explores a scan. */
+  get explorer() {
+    if (get().mode !== 'place' || this.flight) return
+    const p = this.world.byId.get(get().active!)
+    // Somebody else has put the camera somewhere (the studio does).
+    if (p && (!this.hand || (this.wrote && this.wrote !== this.goal))) this.take(p)
+    return this.hand
+  }
+  /** Goes to the closer view of a scan. For the studio: visitors explore from where they are. */
+  enter(p: PlaceNode) {
     const { mode } = get()
     if (mode !== 'place') this.back = { mode, pose: { ...this.pose } }
-    // The way back leads to the walk beside this scan, wherever you came from.
     const v = this.stopOf(p)
     if (v && mode !== 'free' && this.now.stop !== v) {
       this.u = this.uGoal = this.mid(v)
-      this.now = this.way.look(this.u)
+      this.now = this.picture(this.u)
     }
     set({ mode: 'place', active: p.id, playing: false })
     const az = this.pose.az
-    this.run = undefined
-    if (stay) {
-      this.flight = undefined
-      this.goal = { ...this.pose }
-    } else this.fly(() => this.at(p, az), () => pathOf(p.scene) && !REDUCED_MOTION && (this.run = 0))
+    this.fly(() => this.at(p, az))
   }
   /** Fly to a place that has nothing to enter yet. */
   look(p: PlaceNode) {
@@ -509,7 +602,7 @@ export class Rig {
     const { mode, active } = get()
     if (mode === 'place') return
     // Looking around at a scan does not take you off the walk.
-    if (mode === 'path' && !this.flight && active && this.now.stop) return this.enter(this.now.stop.p, true)
+    if (mode === 'path' && !this.flight && active && this.now.stop) return this.explore(this.now.stop.p)
     if (mode !== 'free') set({ mode: 'free', playing: false })
     if (this.flight) {
       this.flight = undefined
@@ -519,19 +612,15 @@ export class Rig {
 
   // ---- direct manipulation
   orbit(dx: number, dy: number) {
-    if (get().mode === 'place' && this.flight) return
-    this.run = undefined
+    if (this.flight?.held) return
     this.free()
-    const inside = get().mode === 'place'
+    if (this.placed()) return this.explorer?.turn(-dx, dy)
+    set({ active: undefined })
     this.goal.az -= dx
-    if (!inside) set({ active: undefined })
-    const p = inside ? this.world.byId.get(get().active!) : undefined
-    const { yaw, pitch } = p ? this.bounds(p) : { yaw: undefined, pitch: [0.09, 1.5] }
-    this.goal.az = hold(this.goal.az, yaw)
-    this.goal.pitch = clamp(this.goal.pitch + dy, pitch[0], pitch[1])
+    this.goal.pitch = clamp(this.goal.pitch + dy, 0.09, 1.5)
   }
   pan(dx: number, dy: number, h: number, fov: number) {
-    if (get().mode === 'place') return this.orbit(dx * 0.006, dy * 0.006)
+    if (this.flight?.held) return
     this.free()
     if (this.placed()) return this.orbit(dx * 0.006, dy * 0.006)
     const k = (2 * this.goal.dist * Math.tan(fov / 2)) / h
@@ -544,27 +633,9 @@ export class Rig {
   }
   /** factor > 1 zooms out. `ground` is the point under the pointer, which stays under the pointer. */
   zoom(factor: number, ground?: { x: number; z: number }): void {
-    if (get().mode === 'place') {
-      if (this.flight) return
-      const p = this.world.byId.get(get().active!)!
-      const { near, far } = this.bounds(p)
-      this.run = undefined
-      this.goal.dist = Math.max(near, this.goal.dist * factor)
-      // Far enough away you are back on the walk.
-      if (this.goal.dist > far) {
-        this.leave()
-        // What is left of that push does not lead on along the walk.
-        const v = this.stopOf(p)
-        if (v && get().mode === 'path') {
-          this.rest = { v, dir: 1, whole: true }
-          this.dir = 1
-          this.pushed = this.clock
-        }
-      }
-      return
-    }
+    if (this.flight?.held) return
     this.free()
-    if (this.placed()) return this.zoom(factor)
+    if (this.placed()) return this.explorer?.zoom(factor)
     const before = this.goal.dist
     this.goal.dist = clamp(before * factor, MIN, MAX)
     // Tip over as you rise, or the whole route ends up seen edge-on.
@@ -599,13 +670,17 @@ export class Rig {
       else if (get().mode === 'path' && !this.flight) this.put()
     }
     const { mode, playing } = get()
-    if (mode !== 'place') this.run = undefined
     if (playing && !this.flight) this.stroll(dt)
-    if (mode === 'path') this.settle()
+    const walking = mode === 'path' && !this.flight && !(__STUDIO__ && this.led)
+    // One spot a frame is looked at again: houses and land may have come since.
+    const k0 = Math.floor(this.u / CELL) - 4 + (this.turnOf = (this.turnOf + 1) % 10)
+    if (mode === 'path' && this.cells.has(k0)) this.cells.set(k0, this.survey(k0))
+    if (this.cells.size > 4000) this.cells.clear()
+    // Whatever differs from the last picture without anybody having scrolled is made up for gently.
+    if (walking && !REDUCED_MOTION) this.differ(this.picture(this.u))
     const s0 = this.s
-    const most = haste(this.now) * dt
-    this.u = REDUCED_MOTION ? this.uGoal : this.u + clamp((this.uGoal - this.u) * (1 - Math.exp(-dt * (playing ? 6 : 4))), -most, most)
-    const now = (this.now = this.way.look(this.u))
+    this.scroll(dt, playing)
+    const now = (this.now = this.picture(this.u))
     walk.s = this.s = now.s
     walk.on = mode === 'path'
     // On a flight the scan you leave keeps its name until you are over the land between.
@@ -618,6 +693,8 @@ export class Rig {
     }
     this.speed = lerp(Math.abs(this.s - s0) / Math.max(dt, 1e-3), this.speed, 0.85)
 
+    const near0 = this.near
+    let flown: number | undefined
     if (__STUDIO__ && this.led) this.pose = { ...(this.goal = this.led()) }
     else if (this.flight) {
       const f = this.flight
@@ -630,21 +707,35 @@ export class Rig {
       // Long hops rise first so the land in between is seen, then come down.
       const top = Math.max(a.dist, b.dist)
       const hop = Math.max(0, Math.log((far * 0.9) / top)) * 4 * e * (1 - e)
-      this.pose = mix(a, b, e, hop)
+      if (f.level) {
+        const high = (p: Pose) => ({ ...p, lift: ground(p.x, p.z) + p.lift })
+        this.pose = mix(high(a), high(b), e, hop)
+        this.pose.lift -= ground(this.pose.x, this.pose.z)
+      } else this.pose = mix(a, b, e, hop)
       this.goal = { ...this.pose }
+      this.near = lerp(f.near, mode === 'path' ? now.close : mode === 'place' ? this.nearness(b) : 0, e)
+      flown = this.near
       if (f.t >= 1) {
         this.flight = undefined
         f.done?.()
       }
+    } else if (mode === 'path') {
+      this.pose = { ...now.pose }
+      this.near = now.close
+      this.settle(dt)
+      this.goal = { ...this.pose }
+    } else if (mode === 'place' && this.explorer) {
+      const hand = this.explorer
+      const base = this.base(this.world.byId.get(get().active!)!)
+      if (base !== this.stood) hand.lift(base - this.stood)
+      this.stood = base
+      // What somebody looks at is never below the ground, unless it was already where they began.
+      hand.goal.y = Math.max(hand.goal.y, ground(hand.goal.x, hand.goal.z) - this.sunk)
+      hand.update(dt)
+      this.pose = poseOf(hand.now, ground(hand.now.x, hand.now.z))
+      this.goal = this.wrote = poseOf(hand.goal, ground(hand.goal.x, hand.goal.z))
     } else {
-      if (mode === 'path') this.goal = { ...now.pose }
-      const here = mode === 'place' && this.run !== undefined ? this.world.byId.get(get().active!) : undefined
-      const track = pathOf(here?.scene)
-      if (track) {
-        const k = (this.run! += dt) / track.seconds
-        this.goal = this.at(here!, 0, track.loop === 'repeat' ? k % 1 : track.loop === 'pingpong' ? 1 - Math.abs((k % 2) - 1) : Math.min(k, 1))
-      }
-      const k = REDUCED_MOTION ? 1 : 1 - Math.exp(-dt * (mode === 'path' ? 7 : 9))
+      const k = REDUCED_MOTION ? 1 : 1 - Math.exp(-dt * 9)
       const p = this.pose
       const g = this.goal
       p.x = lerp(p.x, g.x, k)
@@ -654,41 +745,45 @@ export class Rig {
       p.pitch = lerp(p.pitch, g.pitch, k)
       p.lift = lerp(p.lift, g.lift, k)
     }
-    this.follow(mode === 'place')
 
     const p = this.pose
     const act = get().active
     const place = act ? this.world.byId.get(act) : undefined
-    const beside = place ? this.full(place) : 1
-    this.near = place ? 1 - smooth(0, Math.log(7), Math.log(p.dist / beside)) : 0
-    this.room = place?.scene?.setting === 'indoor' && mode === 'place' ? smooth(0.95, 0.7, p.dist / beside) * smooth(0.2, 0.7, this.formed(place)) : 0
+    if (flown === undefined && !walking) {
+      const to = __STUDIO__ && this.led ? (place ? this.nearness(p) : 0) : mode === 'place' ? this.nearness(p) : 0
+      if (mode !== this.was) this.gap = near0 - to
+      this.gap = REDUCED_MOTION || Math.abs(this.gap) < 1e-3 ? 0 : this.gap * Math.exp(-4 * dt)
+      this.near = to + this.gap
+    }
+    this.was = mode
+    this.room = place?.scene?.setting === 'indoor' && mode === 'place' ? smooth(0.95, 0.7, p.dist / this.full(place)) * smooth(0.2, 0.7, this.formed(place)) : 0
+    this.open = this.unfold(place, place ? p.dist / this.full(place) : 1)
 
     const ex = exagAt(p.dist)
     const y = ground(p.x, p.z) * ex + p.lift
-    // Over the houses, looking a little ahead and back so that it begins before they are reached. The nearer the scan, the
-    // less of it: there the few houses in between step aside, and the view comes level along the whole way down.
-    const by = mode === 'path' ? this.now.near : 1
-    const want = mode === 'path' && !this.flight ? Math.max(...[-700, -350, 0, 350, 700].map((d) => over(this.way.look(this.u + d).pose, ground, this.roof))) * (1 - smooth(0.35, 0.95, by)) : 0
-    this.steeper = lerp(this.steeper, want, 1 - Math.exp(-dt * 3))
-    const pitch = p.pitch + this.steeper
-    const c = Math.cos(pitch)
+    const c = Math.cos(p.pitch)
     const cx = p.x + Math.sin(p.az) * c * p.dist
     const cz = p.z + Math.cos(p.az) * c * p.dist
-    // Never into the ground, and on the walk as high as the eyes of a man, unless something small is looked at.
-    const cy = Math.max(y + Math.sin(pitch) * p.dist, ground(cx, cz) * ex + (mode === 'path' ? Math.max(Math.min(1.9, 0.26 * p.dist), p.dist * 0.035) : p.dist * 0.035))
+    // Never into the ground.
+    this.low = clamp(this.low + (mode === 'place' ? dt : -dt) / (REDUCED_MOTION ? 1e-3 : 0.8), 0, 1)
+    const over = this.least(p.dist, Math.max(smooth(0, 1, this.low), now.by?.chosen && (mode === 'path' || (mode === 'place' && now.by.p === place)) ? now.near : 0))
+    const cy = most(y + Math.sin(p.pitch) * p.dist, ground(cx, cz) * ex + over, 0.5 * over)
     camera.position.set(cx - origin.x, cy, cz - origin.z)
-    const aim = p.dist < 400 && mode !== 'free' && (mode === 'place' || by > 0.45 || this.flight)
+    const by = mode === 'path' ? now.near : 1
+    const aim = p.dist < 400 && mode !== 'free' && (mode === 'place' || by > (p.dist < 60 ? 0.1 : 0.45) || !now.land || this.flight)
     this.part(aim ? { x: cx, y: cy, z: cz } : undefined, { x: p.x, y: y + 0.3, z: p.z }, p.dist)
     camera.up.set(0, 1, 0)
     // On the way the horizon is in the picture; at a scan it is in the middle.
     const at = this.near
-    camera.lookAt(p.x - origin.x, y + p.dist * 0.05 * (mode === 'path' ? 1 - at : 0), p.z - origin.z)
+    if (mode !== 'place') this.tilt = clamp(this.tilt + (mode === 'path' ? dt : -dt) / (REDUCED_MOTION ? 1e-3 : 1), 0, 1)
+    camera.lookAt(p.x - origin.x, y + p.dist * 0.05 * (1 - Math.max(at, smooth(0, 1, this.low))) * smooth(0, 1, this.tilt), p.z - origin.z)
     // On upright screens the words fill the lower half, so the subject moves up, and the view widens.
     const tall = camera.aspect < 0.8
     camera.fov = lens(tall, at)
     const W = camera.aspect * 1000
-    // On wide ones they stand on the left.
-    const [dx, dy] = tall ? [0, 150 * at] : [-0.09 * W * at * this.margin * +(mode === 'path' || mode === 'place'), 0]
+    // On wide ones they stand on the left. Whoever explores has the middle of the picture.
+    const words = at * (1 - smooth(0, 1, this.low))
+    const [dx, dy] = tall ? [0, 150 * words] : [-0.09 * W * words * this.margin, 0]
     if (dx || dy) camera.setViewOffset(W, 1000, dx, dy, W, 1000)
     else if (camera.view?.enabled) camera.clearViewOffset()
     camera.near = clamp(p.dist * 0.02, 0.04, 3000)
@@ -698,20 +793,55 @@ export class Rig {
     return ex
   }
 
-  /** The ground of a scan may arrive after the camera did. A view chosen in metres of the scan then moves along with it. */
-  private follow(placed: boolean) {
-    const place = placed ? this.world.byId.get(get().active!) : undefined
-    const track = place && pathOf(place.scene)
-    const own = place && (track || this.view(place)?.focus)
-    if (!own) return void (this.step = undefined)
-    const up = this.base(place) - this.ground(this.goal.x, this.goal.z)
-    // While flying, or on a camera path, the pose is worked out afresh in every frame.
-    if (this.step?.id === place.id && !this.flight && this.run === undefined) {
-      this.goal.lift += up - this.step.up
-      this.pose.lift += up - this.step.up
-    }
-    this.step = { id: place.id, up }
+  /** far: how far off the camera is, 1 as at the stop. */
+  private unfold(p: PlaceNode | undefined, far: number) {
+    const { mode } = get()
+    if (!p || mode === 'free' || mode === 'overview') return 0
+    if (mode === 'place') return 1 - smooth(1.6, 2.4, far)
+    const v = this.stopOf(p)
+    const here = this.flight || !v ? 1 : smooth(v.u0 - 500, v.u0 + 100, this.u) * (1 - smooth(v.u1 - 100, v.u1 + 500, this.u))
+    return here * (1 - smooth(1.2, 1.7, far))
   }
 
+  /** The walk follows the hand: no jolt, no overshoot, and never faster than one can see. */
+  private scroll(dt: number, playing: boolean) {
+    if (REDUCED_MOTION) return void (this.u = this.uGoal)
+    const [u, v] = glide(this.u, this.rush, this.uGoal, playing ? STROLL : FOLLOW, dt)
+    const top = haste(this.now) * dt
+    const du = clamp(u - this.u, -top, top)
+    this.rush = Math.abs(u - this.u) > top ? du / dt : v
+    this.u = clamp(this.u + du, 0, this.end)
+    if (Math.abs(this.uGoal - this.u) < 0.02 && Math.abs(this.rush) < 0.5) {
+      this.u = this.uGoal
+      this.rush = 0
+    }
+  }
+  /** Keeps what lies between the last picture and the one that belongs here now. */
+  private differ({ pose: b, close }: Moment) {
+    const a = this.pose
+    const l = { x: a.x - b.x, z: a.z - b.z, dist: Math.log(a.dist / b.dist), az: turn(b.az, a.az), pitch: a.pitch - b.pitch, lift: a.lift - b.lift, near: this.near - close }
+    const much = Math.max((Math.abs(l.x) + Math.abs(l.z) + Math.abs(l.lift)) / b.dist, Math.abs(l.dist), Math.abs(l.az), Math.abs(l.pitch), Math.abs(l.near))
+    this.left = much > 1e-4 ? l : undefined
+  }
+  private settle(dt: number) {
+    const l = this.left
+    if (!l) return
+    const k = Math.exp(-4 * dt)
+    const p = this.pose
+    p.x += l.x * k
+    p.z += l.z * k
+    p.dist *= Math.exp(l.dist * k)
+    p.az += l.az * k
+    p.pitch += l.pitch * k
+    p.lift += l.lift * k
+    this.near += l.near * k
+  }
+  /** How large the scan somebody looks at is in the picture. */
+  private nearness(p: Pose) {
+    const place = this.world.byId.get(get().active ?? '')
+    return place ? this.nearnessOf(place, p) : 0
+  }
+
+  private nearnessOf = (p: PlaceNode, { dist }: Pose) => 1 - smooth(0, Math.log(7), Math.log(dist / this.full(p)))
   zoomLevel = () => (Math.log(MAX) - Math.log(this.pose.dist)) / (Math.log(MAX) - Math.log(MIN))
 }

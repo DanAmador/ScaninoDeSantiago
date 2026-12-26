@@ -28,7 +28,7 @@ function current(p: PlaceNode): View | undefined {
     const s = seen()
     return s && { camera, eye: s.eye.toArray(), look: s.look.toArray() }
   }
-  if (camera !== 'visitor' || rig['flight'] || rig['run'] !== undefined) return
+  if (camera !== 'visitor' || rig['flight']) return
   return { camera, pose: { ...rig.pose, x: rig.pose.x - p.x, z: rig.pose.z - p.z } }
 }
 let saved = 0
@@ -51,7 +51,7 @@ export function restore(p: PlaceNode, v: View) {
   if (v.camera === 'free') return lookFrom(v.eye, v.look)
   const { rig } = site.stage!
   photos.drop()
-  rig['flight'] = rig['run'] = undefined
+  rig['flight'] = undefined
   rig.pose = { ...v.pose, x: v.pose.x + p.x, z: v.pose.z + p.z }
   rig.goal = { ...rig.pose }
   tell({ camera: 'visitor' })

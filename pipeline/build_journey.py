@@ -4,14 +4,18 @@ Inputs: cached Komoot tracks, public/rawRequest.json (Luma) and the DJI .SRT sid
 Format: docs/journey-format.md. Hand edits belong in pipeline/overrides.json. What was approved in the studio is in
 pipeline/scenes.json (docs/scene-settings.md) and comes last. Places marked "Leave out" there are not shown.
 """
-import argparse, glob, json, math, os, re, unicodedata
+import argparse, copy, glob, json, math, os, re, unicodedata
 from datetime import datetime, timezone
+import parts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # What each flight filmed: found from GPS, gimbal direction and OpenStreetMap, then checked against the pictures.
 NAMES = json.load(open(os.path.join(ROOT, "pipeline", "drone_names.json"), encoding="utf8"))
 # Real size of every phone scan and how it was filmed; and from which side it is seen on the walk, where that was chosen.
-SIZES, STANDS = os.path.join(ROOT, "pipeline", "sizes.json"), os.path.join(ROOT, "pipeline", "stands.json")
+LOWEST, HIGHEST, STEEPER = .04, 1.35, math.radians(15)  # as PITCH in site/src/world/setup.ts; and how much steeper than the phone one may look down
+# The page on 5230 runs from another folder and names the one of the studio (start_page.py).
+FITS = os.environ.get("CAMINO_FITS") or os.path.join(ROOT, "pipeline")
+SIZES, STANDS = os.path.join(FITS, "sizes.json"), os.path.join(FITS, "stands.json")
 # What was saved in the studio. The page that saves it runs from the project's own folder, this file mostly from _work/studio.
 SAVED = os.environ.get("CAMINO_SCENES") or next((f for f in (os.path.join(ROOT, "pipeline", "scenes.json"), os.path.join(os.path.expanduser("~"), "OneDrive", "Documents", "Coding", "ScaninoDeSantiago", "pipeline", "scenes.json"))
                                                  if os.path.exists(f)), os.path.join(ROOT, "pipeline", "scenes.json"))
@@ -52,8 +56,9 @@ def slug(s):
 
 
 def merge(base, extra):
-    """Overrides win; nested objects are merged key by key."""
+    """Overrides win; nested objects are merged key by key. A sphere, a spot of Dan and a path with an `in` count as one value."""
     for k, v in extra.items():
+        if k in ("sphere", "me") or k == "path" and isinstance(v, dict) and "in" in v: base[k] = v; continue
         base[k] = merge(dict(base[k]), v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
     return base
 
@@ -63,9 +68,24 @@ def indoors():
     return {id for id, q in read(SIZES).items() if q.get("indoor")}
 
 
-def turns():
-    """How far one can turn beside the phone scans that were filmed from one side only, from stands.json."""
-    return {id: q["turn"] for id, q in read(STANDS).items() if q.get("turn")}
+def start(q, stand):
+    """The settings a phone scan begins with (sizes.json, stands.json). The studio reads them here too; what is saved there wins."""
+    out, limits = {"setting": "indoor"} if q.get("indoor") else {}, {}
+    # Its heading is a guess from the recorded phone path. Where what it shows says better how it lies (metres east and south, and radians to the
+    # left), that is a start: whoever moves it by hand in the studio has the last word.
+    if stand.get("lie"): out["shift"] = dict(stand["lie"])
+    # Filmed from one side only: whoever looks closely does not turn round to where there is nothing. The studio can change it.
+    if stand.get("turn"): limits["yaw"] = stand["turn"]
+    # Nor does anybody look down much steeper than the phone did (phone_eyes.py): the scan is torn from up there. The views it is
+    # first seen from are always allowed.
+    if stand.get("steep") is not None: limits["pitch"] = [LOWEST, round(min(HIGHEST, max(stand["steep"] + STEEPER, stand.get("pitch", .24), q["pitch"], .14)), 4)]
+    return {**out, "limits": limits} if limits else out
+
+
+def starts():
+    """The same for all phone scans, by name."""
+    sizes, stands = read(SIZES), read(STANDS)
+    return {id: copy.deepcopy(start(q, stands.get(id, {}))) for id, q in sizes.items() if q.get("scale", 0) > 0 and q.get("focus")}
 
 
 def read(path):
@@ -88,11 +108,10 @@ def sized(p, sizes, stands):
     focus = [q["focus"][0], fine(q["focus"][1] + up), q["focus"][2]]
     # Looked at closely, it is seen as it was filmed.
     p["view"] = {"azimuth": q["azimuth"], "pitch": q["pitch"], "distance": fine(q["viewDistance"] * .68), "focus": focus}
-    if q.get("indoor"): p["scene"] = {"setting": "indoor", **p.get("scene", {})}
-    # Filmed from one side only: whoever looks closely does not turn round to where there is nothing. The studio can change it.
     stand = dict(stands.get(p["id"], {}))
-    turn = stand.pop("turn", None)
-    if turn: p["scene"] = {**p.get("scene", {}), "limits": {"yaw": turn, **p.get("scene", {}).get("limits", {})}}
+    begin = start(q, stand)
+    for k in ("turn", "steep", "lie"): stand.pop(k, None)
+    if begin: p["scene"] = merge(begin, p.get("scene", {}))
     # Something low is as wide as it was cut out, something tall about as wide as it is tall.
     edge = min(q["radius"], 26)
     p["stand"] = {"tall": q["height"], "across": fine(max(q["height"], 2 * (edge - q["height"]))), "edge": edge, "focus": focus,
@@ -197,8 +216,8 @@ def build(tracks, luma, srts, overrides, results=(), anchors=None, scenes=None, 
             "id": f"luma-{slug(title)}", "name": title, "stage": f"stage-{stage:02d}",
             "date": x["date"], "dateCertain": True, "position": pos, "positionCertain": certain,
             "routeDistance": round(away), "display": "splat",
-            "assets": [{"type": "splat", "source": "luma",
-                        "url": "splats/" + re.sub(r"\s+", "_", re.sub(r'[/\\?%*:|"<>]', "", x["title"])) + ".spz"}],
+            "assets": [{"type": "splat", "source": "luma", "url": again(f"luma-{slug(title)}") or
+                        "splats/" + re.sub(r"\s+", "_", re.sub(r'[/\\?%*:|"<>]', "", x["title"])) + ".spz"}],
         })
 
     clips = []
@@ -283,6 +302,12 @@ def approved(scenes, studio=False):
     return {"places": {id: {k: own(k, s[k]) for k in ("scene", "view") if s.get(k) and own(k, s[k])} for id, s in (scenes or {}).get("places", {}).items()}}
 
 
+def again(id):
+    """The splat trained anew from the phone's own recording, put here by phone_splats.py. It stands in the axes of Luma's."""
+    f = os.path.join(os.environ.get("CAMINO_FOOTAGE", os.path.join(os.path.expanduser("~"), "Videos", "Camino")), "_work", "prep", "splats", id + ".spz")
+    return f"splats/{id}.spz" if os.path.exists(f) else None
+
+
 def left_out(notes):
     """The places the owner chose to leave out, from comments.json. Only this is read from it: the comments are private."""
     return {id for id, n in notes.items() if n.get("verdict") == "out"}
@@ -312,7 +337,7 @@ def carry(saved, was, now):
     if out.get("view"): out["view"] = view(out["view"])
     c = out.get("scene")
     if not c: return out
-    c = out["scene"] = dict(c)
+    c = out["scene"] = parts.points(c, spot)
     if c.get("walk"): c["walk"] = view(c["walk"])
     if c.get("dan"): c["dan"] = group(c["dan"], "at")
     if c.get("notes"): c["notes"] = [{**group(n, "at"), **({"view": view(n["view"])} if n.get("view") else {})} for n in c["notes"]]
@@ -328,14 +353,15 @@ def carry(saved, was, now):
 def chosen(p, saved, studio=False):
     """Lays what the owner saved over a place, where its scan stands now. Changes p."""
     if saved.get("seat"): saved = carry(saved, saved["seat"].get("offset"), p.get("transform", {}).get("offset"))
-    return merge(p, approved({"places": {p["id"]: saved}}, studio)["places"][p["id"]])
+    merge(p, approved({"places": {p["id"]: saved}}, studio)["places"][p["id"]])
+    return parts.lay(p, saved)  # sphere, path, me, water and fog, worked out by simple.py where nobody chose them
 
 
 def moved(p, saved):
     """Was the scan trained or placed again since its views and points were chosen? They move along, but should be looked at once more.
     `look` stays until one of them is saved again."""
     seat, scene = saved.get("seat"), saved.get("scene", {})
-    if not seat or not (saved.get("view") or any(k in scene for k in ("limits", "path", "notes", "walk", "dan", "water")) or scene.get("clean", {}).get("shapes")): return False
+    if not seat or not (saved.get("view") or any(k in scene for k in ("limits", "path", "notes", "walk", "dan", "water", "sphere", "me")) or scene.get("clean", {}).get("shapes")): return False
     if seat.get("look"): return True
     was, now = seat.get("offset") or [0, 0, 0], p.get("transform", {}).get("offset") or [0, 0, 0]
     return metres(seat["position"], p["position"]) > .5 or max(abs(a - b) for a, b in zip(was, now)) > .5
@@ -353,12 +379,40 @@ def trained(work):
     return list(out.values())
 
 
+def keep(old, new):
+    """The new value, but what is the same number stays as it is written (0 or 0.0): compress.py tells by that whether a file is out of date."""
+    if isinstance(old, dict) and isinstance(new, dict): return {k: keep(old.get(k), v) for k, v in new.items()}
+    if isinstance(old, list) and isinstance(new, list) and len(old) == len(new): return [keep(a, b) for a, b in zip(old, new)]
+    return old if old == new and type(old) is not bool else new
+
+
+def restand(old, new):
+    """The journey as it is, but its phone scans stand, are limited, and have the file as in the new one."""
+    now = {p["id"]: p for p in new["places"]}
+    for p in old["places"]:
+        q = now.get(p["id"])
+        if not q or p.get("transformCertain") is not False: continue
+        for k in ("stand", "scene", "assets", "position", "transform", "view", "fitted"):
+            if q.get(k): p[k] = keep(p.get(k), q[k])
+            else: p.pop(k, None)
+    return old
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("--footage", default=os.environ.get("CAMINO_FOOTAGE", os.path.join(os.path.expanduser("~"), "Videos", "Camino")))
     a.add_argument("--out", default=os.path.join(ROOT, "site", "public", "data", "journey.json"))
+    a.add_argument("--parts", action="store_true", help="only the five simple parts (simple.json, and what was saved in the studio) go into the journey.json that is there")
+    a.add_argument("--stands", action="store_true", help="only how the phone scans stand (stands.json, sizes.json) goes into the journey.json that is there; the rest of it stays")
     a = a.parse_args()
     load = lambda p: json.load(open(p, encoding="utf8"))
+    if a.parts:
+        data, saved = load(a.out), read(SAVED).get("places", {})
+        for p in data["places"]:
+            q = saved.get(p["id"], {})
+            if p["assets"]: parts.lay(p, carry(q, (q.get("seat") or {}).get("offset"), p.get("transform", {}).get("offset")))
+        with open(a.out, "w", encoding="utf8") as f: json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        return print(sum("sphere" in p.get("scene", {}) for p in data["places"]), "places with their simple parts")
     over = os.path.join(ROOT, "pipeline", "overrides.json")
     scenes = SAVED
     anchors = os.path.join(ROOT, "pipeline", "anchors.json")  # made by anchor_scans.py
@@ -374,8 +428,9 @@ def main():
     if out: print("left out, as chosen in the studio:", ", ".join(f"{p['name']} ({p['id']})" for p in data["places"] if p["id"] in out))
     for p in data["places"]:
         for s in p["assets"]:
-            if s["source"] == "luma" and not os.path.exists(os.path.join(ROOT, "public", s["url"])):
+            if s["source"] == "luma" and not again(p["id"]) and not os.path.exists(os.path.join(ROOT, "public", s["url"])):
                 raise SystemExit(f"missing file: {s['url']}")
+    if a.stands: data = restand(load(a.out), data)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     json.dump(data, open(a.out, "w", encoding="utf8"), ensure_ascii=False, separators=(",", ":"))
     print(len(data["stages"]), "stages,", len(data["places"]), "places,", os.path.getsize(a.out) // 1024, "KB")

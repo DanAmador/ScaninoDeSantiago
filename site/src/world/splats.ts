@@ -6,14 +6,15 @@ import type { Terrain } from './terrain'
 import { DATA_BASE, DEFAULT_METRES_PER_UNIT, DEFAULT_ROTATION, MAX_LIVE, MAX_PREVIEWS, REDUCED_MOTION, PHONE, SPLAT_BLOCKS, SPLAT_BUDGET, splatUrl } from '../config'
 import type { PlaceNode, Route, SplatInfo } from '../journey'
 import { get, set } from '../store'
-import { GRADED, coming, gradeOf, graded, largest } from './setup'
-import { carried, turnPatch, turned } from './shift'
+import { GRADED, coming, fogOf, gradeOf, graded, largest, roundOf, wayOf } from './setup'
+import { carried, spun, turnPatch, turned } from './shift'
 import { GLSL, HOLE, PLACE_SLOTS, U, near as beside } from './shared'
 import { REACH, seen } from './seats'
 import { gaps, pieceOf } from './shapes'
 import { trimmed } from './shown'
 import { smooth } from './way'
 import { waters } from './water/waters'
+import { type Shown, disc, rimmed, shownOf } from './wide'
 
 /** Everything needed to stand one capture on the land, in metres. */
 export interface Footing {
@@ -84,8 +85,32 @@ export function risen(full: number, dist: number, aside: number) {
   return 1 - smooth(Math.log(2.4), Math.log(11), Math.log(Math.hypot(dist, 1.5 * aside) / full))
 }
 
+/** A room, or an alley the path leads through: from outside there are only its torn backs, so nothing of it is seen from there. */
+export function shut(p: PlaceNode) {
+  const { edge = 0, focus, wide } = p.stand ?? {}
+  if (p.scene?.setting === 'indoor' && !wide?.core) return true
+  const way = focus && !wide?.r && wayOf(p.scene)
+  return !!way && way.eyes.some((e) => Math.hypot(e[0] - focus[0], e[2] - focus[2]) < edge)
+}
+
+/** Metres from a spot on the map to the nearest one that the path of a scan looks at. */
+export function beyond(p: PlaceNode, x: number, z: number) {
+  const way = wayOf(p.scene)
+  const mid = roundOf(p.scene)?.c ?? p.stand?.focus ?? [0, 0, 0]
+  const looks = way?.looks ?? [mid]
+  return Math.min(...looks.map((q) => Math.hypot(p.x + q[0] - x, p.z + q[2] - z)))
+}
+
+/** How far the picture belongs to a phone scan that stands in a drone scan: 0 the drone scan is there, 1 the phone scan. The change comes
+ *  while the camera is still high, because from low down a drone scan is a blur, and is over before the way along the phone scan begins.
+ *  full, house: from how far each of the two is looked at. */
+export function handed(full: number, house: number, dist: number, aside: number) {
+  const low = Math.max(1.6 * full, 0.36 * house)
+  return 1 - smooth(Math.log(low), Math.log(Math.max(1.5 * low, 0.75 * house)), Math.log(Math.hypot(dist, 1.5 * aside)))
+}
+
 /** For every cell of a metric capture's patch: height of its ground, and where the path runs across it. */
-function survey(p: PlaceNode, data: Uint8Array, n: number, cell: number) {
+function survey(p: PlaceNode, data: Uint8Array, n: number, cell: number, wide?: { x: number; z: number; /** Goes where the distance to the path would be. */ cover: Uint8Array }) {
   const out = new Uint16Array(n * n * 4)
   const half = THREE.DataUtils.toHalfFloat
   const view = new DataView(data.buffer, data.byteOffset)
@@ -97,8 +122,8 @@ function survey(p: PlaceNode, data: Uint8Array, n: number, cell: number) {
       if (Math.hypot(r.x[i] - p.x, r.z[i] - p.z) < reach * 1.5) seg.push(i)
   for (let j = 0; j < n; j++)
     for (let i = 0; i < n; i++) {
-      const x = p.x + (i + 0.5 - n / 2) * cell
-      const z = p.z + (j + 0.5 - n / 2) * cell
+      const x = p.x + (wide?.x ?? 0) + (i + 0.5 - n / 2) * cell
+      const z = p.z + (wide?.z ?? 0) + (j + 0.5 - n / 2) * cell
       let best = 1e9
       let side = 1
       let along = 0
@@ -117,7 +142,7 @@ function survey(p: PlaceNode, data: Uint8Array, n: number, cell: number) {
       }
       const d = Math.min(2000, Math.sqrt(best))
       // The side matters: between two cells the line runs through zero, however coarse they are.
-      out.set([view.getInt16((n * n * 2 + j * n + i) * 2, true) / 100, d * side, along, d].map((v) => half(v)), (j * n + i) * 4)
+      out.set([view.getInt16((n * n * 2 + j * n + i) * 2, true) / 100, d * side, along, wide ? wide.cover[(j * n + i) * 4 + 3] / 255 : d].map((v) => half(v)), (j * n + i) * 4)
     }
   const tex = new THREE.DataTexture(out, n, n, THREE.RGBAFormat, THREE.HalfFloatType)
   tex.magFilter = tex.minFilter = THREE.LinearFilter
@@ -134,16 +159,17 @@ const pixel = (type: 'byte' | 'half') => {
 /** A scan surfaces from the land like a memory. Its points first lie on the ground in the colour of the
  *  ground; then a wave runs outwards from the path, and behind it they rise to where they belong and
  *  take on the colours of the photograph. Everything follows from `t`, so it runs backwards just as well. */
-function emergence(f: Footing, patch?: { size: number }) {
+function emergence(f: Footing, patch?: { size: number; /** The surroundings of a phone scan: the middle of its patch. */ at?: number[] }) {
   /** Ground colour and cover of a metric capture; its points end where the cover does. */
   const mask = dyno.dynoSampler2D(pixel('byte'))
   const field = dyno.dynoSampler2D(pixel('half'))
   /** Rows turn splat space into metres east and south of the place, as a 0..1 position in the mask. */
   const back = f.rotation.clone().invert()
-  const size = patch?.size ?? 1
+  let size = patch?.size ?? 1
+  const [mx, mz] = patch?.at ?? [0, 0]
   const uAxis = dyno.dynoVec3(new THREE.Vector3(1, 0, 0).applyQuaternion(back).multiplyScalar(f.scale / size))
   const vAxis = dyno.dynoVec3(new THREE.Vector3(0, 0, 1).applyQuaternion(back).multiplyScalar(f.scale / size))
-  const uv0 = dyno.dynoVec3(new THREE.Vector3(f.offset.x / size + 0.5, f.offset.z / size + 0.5, patch ? 1 : 0))
+  const uv0 = dyno.dynoVec3(new THREE.Vector3((f.offset.x - mx) / size + 0.5, (f.offset.z - mz) / size + 0.5, patch && !patch.at ? 1 : 0))
   /** The path as a straight line through a small capture: metres beside it, and along it. */
   const across = dyno.dynoVec4(new THREE.Vector4(0, 0, 0, 1e3))
   const along = dyno.dynoVec4(new THREE.Vector4())
@@ -164,6 +190,8 @@ function emergence(f: Footing, patch?: { size: number }) {
   /** Above this height nothing is shown: what the phone saw past its subject. */
   const top = dyno.dynoFloat(1e6)
   const floor = dyno.dynoFloat(-1e6)
+  /** From this height on pale points are sky that sticks to the subject. */
+  const sift = dyno.dynoFloat(1e6)
   const move = dyno.dynoFloat(REDUCED_MOTION ? 0 : 1)
   /** How misty it was, and the colour of that mist. */
   const mist = dyno.dynoFloat(0)
@@ -181,9 +209,22 @@ function emergence(f: Footing, patch?: { size: number }) {
   const present = dyno.dynoFloat(1)
   const bulk = dyno.dynoVec2(new THREE.Vector2(1.6, 3.6))
   const wash = dyno.dynoFloat(0)
+  /** A phone scan shown wider than its subject, see wide.ts. x: 1 if so, y: how far it has opened for whoever looks closer, z: metres
+   *  above its ground up to which it is shown, w: how far things step out of the way of the camera now. */
+  const wide = dyno.dynoVec4(new THREE.Vector4(0, 0, 1e6, 0))
+  /** Somebody who sits there, or another thing that is seen whole or not at all: middle in splat space, and metres around it that never step out
+   *  of the way of the camera. */
+  const whole = dyno.dynoVec4(new THREE.Vector4(0, 0, 0, 0))
+  /** Its surroundings in the light of its subject, and the sizes in metres between which their points are blurs. z: how strictly sky is looked for. */
+  const tone = dyno.dynoVec3(new THREE.Vector3(1, 1, 1))
+  const blur = dyno.dynoVec3(new THREE.Vector3(0.6, 1.4, 1))
+  /** Share of its radius to which it is shown while its surroundings come. */
+  const grow = dyno.dynoFloat(1e4)
+  /** A drone scan beside a phone scan that is visited leaves a gap for it: its middle in splat space, and metres. */
+  const gap = dyno.dynoVec4(new THREE.Vector4(0, 0, 0, 0))
   const modifier = dyno.dynoBlock({ gsplat: dyno.Gsplat }, { gsplat: dyno.Gsplat }, ({ gsplat }) => {
     const d = dyno.dyno({
-      inTypes: { gsplat: dyno.Gsplat, t: 'float', crop: 'float', dusk: 'float', move: 'float', eye: 'vec3', origin: 'vec3', up: 'vec3', R: 'float', tint: 'vec3', slope: 'vec3', lean: 'float', nearCut: 'float', top: 'float', floor_: 'float', mist: 'float', veil: 'vec3', mask: 'sampler2D', field: 'sampler2D', uAxis: 'vec3', vAxis: 'vec3', uv0: 'vec3', across: 'vec4', along: 'vec4', flow: 'vec4', glow: 'vec3', seat: 'vec3', land: 'vec3', look: 'vec4', bulk: 'vec2', wash: 'float', melt: 'float', sitter: 'vec4', present: 'float' },
+      inTypes: { gsplat: dyno.Gsplat, t: 'float', crop: 'float', dusk: 'float', move: 'float', eye: 'vec3', origin: 'vec3', up: 'vec3', R: 'float', tint: 'vec3', slope: 'vec3', lean: 'float', nearCut: 'float', top: 'float', floor_: 'float', sift: 'float', mist: 'float', veil: 'vec3', mask: 'sampler2D', field: 'sampler2D', uAxis: 'vec3', vAxis: 'vec3', uv0: 'vec3', across: 'vec4', along: 'vec4', flow: 'vec4', glow: 'vec3', seat: 'vec3', land: 'vec3', look: 'vec4', bulk: 'vec2', wash: 'float', melt: 'float', sitter: 'vec4', present: 'float', wide: 'vec4', whole: 'vec4', tone: 'vec3', blur: 'vec3', grow: 'float', gap: 'vec4' },
       outTypes: { gsplat: dyno.Gsplat },
       globals: () => [
         GRADED,
@@ -204,15 +245,23 @@ function emergence(f: Footing, patch?: { size: number }) {
           vec3 lat = rel - hgt * ${i.up};
           float rr = length(lat) / ${i.R};
           float metres = ${i.R} * ${i.seat}.x;
-          bool metric = ${i.uv0}.z > 0.5;
-          vec3 c = graded(${i.gsplat}.rgba.rgb, ${i.look});
+          bool metric = ${i.uv0}.z > 0.5, broad = ${i.wide}.x > 0.5;
+          vec3 c = ${i.gsplat}.rgba.rgb;
+          if (broad) {
+            float there = smoothstep(0.9, 1.8, rr);
+            c *= mix(vec3(1.0), ${i.tone}, there);
+            // In deep shade leaves come out bluer than they are green. As far as the whole of it was too blue, that goes.
+            float over = max(c.b - 0.80 * c.g, 0.0) * there * clamp((${i.tone}.r / ${i.tone}.b - 1.0) * 7.0, 0.0, 1.0);
+            c += vec3(0.30, 0.10, -0.85) * over;
+          }
+          c = graded(c, ${i.look});
           float lum = dot(c, vec3(0.3, 0.55, 0.15));
 
           // Where this point would lie on the ground, how far it stands above it, and how near the path it is.
           vec2 uv = vec2(0.0);
           float cover = 1.0, above, beside, ahead;
           vec3 ground = ${i.land} * (0.74 + 0.52 * lum);
-          if (metric) {
+          if (metric || broad) {
             uv = vec2(dot(at, ${i.uAxis}), dot(at, ${i.vAxis})) + ${i.uv0}.xy;
             vec4 own = texture(${i.mask}, clamp(uv, 0.0, 1.0));
             vec4 path = texture(${i.field}, clamp(uv, 0.0, 1.0));
@@ -221,6 +270,12 @@ function emergence(f: Footing, patch?: { size: number }) {
             above = dot(at, ${i.up}) - (path.x + 0.15 - ${i.seat}.y) / ${i.seat}.x;
             beside = max(abs(path.y), path.w - 3.0);
             ahead = path.z;
+            if (broad) {
+              // Here the last number of the field is the cover for whoever looks closer.
+              cover = min(mix(own.a, path.w, ${i.wide}.y), 1.0 - smoothstep(0.72, 1.02, rr / ${i.grow}));
+              above = dot(at, ${i.up}) - (path.x + 0.04 - ${i.seat}.y) / ${i.seat}.x;
+              beside = abs(path.y);
+            }
           } else {
             above = hgt;
             beside = abs(dot(at, ${i.across}.xyz) + ${i.across}.w);
@@ -237,11 +292,12 @@ function emergence(f: Footing, patch?: { size: number }) {
           k = mix(1.0, k, ${i.move});
 
           // Small captures lean with the hillside they stand on.
-          float hill = metric ? 0.0 : dot(rel, ${i.slope}) * mix(1.0, ${i.lean}, k);
+          float hill = metric || broad ? 0.0 : dot(rel, ${i.slope}) * mix(1.0, ${i.lean}, k);
           ${o.gsplat}.center = at + (hill - above * (1.0 - k)) * ${i.up};
           // Long blurred points at the trimmed edge would stick out of a small scene like blades.
           float cap = metric ? mix(0.010, 0.07, smoothstep(0.55, 0.98, cover)) : mix(0.09, 0.022, smoothstep(0.45, 1.0, rr));
           vec3 full = min(${i.gsplat}.scales, vec3(cap * ${i.R}));
+          if (broad) full = min(${i.gsplat}.scales, vec3(mix(0.09 * ${i.R}, mix(0.16, 0.6, smoothstep(0.3, 0.9, cover)) / ${i.seat}.x, smoothstep(0.7, 1.2, rr))));
           ${o.gsplat}.scales = mix(min(full, vec3(0.025 * ${i.R})) * 0.8, full, k);
 
           vec3 evening = mix(vec3(lum), c, 0.92) * ${i.tint};
@@ -251,6 +307,7 @@ function emergence(f: Footing, patch?: { size: number }) {
           c += ${i.glow} * 0.16 * pow(4.0 * a * (1.0 - a), 2.0) * ${i.dusk};
           // And the path itself runs on over the ground of the scan.
           float low = metric ? 1.0 - smoothstep(0.8, 3.0, abs(above) * k * ${i.seat}.x) : 1.0 - smoothstep(0.05, 0.14, abs(hgt) * k / ${i.R});
+          if (broad) low = 1.0 - smoothstep(0.2, 0.7, abs(above) * k * ${i.seat}.x);
           float w = beside / ${i.flow}.z;
           float lit = (exp(-w * w) * 0.8 + exp(-w * 0.55) * 0.2) * low;
           lit *= mix(0.35, 1.0, smoothstep(${i.flow}.x + 0.12 * metres, ${i.flow}.x - 0.12 * metres, ahead));
@@ -261,10 +318,58 @@ function emergence(f: Footing, patch?: { size: number }) {
           float alpha = ${i.gsplat}.rgba.a * mix(${i.t}, seen, ${i.move});
           // A small capture is a piece of ground with what stands on it. It ends in clumps and then in single dabs.
           float q = max(length(lat), hgt * 0.45) / (${i.R} * ${i.crop});
-          alpha *= 1.0 - smoothstep(0.80, 0.98, q + (rnd.y - 0.5) * 0.42);
+          if (!broad) alpha *= 1.0 - smoothstep(0.80, 0.98, q + (rnd.y - 0.5) * 0.42);
           // What stands between the eye and the subject stays out of the way.
-          if (${i.nearCut} > 0.0) alpha *= smoothstep(${i.nearCut} * 0.75, ${i.nearCut} * 1.2, distance(${o.gsplat}.center, ${i.eye}));
-          if (!metric) {
+          if (${i.nearCut} > 0.0 && !broad) alpha *= smoothstep(${i.nearCut} * 0.75, ${i.nearCut} * 1.2, distance(${o.gsplat}.center, ${i.eye}));
+          if (broad) {
+            // One piece of ground with all that stands on it. Everything here is in metres.
+            float m = ${i.seat}.x, up_m = above * m, big = max(${i.gsplat}.scales.x, max(${i.gsplat}.scales.y, ${i.gsplat}.scales.z)) * m;
+            float out_ = smoothstep(0.9, 1.4, rr), stands = smoothstep(0.12, 0.5, up_m);
+            float hue = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+            // It breaks up at its rim in clumps, then in single dabs, over land of the same colour. Its ground dips under that land.
+            float ragged = cover + (rnd.x - 0.5) * 0.44;
+            alpha *= smoothstep(0.36, 0.60, ragged);
+            float outer = 1.0 - smoothstep(0.45, 0.95, cover);
+            ${o.gsplat}.rgba.rgb = mix(${o.gsplat}.rgba.rgb, ground, outer * mix(0.85, 0.25, stands));
+            ${o.gsplat}.center -= ${i.up} * outer * (1.0 - stands) * 0.10 / m;
+            // Neither the sky nor what lies under the floor; and no blurs, which are what the phone hardly saw.
+            float roof = mix(${i.wide}.z, ${i.top}, smoothstep(1.0, 1.5, rr));
+            alpha *= (1.0 - smoothstep(0.86 * roof, roof, up_m + (rnd.y - 0.5) * 0.1 * roof)) * mix(1.0, smoothstep(-0.7, -0.3, up_m), out_) * max(smoothstep(${i.floor_} - 0.06, ${i.floor_} + 0.03, hgt * m), out_ * ${i.wide}.y);
+            alpha *= 1.0 - out_ * smoothstep(${i.blur}.x, ${i.blur}.y, big);
+            float pale = smoothstep(0.55, 0.75, lum) * (1.0 - smoothstep(0.10, 0.24, hue));
+            // White walls are pale too, but firm: sky is large and high up, or hangs at the rim.
+            alpha *= 1.0 - ${i.blur}.z * out_ * pale * smoothstep(2.0, 5.0, up_m) * max(smoothstep(0.35, 0.8, big), smoothstep(0.35, 0.85, outer));
+            if (${i.wide}.w > 0.0) {
+              // What stands between the camera and the subject, and would hide it or be a blur in front of the picture, steps aside. Its
+              // ground stays, and so does what is seen below the foot of the subject.
+              vec3 to = -(${i.eye} - ${i.origin});
+              float tall = dot(${i.eye} - ${i.origin}, ${i.up});
+              to += tall * ${i.up};
+              float far_ = max(length(to), 1e-4);
+              to /= far_;
+              vec3 off = at - ${i.eye};
+              float ahead_ = dot(off, to);
+              float side = length(off - dot(off, ${i.up}) * ${i.up} - ahead_ * to);
+              // Beside the subject everything goes that is nearer than it: large and close, it would be a blur at the side of the picture.
+              float front = far_ - mix(1.05, 0.25, smoothstep(1.0, 1.7, side / ${i.R}) * (1.0 - ${i.wide}.y)) * ${i.R};
+              float line = max(tall, 0.0) * clamp(1.0 - ahead_ / max(front, 0.01), 0.0, 1.0) * 0.55;
+              float before = 1.0 - smoothstep(front - 0.12 * far_, front + 0.55 * ${i.R}, ahead_);
+              float hides = smoothstep(0.0, 0.3, hgt * m - line * m);
+              // Whoever stands in the scan sees it all, but for a way to the subject.
+              float cone = 0.8 * ${i.R} * clamp(ahead_ / far_, 0.0, 1.0) + 0.3 / m;
+              hides *= mix(1.0, 1.0 - smoothstep(cone, 1.5 * cone, side), ${i.wide}.y);
+              float close_ = 1.0 - smoothstep(mix(0.72, 0.22, ${i.wide}.y), mix(0.96, 0.42, ${i.wide}.y), length(off) / far_);
+              float gone = max(before * hides, close_);
+              if (${i.whole}.w > 0.0) {
+                vec3 from_ = at - ${i.whole}.xyz;
+                gone *= smoothstep(0.9, 1.0, length(from_ - dot(from_, ${i.up}) * ${i.up}) * m / ${i.whole}.w);
+              }
+              gone = max(gone, 1.0 - smoothstep(0.7, 1.5, length(off) * m)) * stands * out_ * ${i.wide}.w;
+              alpha *= 1.0 - smoothstep(rnd.z * 0.8, rnd.z * 0.8 + 0.2, gone);
+              // Chosen for this scan: metres before the eye that stay free of anything that stands, its subject included.
+              if (${i.nearCut} > 0.0) alpha *= mix(1.0, smoothstep(${i.nearCut} * 0.75, ${i.nearCut} * 1.2, length(off)), stands * (1.0 - ${i.wide}.y));
+            }
+          } else if (!metric) {
             alpha *= smoothstep(-0.16, -0.05, hgt / ${i.R}) * (1.0 - smoothstep(0.88 * ${i.top}, ${i.top}, hgt * ${i.seat}.x)) * smoothstep(${i.floor_} - 0.06, ${i.floor_} + 0.03, hgt * ${i.seat}.x);
             // Towards the rim its ground turns into the paint of the land and its dabs grow to the size of those there. What
             // is pale up there is sky and distance that the phone saw past its subject.
@@ -283,6 +388,11 @@ function emergence(f: Footing, patch?: { size: number }) {
             // In mist, large blurred points there are roofs and roads that were hardly seen at all.
             float ragged = cover + (rnd.x - 0.5) * 0.40 - mix(0.35, 0.55, ${i.mist}) * smoothstep(0.3, mix(1.6, 1.0, ${i.mist}), big);
             alpha *= smoothstep(0.50, 0.70, ragged) * (1.0 - smoothstep(${i.bulk}.x, ${i.bulk}.y, big));
+            if (${i.gap}.w > 0.0) {
+              vec3 off = at - ${i.gap}.xyz;
+              // Large points reach far beyond their middle.
+              alpha *= smoothstep(0.85, 1.1, (length(off - dot(off, ${i.up}) * ${i.up}) - 3.0 * big) * ${i.seat}.x / ${i.gap}.w + (rnd.y - 0.5) * 0.3);
+            }
             // Pale grey puffs above the ground near the rim are sky and mist that the drone saw past the last
             // houses. They are large or thin points; walls are made of small, solid ones.
             vec3 raw = ${i.gsplat}.rgba.rgb;
@@ -310,6 +420,12 @@ function emergence(f: Footing, patch?: { size: number }) {
               alpha *= 1.0 - 0.85 * outer * pale;
             }
           }
+          if (${i.sift} < 1e5) {
+            // Sky that was taken for a part of the subject: pale without any colour, where the subject itself is dark.
+            vec3 raw = ${i.gsplat}.rgba.rgb;
+            float pale = smoothstep(0.30, 0.42, dot(raw, vec3(0.3, 0.55, 0.15))) * (1.0 - smoothstep(0.16, 0.28, max(raw.r, max(raw.g, raw.b)) - min(raw.r, min(raw.g, raw.b))));
+            alpha *= 1.0 - pale * smoothstep(${i.sift} - 0.1, ${i.sift} + 0.1, hgt * ${i.seat}.x) * (1.0 - smoothstep(1.0, 1.5, rr));
+          }
           if (${i.sitter}.w > 0.0 && ${i.present} < 1.0) {
             vec3 off = (at - ${i.sitter}.xyz) * ${i.seat}.x;
             float up_ = dot(off, ${i.up});
@@ -321,21 +437,23 @@ function emergence(f: Footing, patch?: { size: number }) {
           ${o.gsplat}.rgba.a = alpha;
         `),
     })
-    return { gsplat: d.apply({ gsplat, t, crop, dusk, move, eye, origin, up, R: radius, tint, slope, lean, nearCut, top, floor_: floor, mist, veil, mask, field, uAxis, vAxis, uv0, across, along, flow, glow, seat, land, look, bulk, wash, melt, sitter, present }).gsplat }
+    return { gsplat: d.apply({ gsplat, t, crop, dusk, move, eye, origin, up, R: radius, tint, slope, lean, nearCut, top, floor_: floor, sift, mist, veil, mask, field, uAxis, vAxis, uv0, across, along, flow, glow, seat, land, look, bulk, wash, melt, sitter, present, wide, whole, tone, blur, grow, gap }).gsplat }
   })
   /** The scan was turned or made larger by hand, or another part of it is shown. laid: its ground too, which follows a little later. */
-  const stand = (f: Footing, laid: boolean) => {
+  const stand = (f: Footing, laid: boolean, now = patch) => {
     origin.value.copy(f.origin)
     up.value.copy(f.up)
     radius.value = f.unitRadius
     seat.value.set(f.scale, f.offset.y, seat.value.z)
     if (!laid) return
+    size = now?.size ?? 1
+    const [mx, mz] = now?.at ?? [0, 0]
     const back = f.rotation.clone().invert()
     uAxis.value.set(1, 0, 0).applyQuaternion(back).multiplyScalar(f.scale / size)
     vAxis.value.set(0, 0, 1).applyQuaternion(back).multiplyScalar(f.scale / size)
-    uv0.value.set(f.offset.x / size + 0.5, f.offset.z / size + 0.5, uv0.value.z)
+    uv0.value.set((f.offset.x - mx) / size + 0.5, (f.offset.z - mz) / size + 0.5, uv0.value.z)
   }
-  return { stand, modifier, mask, field, across, along, flow, glow, seat, land, tint, slope, lean, nearCut, top, floor, mist, veil, t, crop, dusk, eye, look, bulk, wash, melt, sitter, present, move }
+  return { stand, modifier, mask, field, across, along, flow, glow, seat, land, tint, slope, lean, nearCut, top, floor, sift, mist, veil, t, crop, dusk, eye, look, bulk, wash, melt, sitter, present, move, wide, whole, tone, blur, grow, gap }
 }
 
 const WHITE = new THREE.Vector3(1, 1, 1)
@@ -375,6 +493,9 @@ interface Live {
   slow: number
   /** How far the land under a metric capture has turned into its own ground. */
   land: number
+  shut: boolean
+  /** 1: somebody explores this very scan, -1: the drone scan it stands in, 0: neither. In between on the way there. */
+  mine: number
   /** 1 while the walk decides how far it has risen; off the path every scan stands. */
   held: number
   idle: number
@@ -387,7 +508,17 @@ interface Live {
   up?: number
   /** Colour of its ground after its colour settings. */
   ground: THREE.Vector3
+  /** A phone scan that is shown with its surroundings: how far, its cover on the walk and for whoever looks closer, with the middle and the
+   *  cell of both in metres, and how far it has opened for that. */
+  wide?: Shown
+  rim?: { walk: Uint8Array; close: Uint8Array; n: number; cell: number; x: number; z: number; /** Metres from the land up to where feet stand: on the grass, not between its roots. */ firm: number }
+  grown: number
+  /** How far its surroundings have come, and where houses stand on them, see plotOf(). */
+  open: number
+  plot?: { edge: number; closer: boolean; spots: Spots }
 }
+/** Spots 2 m apart that belong to a scan: east, south, and how far it has to open to reach there. */
+export type Spots = [number, number, number][]
 
 /** The header and the first, coarse block of every scan fit into this. Asked for together, a scan stands one round trip sooner. */
 const FIRST = 960 * 1024
@@ -466,7 +597,7 @@ export class Splats {
   clear?: THREE.Vector4[]
   group = new THREE.Group()
   /** Ground of the phone scans that stand now, and how far each has come: houses step off it. */
-  grounds: { x: number; z: number; r: number; on: number }[] = []
+  grounds: { x: number; z: number; r: number; on: number; spots?: Spots; open?: number }[] = []
   spark: SparkRenderer
   live = new Map<string, Live>()
   private feet = new Map<string, Footing>()
@@ -531,9 +662,10 @@ export class Splats {
 
   /** The part of a scan that stands in the map. */
   pieceOf = (p: PlaceNode) => pieceOf(p, p.splat && this.info[p.splat.url])
-  /** The drone scan of the building that an indoor scan was taken in. Both stand in the same spot, so only one of them is drawn. */
+  /** The drone scan that a phone scan stands in, a room or a statue on the square. From so near its trees and walls would be a blur in
+   *  front of it, so only one of them is drawn. */
   private houses(p: PlaceNode) {
-    if (p.scene?.setting !== 'indoor') return
+    if (this.foot(p).metric) return
     return this.places.find((q) => {
       if (q === p || !q.splat || q.scene?.setting === 'indoor' || get().failed[q.id] || Math.abs(q.x - p.x) > 400 || Math.abs(q.z - p.z) > 400 || !this.foot(q).metric) return false
       const { x, z, edge } = this.pieceOf(q)
@@ -549,9 +681,11 @@ export class Splats {
   private async load(p: PlaceNode) {
     const foot = this.foot(p)
     const patch = this.info[p.splat!.url]?.patch
-    const fx = emergence(foot, foot.metric && patch ? { size: patch.n * patch.cell } : undefined)
+    // In the studio every phone scan can be widened while one looks at it.
+    const around = !foot.metric && (__STUDIO__ || shownOf(p, this.info[p.splat!.url])) ? this.info[p.splat!.url]?.around : undefined
+    const fx = emergence(foot, foot.metric && patch ? { size: patch.n * patch.cell } : around && this.square(p, around))
     const group = new THREE.Group()
-    const l: Live = { place: p, foot, piece: this.pieceOf(p), group, fx, abort: new AbortController(), shaders: new Set(), ready: false, form: 0, slow: 0, land: 0, held: walk.on ? 1 : 0, idle: 0, stay: 0, settled: '', ground: foot.color.clone() }
+    const l: Live = { place: p, foot, piece: this.pieceOf(p), group, fx, abort: new AbortController(), shaders: new Set(), ready: false, form: 0, slow: 0, land: 0, shut: !foot.metric && shut(p), mine: 0, held: walk.on ? 1 : 0, idle: 0, stay: 0, settled: '', ground: foot.color.clone(), grown: 0, open: 0 }
     fx.melt.value = 1
     this.seat(l)
     this.live.set(p.id, l)
@@ -564,7 +698,13 @@ export class Splats {
       // A version that is not on the site yet is given by its address. The streamed file belongs to the published one.
       const own = p.splat!.source === 'run'
       const pieces = new Pieces(splatUrl(`${p.id}.rad`))
-      const [streams, packed] = await Promise.all([!own && pieces.exists(l.abort.signal), foot.metric && patch ? file(patch.url ?? `${DATA_BASE}patches/${encodeURIComponent(p.id)}.bin`, l.abort.signal) : undefined])
+      const [streams, packed] = await Promise.all([!own && pieces.exists(l.abort.signal), foot.metric && patch ? file(patch.url ?? `${DATA_BASE}patches/${encodeURIComponent(p.id)}.bin`, l.abort.signal) : around ? file(around.url ?? `${DATA_BASE}patches/${encodeURIComponent(p.id)}.bin`, l.abort.signal).catch((e) => { if (l.abort.signal.aborted) throw e }) : undefined])
+      if (packed && around) {
+        const data = await inflate(packed)
+        if (l.abort.signal.aborted) return
+        l.raw = data
+        this.widen(l)
+      }
       if (packed && patch) {
         const data = await inflate(packed)
         if (l.abort.signal.aborted) return
@@ -628,6 +768,91 @@ export class Splats {
     fx.mask.value = cover
     this.terrain.addPatch(p.id, p.x, p.z, data, patch.cell, patch.n, { tide, up: l.up, whole: all, follow: tide !== undefined })
   }
+  /** Where the patch around the subject of a phone scan lies now. */
+  private square(p: PlaceNode, { n, cell, at }: NonNullable<SplatInfo['around']>) {
+    const { turn, size = 1 } = p.scene?.shift ?? {}
+    const [x, , z] = spun([at[0], 0, at[1]], turn, size)
+    return { size: n * cell * size, at: [x, z] }
+  }
+  /** Lays the ground around the subject of a phone scan, if it is shown that far. */
+  private widen(l: Live) {
+    const { place: p, fx } = l
+    const info = this.info[p.splat!.url]
+    const s = (l.wide = l.raw && shownOf(p, info))
+    fx.wide.value.x = s ? 1 : 0
+    this.terrain.removePatch(p.id)
+    l.rim = l.plot = undefined
+    if (!s) return void (l.land = 0)
+    const { n, around } = { ...info.around!, around: info.around! }
+    const { size, at: [x, z] } = this.square(p, around)
+    const scaled = p.scene?.shift?.size ?? 1
+    const all = this.lying(l, n)
+    const { walk, close, gain, cell } = rimmed(all, around, s, scaled, l.piece.edge)
+    const sink = Math.min(0.12, 0.03 * l.piece.edge)
+    // Its height comes from the ground it shows without a circle chosen by hand, so that such a circle does not move it up or down.
+    const own = p.scene?.clean?.reach !== undefined && shownOf({ ...p, scene: { ...p.scene, clean: undefined } }, info)
+    const whole = own ? rimmed(all, around, own, scaled, l.piece.edge).close : close
+    l.rim = { walk, close, n, cell, x: p.x + x, z: p.z + z, firm: sink + 0.08 }
+    fx.stand(l.foot, true, { size, at: [x, z] })
+    fx.tone.value.fromArray(gain)
+    fx.blur.value.set(...s.blur, s.sky)
+    const [east, south, room] = p.stand?.whole ?? [0, 0, 0]
+    const [a, , b] = spun([east, 0, south], p.scene?.shift?.turn, scaled)
+    const at = this.inside(l, a, 0, b)
+    fx.whole.value.set(at.x, at.y, at.z, room * scaled)
+    fx.field.value.dispose()
+    fx.field.value = survey(p, walk, n, cell, { x, z, cover: close })
+    const cover = new THREE.DataTexture(walk.slice(0, n * n * 4), n, n)
+    cover.magFilter = cover.minFilter = THREE.LinearFilter
+    cover.needsUpdate = true
+    fx.mask.value.dispose()
+    fx.mask.value = cover
+    l.up = p.scene?.shift?.up ?? 0
+    this.terrain.addPatch(p.id, l.rim.x, l.rim.z, walk, cell, n, { up: l.up, whole, closer: close, wide: true, sink })
+    this.terrain.setPatch(p.id, smooth(0, 1, l.land), gradeOf(p.scene))
+  }
+  /** How far the ground of a widened phone scan covers a point, 0 to 1, as it is shown at present. */
+  covers(l: Live, x: number, z: number) {
+    const m = l.rim
+    if (!m) return Math.hypot(x - l.place.x - l.piece.x, z - l.place.z - l.piece.z) < l.piece.edge ? 1 : 0
+    const [i, j] = [Math.floor((x - m.x) / m.cell + m.n / 2), Math.floor((z - m.z) / m.cell + m.n / 2)]
+    return i < 0 || j < 0 || i >= m.n || j >= m.n ? 0 : (l.grown > 0.5 ? m.close : m.walk)[(j * m.n + i) * 4 + 3] / 255
+  }
+  /** Is this the place of a widened scan? Houses leave it also where nobody saw the ground: in its square they would stand before its own.
+   *  And always the subject itself, so that the view of it stays free. */
+  private plotOf(l: Live, s: Shown) {
+    const closer = l.grown > 0.5
+    const { edge } = l.piece
+    if (l.plot?.closer === closer && l.plot.edge === edge) return l.plot.spots
+    const [mx, mz] = [l.place.x + l.piece.x, l.place.z + l.piece.z]
+    const spots: Spots = []
+    const r = closer ? s.far : s.most
+    for (let a = -r; a <= r; a += 2) for (let b = -r; b <= r; b += 2) {
+      const d = Math.hypot(a, b)
+      if (d > r || !(d < edge || d < 0.85 * (closer ? s.close : s.r)(Math.atan2(a, b)) || this.covers(l, mx + a, mz + b) > 0.35)) continue
+      spots.push([mx + a, mz + b, Math.max(0, (d - edge) / Math.max(1.25 * r - edge, 0.1))])
+    }
+    l.plot = { edge, closer, spots }
+    return spots
+  }
+  /** Does this lie within the outline up to which a widened scan is shown? A drawn tree there would stand in one of its houses or before it, also
+   *  where the phone saw no ground. */
+  holds(l: Live, x: number, z: number) {
+    if (!l.wide) return false
+    const [a, b] = [x - l.place.x - l.piece.x, z - l.place.z - l.piece.z]
+    return Math.hypot(a, b) < (l.grown > 0.5 ? l.wide.close : l.wide.r)(Math.atan2(a, b))
+  }
+  /** Metres east, up and south of the place, in splat space. */
+  private inside = ({ foot }: Live, x: number, y: number, z: number) => new THREE.Vector3(x, y, z).sub(foot.offset).divideScalar(foot.scale).applyQuaternion(foot.rotation.clone().invert())
+  /** Where the drawn Dan stands in a widened scan, nothing of it stands. */
+  guest(id: string, x: number, z: number, present: number) {
+    const l = this.live.get(id)
+    if (!l?.wide) return
+    const y = this.terrain.height(x, z) - (this.terrain.baseOf(id) ?? 0) + 0.95
+    const at = this.inside(l, x - l.place.x, y, z - l.place.z)
+    l.fx.sitter.value.set(at.x, at.y, at.z, 0.65)
+    l.fx.present.value = present
+  }
   /** A scan was moved, turned or made larger by hand, or another part of it is to be shown. Its ground follows with relay(). */
   reseat(id: string) {
     this.feet.delete(id)
@@ -645,6 +870,12 @@ export class Splats {
   /** "Show only up to" of a place has changed, or the scan was moved: lay its ground again, without fetching anything. */
   relay(id: string) {
     const l = this.live.get(id)
+    if (l?.raw && !l.foot.metric) {
+      this.widen(l)
+      this.plans = []
+      l.settled = ''
+      return
+    }
     const patch = l && this.info[l.place.splat?.url ?? '']?.patch
     if (!l?.raw || !patch) return
     this.terrain.removePatch(id)
@@ -660,7 +891,7 @@ export class Splats {
   /** The place was given another scan: forget the old one and fetch again. */
   renew(id: string) {
     const l = this.live.get(id)
-    const base = l?.foot.metric ? this.terrain.baseOf(id) : undefined
+    const base = l?.foot.metric || l?.wide ? this.terrain.baseOf(id) : undefined
     if (base !== undefined) this.stood.set(id, base)
     this.feet.delete(id)
     this.plans = []
@@ -708,13 +939,11 @@ export class Splats {
   }
 
   /** v.near: how near the camera is to the scan it is at; v.full: from how far each scan is looked at. */
-  update(dt: number, v: { fx: number; fz: number; dist: number; ox: number; oz: number; speed: number; ground: (x: number, z: number) => number; near: number; full: (p: PlaceNode) => number; eye: THREE.Vector3; /** Half the height of the picture, one metre before the eye. */ tall: number; tint: THREE.Vector3; ahead?: string }) {
+  update(dt: number, v: { fx: number; fz: number; dist: number; ox: number; oz: number; speed: number; ground: (x: number, z: number) => number; near: number; /** How far the surroundings of the phone scan it is at have come. */ open: number; full: (p: PlaceNode) => number; eye: THREE.Vector3; /** Half the height of the picture, one metre before the eye. */ tall: number; tint: THREE.Vector3; ahead?: string }) {
     const { active, failed, mode } = get()
     this.cooldown -= dt
-    // On the walk a room is seen from outside, as the drone saw its house. Whoever looks closer goes in, and the house steps away.
     const here = active ? this.places.find((p) => p.id === active) : undefined
     const house = here && this.houses(here)
-    const inside = mode === 'place' ? house : undefined
     // Closest captures to the point being looked at, with a preference for those already here.
     const near = v.dist > 14000 ? [] : this.places
       .filter((p) => p.splat && !failed[p.id])
@@ -727,6 +956,13 @@ export class Splats {
     const want = new Set<string>()
     if (active) want.add(active)
     if (house) want.add(house.id)
+    // Around the change from a drone scan to the phone scan in it both have to be here, in good time.
+    for (const p of v.dist < 2000 && mode !== 'place' ? this.places : []) {
+      if (!p.splat || failed[p.id] || p.id.startsWith('drone') || Math.hypot(p.x - v.fx, p.z - v.fz) > 400 || !wayOf(p.scene)) continue
+      const home = this.houses(p)
+      if (home && !failed[home.id] && handed(v.full(p), v.full(home), 0.6 * v.dist, 0.6 * beyond(p, v.fx, v.fz)) > 0) want.add(p.id).add(home.id)
+    }
+    const must = new Set(want)
     // Once the picture stands, the next one along the way is fetched.
     if (v.ahead && !failed[v.ahead]) want.add(v.ahead)
     for (const id of near) if (want.size < MAX_PREVIEWS + (active ? 1 : 0)) want.add(id)
@@ -735,13 +971,31 @@ export class Splats {
       if (this.live.has(id) || failed[id]) continue
       const p = this.places.find((q) => q.id === id)
       if (!p?.splat) continue
-      if (id !== active && id !== house?.id && (v.speed > 6000 || this.cooldown > 0 || this.live.size >= MAX_LIVE)) continue
+      if (!must.has(id) && (v.speed > 6000 || this.cooldown > 0 || this.live.size >= MAX_LIVE)) continue
       if (this.live.size >= MAX_LIVE) {
         const victim = [...this.live.values()].find((l) => !want.has(l.place.id))
         if (victim) this.drop(victim)
       }
       this.cooldown = 0.35
       void this.load(p)
+    }
+
+    // Where a phone scan stands in a drone scan only one of them is drawn, see handed(). It waits until the other one is here.
+    const share = new Map<string, number>()
+    const inside = (l: Live) => 1 - smooth(Math.log(1.18), Math.log(1.65), Math.log(Math.hypot(v.dist, 1.5 * beyond(l.place, v.fx, v.fz)) / v.full(l.place)))
+    const gone = new Map<string, number>()
+    for (const l of this.live.values()) {
+      const { place: p } = l
+      const home = this.houses(p)
+      const to = mode !== 'place' ? 0 : active === p.id ? 1 : home && active === home.id ? -1 : 0
+      l.mine = REDUCED_MOTION ? to : l.mine + Math.max(-dt / 0.9, Math.min(dt / 0.9, to - l.mine))
+      if (!home) continue
+      // A room without a path of its own is only seen by whoever looks closer.
+      const far = wayOf(p.scene) ? handed(v.full(p), v.full(home), v.dist, beyond(p, v.fx, v.fz)) : 0
+      const far_ = l.shut ? Math.min(far, inside(l)) : far
+      const k = l.mine > 0 ? far_ + (1 - far_) * smooth(0, 1, l.mine) : far_ * (1 - smooth(0, 1, -l.mine))
+      share.set(p.id, k)
+      gone.set(home.id, Math.max(gone.get(home.id) ?? 0, k * smooth(0, 1, l.form)))
     }
 
     let slot = 0
@@ -771,8 +1025,7 @@ export class Splats {
         if (most > had) pager?.driveFetchers()
       }
       l.idle = wanted ? 0 : l.idle + dt
-      const aloof = l.place === inside || (!(mode === 'place' && l.place === here) && !!this.houses(l.place))
-      const target = l.ready && wanted && !aloof ? 1 : 0
+      const target = l.ready && wanted ? 1 : 0
       const { seconds, style } = l.place.scene?.come ?? {}
       const rate = target > l.form ? 1 / 2.4 : 1 / 1.6
       l.fx.move.value = REDUCED_MOTION || style === 'fade' ? 0 : 1
@@ -791,13 +1044,26 @@ export class Splats {
       const aside = Math.hypot(x - v.fx, z - v.fz)
       const isActive = active === l.place.id
       let up = risen(v.full(l.place), v.dist, aside)
+      if (l.shut && mode !== 'place') up = Math.min(up, inside(l))
       if (walk.on) up = coming(scene, walk.s - l.place.s) ?? up
       const rise = REDUCED_MOTION ? 1 : 1 + (up - 1) * smooth(0, 1, l.held)
-      let t = Math.min(l.form, rise)
+      let t = Math.min(l.form, rise, share.get(l.place.id) ?? 1, 1 - (gone.get(l.place.id) ?? 0))
       // However fast somebody walks, it takes the time it was given.
       if (seconds && !REDUCED_MOTION) t = l.slow = t > l.slow ? Math.min(t, l.slow + dt / seconds) : Math.max(t, l.slow - dt / seconds)
       else l.slow = t
-      if (metric) {
+      const { wide } = l
+      l.grown = Math.min(1, Math.max(0, l.grown + (wide && isActive && mode === 'place' ? dt : -dt) / 1.2))
+      // For whoever looks closer the land follows the ground of the scan further out.
+      if (wide) this.terrain.open(l.place.id, l.grown > 0.5)
+      // Only the scan one stands at is shown with its surroundings: those of its neighbours would stand in the picture.
+      const want_ = wide && isActive ? v.open : 0
+      l.open = REDUCED_MOTION ? want_ : l.open + Math.min(dt / 0.5, Math.max(-dt / 0.5, want_ - l.open))
+      if (wide) {
+        const to = disc(wide, l.piece.edge, l.open, l.grown > 0.5)
+        l.fx.grow.value = to / l.piece.edge
+        this.terrain.spread(l.place.id, l.place.x + l.piece.x, l.place.z + l.piece.z, to)
+      }
+      if (metric || wide) {
         // The ground comes first and goes last, at its own pace: every change of it re-lays the path.
         l.land = Math.min(1, Math.max(0, l.land + (t > 0.01 ? dt / 1.1 : -dt / 0.9)))
         this.terrain.setPatch(l.place.id, smooth(0, 1, l.land), look)
@@ -805,7 +1071,7 @@ export class Splats {
       l.ground.fromArray(graded(l.foot.color.toArray(), look))
       const R = l.foot.radius
       const mid = metric ? { x, z } : { x: x + l.piece.x, z: z + l.piece.z }
-      const h = metric ? (this.terrain.baseOf(l.place.id) ?? this.terrain.survey(x, z)) + this.raise(l) : v.ground(mid.x, mid.z) + (scene?.shift?.up ?? 0)
+      const h = metric || wide ? (this.terrain.baseOf(l.place.id) ?? this.terrain.survey(x, z)) + this.raise(l) : v.ground(mid.x, mid.z) + (scene?.shift?.up ?? 0)
       l.group.position.set(x - v.ox, h * U.uExag.value, z - v.oz)
       // A streamed scan stays in the scene while nothing of it shows: only then are its blocks fetched.
       l.group.visible = t > 0 || !!l.mesh?.paged
@@ -813,10 +1079,12 @@ export class Splats {
       // On phones the scan you are at gets most of the points.
       if (l.mesh) l.mesh.lodScale = PHONE && active && !isActive ? 0.3 : 1
       const close = isActive ? v.near : 0
-      const { top, floor, front } = gaps(l.place)
-      l.fx.top.value = top
+      const { top, floor, front, sift } = gaps(l.place)
+      l.fx.top.value = wide ? wide.over : top
       l.fx.floor.value = floor
+      l.fx.sift.value = sift
       l.fx.nearCut.value = this.front ? (front / l.foot.scale) * close : 0
+      if (wide) l.fx.wide.value.set(l.fx.wide.value.x, smooth(0, 1, l.grown), wide.low + (wide.top - wide.low) * smooth(0, 1, l.grown), this.front ? wide.aside * smooth(0, 0.6, close) : 0)
       if (isActive && scene?.setting === 'indoor') U.uGround.value.copy(l.ground).multiplyScalar(0.82)
       // Beside a scan the light of its photograph falls on the land as well.
       const met = close * smooth(0.1, 0.7, t)
@@ -832,12 +1100,14 @@ export class Splats {
       l.fx.t.value = t
       // "Show only up to" of a place. A scan with a patch of ground ends where that does, see trimmed().
       const reach = scene?.clean?.reach
-      l.fx.crop.value = metric ? (reach && !l.raw ? reach / R : 1e4) : reach ? Math.min(1, reach / R) : 1
+      l.fx.crop.value = metric ? (reach && !l.raw ? reach / R : 1e4) : wide ? 1 : reach ? Math.min(1, reach / R) : 1
       l.fx.look.value.set(...look)
       l.fx.bulk.value.set(...largest(scene)).divideScalar(scene?.clean?.largest ? l.foot.scale : 1)
       l.fx.wash.value = scene?.clean?.haze ?? 0
-      const soft = this.fog && scene?.setting !== 'indoor' ? (scene?.look?.haze ?? 0) * l.form * (1 - smooth(700, 2600, aside)) * (1 - smooth(5000, 14000, v.dist)) : 0
-      if (soft > murk.x) scene?.look?.sight ? murk.set(soft, 0.27 * scene.look.sight, 0.73 * scene.look.sight) : murk.set(soft, 0.75 * Math.max(v.dist, 20), 2 * Math.max(v.dist, 20))
+      const soft = this.fog && scene?.setting !== 'indoor' ? fogOf(scene) * l.form * (1 - smooth(700, 2600, aside)) * (1 - smooth(5000, 14000, v.dist)) : 0
+      // It lies where it lay as the walk came by, also for whoever steps closer.
+      const deep = Math.max(v.dist, v.full(l.place), 20)
+      if (soft > murk.x) scene?.look?.sight ? murk.set(soft, 0.27 * scene.look.sight, 0.73 * scene.look.sight) : murk.set(soft, 0.75 * deep, 2 * deep)
       l.fx.tint.value.copy(v.tint).lerp(WHITE, 0.8 * close * beside.dawn)
       // Slope of the land across the footprint, turned into splat space: a small capture leans with the hillside.
       const g = l.fx.slope.value.set(0, 0, 0)
@@ -856,19 +1126,29 @@ export class Splats {
         l.group.updateWorldMatrix(true, true)
         l.mesh.worldToLocal(l.fx.eye.value.copy(v.eye))
       } else l.fx.eye.value.set(0, 0, 1e6)
+      // A drone scan has nothing but blurs for whoever stands at a phone scan next to it, and what it has of that spot the phone saw better.
+      // Not for a room: there the drone scan is the building itself (see above).
+      const guest = metric && !isActive && l.mesh && active ? this.live.get(active) : undefined
+      if (guest && !guest.foot.metric && guest.place.scene?.setting !== 'indoor' && v.near > 0) {
+        l.group.updateWorldMatrix(true, true)
+        const g = l.fx.gap.value
+        const at = l.mesh!.worldToLocal(new THREE.Vector3(guest.place.x + guest.piece.x - v.ox, l.group.position.y, guest.place.z + guest.piece.z - v.oz))
+        g.set(at.x, at.y, at.z, smooth(0, 0.8, v.near) * Math.max(1.3 * Math.min(v.dist, 2 * v.full(guest.place)), (guest.wide?.mean ?? 0) * guest.open))
+      } else l.fx.gap.value.w = 0
       const e = l.fx.eye.value
       const land = l.fx.land.value
-      const state = t <= 0 ? 'hidden' : `${l.fx.tint.value.x.toFixed(2)},${l.fx.tint.value.z.toFixed(2)}|${land.x.toFixed(2)},${land.y.toFixed(2)}|${g.x.toFixed(3)},${g.z.toFixed(3)}|${t.toFixed(4)}|${l.fx.flow.value.x.toFixed(2)},${l.fx.flow.value.y.toFixed(3)},${l.fx.flow.value.z.toFixed(2)}|${close.toFixed(2)}|${l.fx.mist.value.toFixed(2)}|${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)}|${look}|${l.fx.crop.value.toFixed(3)}|${l.fx.bulk.value.y.toFixed(3)}|${l.fx.wash.value}|${l.fx.present.value.toFixed(2)}|${l.fx.nearCut.value.toFixed(2)}|${l.fx.move.value}`
+      const state = t <= 0 ? 'hidden' : `${l.fx.tint.value.x.toFixed(2)},${l.fx.tint.value.z.toFixed(2)}|${land.x.toFixed(2)},${land.y.toFixed(2)}|${g.x.toFixed(3)},${g.z.toFixed(3)}|${t.toFixed(4)}|${l.fx.flow.value.x.toFixed(2)},${l.fx.flow.value.y.toFixed(3)},${l.fx.flow.value.z.toFixed(2)}|${close.toFixed(2)}|${l.fx.mist.value.toFixed(2)}|${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)}|${look}|${l.fx.crop.value.toFixed(3)}|${l.fx.bulk.value.y.toFixed(3)}|${l.fx.wash.value}|${l.fx.present.value.toFixed(2)}|${l.fx.nearCut.value.toFixed(2)}|${l.fx.move.value}${wide ? `|${l.fx.wide.value.toArray().map((v) => v.toFixed(2))}|${l.fx.grow.value.toFixed(3)}` : `|${l.fx.gap.value.w.toFixed(2)}`}`
       if (l.mesh && state !== l.settled) {
         l.settled = state
         l.mesh.updateVersion()
       }
       if (this.clear && room < PLACE_SLOTS) this.plan(l, room)
       // Houses make room for the ground of the scan itself, and for nothing more.
-      if (!metric) this.grounds.push({ x: mid.x, z: mid.z, r: R, on: +(t > 0.1) })
+      if (!metric) this.grounds.push(wide ? { x: mid.x, z: mid.z, r: 0, on: +(t > 0.1), spots: l.rim && this.plotOf(l, wide), open: l.open } : { x: mid.x, z: mid.z, r: R, on: +(t > 0.1) })
       if (this.clear && room < PLACE_SLOTS) this.clear[room++].set(mid.x - v.ox, mid.z - v.oz, metric ? R * 1.25 : R, smooth(0.05, 0.45, t))
       if (slot < PLACE_SLOTS && !metric) {
-        U.uPlace.value[slot].set(mid.x - v.ox, mid.z - v.oz, R, smooth(0, 0.3, t))
+        // Two more: this one lends the land its ground by a patch, and only the line of the path has to know of it.
+        U.uPlace.value[slot].set(mid.x - v.ox, mid.z - v.oz, wide ? R + (Math.max(R, wide.mean * 0.9) - R) * l.open : R, smooth(0, 0.3, t) + (wide ? 2 : 0))
         U.uPlaceColor.value[slot].copy(l.ground)
         slot++
       }
@@ -937,7 +1217,7 @@ export class Splats {
   /** A room on the walk counts as standing when its house does. */
   formOf = (id: string) => {
     const l = this.live.get(id)
-    const house = l && get().mode !== 'place' ? this.houses(l.place) : undefined
+    const house = l && get().mode !== 'place' && !wayOf(l.place.scene) ? this.houses(l.place) : undefined
     return (house ? this.live.get(house.id) : l)?.form ?? 0
   }
   /** What was chosen for its height and is not in its ground yet: that is laid again only when nobody drags. */
@@ -945,8 +1225,8 @@ export class Splats {
   /** Ground height under a place, which a capture stands on. */
   base = (p: PlaceNode) => {
     const up = p.scene?.shift?.up ?? 0
-    if (this.foot(p).metric) {
-      const l = this.live.get(p.id)
+    const l = this.live.get(p.id)
+    if (this.foot(p).metric || l?.wide || this.stood.has(p.id)) {
       const own = this.terrain.baseOf(p.id)
       return own !== undefined ? own + (l ? this.raise(l) : 0) : this.stood.get(p.id) ?? this.terrain.height(p.x, p.z) + up
     }

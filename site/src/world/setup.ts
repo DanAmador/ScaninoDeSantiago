@@ -1,9 +1,16 @@
 import type { Vec3 } from '../journey'
+import { type Me, type Sphere, type Track, looks, points, trackOf } from './five'
+import { spun } from './shift'
 import type { Water } from './water/settings'
 
 /** How a place is shown: places[].scene in journey.json, chosen in the studio. A missing value means the usual picture.
  *  Points are metres east, up and south of the place, like view.focus. Angles are radians, except fov. */
 export interface Setup {
+  /** The simple parts, see five.ts. What is shown and what free exploring stays around; where Dan was; fog, 0 to 1. The fourth is
+   *  `path` below, the fifth `water`. They win over the older settings that say the same. */
+  sphere?: Sphere
+  me?: Me
+  fog?: number
   /** The scan against the map, on top of what was measured: metres east, south and up, radians round its middle (as azimuth
    *  counts), and for phone scans a factor of size. See shift.ts. */
   shift?: { east?: number; south?: number; up?: number; turn?: number; size?: number }
@@ -42,9 +49,9 @@ export interface Setup {
     vignette?: number
   }
   clean?: {
-    /** Metres from the middle beyond which nothing of the scan is shown. */
+    /** Metres from the middle beyond which nothing of the scan is shown. For a phone scan it takes the place of stand.wide, see wide.ts. */
     reach?: number
-    /** The middle of that circle, metres east and south of the place, and how soft its edge is: share of its radius. Drone scans only. */
+    /** The middle of that circle, metres east and south of the place, and how soft its edge is: share of its radius. The middle for drone scans only. */
     middle?: [number, number]
     soft?: number
     haze?: number
@@ -63,7 +70,10 @@ export interface Setup {
     /** near, far, in metres */
     distance?: [number, number]
   }
-  path?: { seconds: number; loop?: 'none' | 'repeat' | 'pingpong'; keys: Key[] }
+  /** The way of the camera along the scan while scrolling: from `in` past up to three points to `out`, looking at one point, or at one
+   *  for each. seconds: how long the walk takes for it by itself, or metres: of scrolling. Without both, as long as the way is.
+   *  Older ones have `keys` instead and count with move: 'path'; they are scrolled along in the same way. See track.ts. */
+  path?: Partial<Track> & { loop?: 'none' | 'repeat' | 'pingpong'; keys?: Key[] }
   /** Water drawn anew over what the scan holds of it. An empty list: none, whatever data/water.json says. */
   water?: Water[]
   /** Kept, not drawn yet. */
@@ -135,5 +145,22 @@ export function coming(s: Setup | undefined, ds: number) {
   return Math.min(1, Math.max(0, (out - Math.abs(ds)) / Math.max(out - full, 1)))
 }
 
-/** The camera path, if this place is shown along one. */
-export const pathOf = (s?: Setup) => (s?.move === 'path' && s.path && s.path.keys.length > 1 ? s.path : undefined)
+/** The older kind of camera path, given as views. */
+export const pathOf = (s?: Setup) => (s?.move === 'path' && s.path?.keys && s.path.keys.length > 1 ? { seconds: 12, ...s.path, keys: s.path.keys } : undefined)
+const point = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
+/** The sphere of this place as it lies now, turned and made larger with it. It cuts nothing by itself: what is shown of a scan ends
+ *  where `clean` or its own measures say, and whoever writes down a sphere that Dan chose puts it there as well (parts.py, five.ts). */
+export function roundOf(s?: Setup) {
+  const q = s?.sphere
+  return q && point(q.c) && q.r > 0 ? { c: moved(q.c, s), r: q.r * (s!.shift?.size ?? 1) } : undefined
+}
+/** The parts are written down as the scan was measured, before somebody turned it or made it larger by hand. */
+const moved = (v: Vec3, s?: Setup) => (s?.shift?.turn || s?.shift?.size ? spun(v, s.shift.turn, s.shift.size) : v)
+/** The way of the camera along this place as it lies now: chosen as a path, or in one of the older ways. */
+export function wayOf(s?: Setup): { eyes: Vec3[]; looks?: Vec3[]; seconds?: number; metres?: number } | undefined {
+  const t = trackOf(s)
+  if (!t || !points(t).every(point)) return
+  const to = t.look && looks(t, t.in)
+  return { eyes: points(t).map((v) => moved(v, s)), looks: to?.every(point) ? to.map((v) => moved(v, s)) : undefined, seconds: t.seconds, metres: t.metres }
+}
+export { fogOf } from './five'

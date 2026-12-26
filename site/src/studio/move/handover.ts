@@ -42,7 +42,6 @@ export function take(sure = false) {
     f.t = 1
     f.done = undefined
   }
-  rig['run'] = undefined
   body.set(s)
   tell({ camera: 'free', guest: false })
   return true
@@ -63,7 +62,7 @@ export function visitor(eye: THREE.Vector3) {
   const dist = Math.max(0.1, v.length())
   let az = Math.atan2(v.x, v.z)
   if (most && most[1] < Math.PI) az = most[0] + THREE.MathUtils.clamp(Math.atan2(Math.sin(az - most[0]), Math.cos(az - most[0])), -most[1], most[1])
-  rig['flight'] = rig['run'] = rig['step'] = undefined
+  rig['flight'] = undefined
   rig.pose = {
     ...a,
     az,

@@ -73,12 +73,21 @@ function around(az: number, pitch: number, near = 1): Stand {
   return { at: mid.clone().addScaledVector(back(az, pitch), dist), az, pitch, dist }
 }
 /** A ball in the picture, from the side one is on. For handles that lie outside of the scan. */
+/** The part of the picture that no panel covers (on phones one lies over the lower half): how much of it, and where its middle is, -1 to 1. */
+export function clear() {
+  const g = site.gl!.domElement.getBoundingClientRect()
+  const [top, end] = matchMedia('(max-width: 800px)').matches ? [70, Math.min(g.bottom, innerHeight * 0.55 - 62) - g.top] : [0, g.height]
+  return { free: (end - top) / g.height, up: 1 - (top + end) / g.height }
+}
 export const frameBall = (at: THREE.Vector3, r: number) => jump(() => {
   const { cam } = site
-  const half = Math.atan(Math.tan(THREE.MathUtils.degToRad(cam!.fov / 2)) * Math.min(1, cam!.aspect))
-  const dist = (r * 1.12) / Math.sin(half)
+  const { free, up } = clear()
+  const t = Math.tan(THREE.MathUtils.degToRad(cam!.fov / 2))
+  const dist = (r * 1.12) / Math.sin(Math.atan(t * Math.min(free, cam!.aspect)))
   const pitch = Math.min(1.1, Math.max(0.45, body.pitch))
-  return { at: at.clone().addScaledVector(back(body.az, pitch), dist), az: body.az, pitch, dist }
+  const b = back(body.az, pitch)
+  const over = new THREE.Vector3(-Math.sin(body.az) * Math.sin(pitch), Math.cos(pitch), -Math.cos(body.az) * Math.sin(pitch))
+  return { at: at.clone().addScaledVector(b, dist).addScaledVector(over, -up * t * dist), az: body.az, pitch, dist }
 })
 /** All of it, from the side one is on. */
 export const whole = () => jump(() => around(body.az, Math.min(1.1, Math.max(0.55, body.pitch))))

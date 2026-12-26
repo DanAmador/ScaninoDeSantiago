@@ -3,7 +3,8 @@ import { DATA_BASE, PHONE } from '../config'
 import { GLSL, PLACE_SLOTS, U } from './shared'
 import { ask, file, final, later, patient } from '../net'
 import { inflate } from './inflate'
-import { SAMPLE, type Terrain } from './terrain'
+import type { Spots } from './splats'
+import { type Box, SAMPLE, type Terrain } from './terrain'
 import { get } from '../store'
 import { smooth } from './way'
 
@@ -22,10 +23,41 @@ interface Block {
   state: 'empty' | 'loading' | 'ready' | 'none'
   mesh?: THREE.Mesh
   shade?: THREE.Mesh
+  stands?: Stand[]
 }
 
 /** The middle of a house on the map. */
-interface House { x: number; z: number; /** A large church: a scan on its ground cuts out a piece of it and leaves the rest. */ stays: boolean }
+interface House { x: number; z: number; /** Metres that it was moved up since it was built, because the land under it changed. */ up?: number; /** A large church: a scan on its ground cuts out a piece of it and leaves the rest. */ stays: boolean }
+
+/** All that stands on one outline: where its corners are in the tables, so that it can follow the land. */
+interface Stand {
+  outline: [number, number][]
+  /** The corners of its further parts, which stand on the same floor. Its walls go down to the lowest of all. */
+  parts: [number, number][]
+  eaves: number
+  house?: House
+  box: [number, number, number, number]
+  /** First and last corner in the mesh and in its shade. */
+  from: number
+  to: number
+  shade: [number, number]
+  /** Height it stands on, and where its walls end below that. */
+  ground: number
+  deep: number
+}
+/** On a slope a house stands a little above its lowest corner, or its uphill side would drown. */
+function seatOf({ outline, parts, eaves }: Pick<Stand, 'outline' | 'parts' | 'eaves'>, height: (p: [number, number]) => number) {
+  let [low, high, sum] = [Infinity, 0, 0]
+  for (const p of outline) {
+    const y = height(p)
+    low = Math.min(low, y)
+    high = Math.max(high, y)
+    sum += y / outline.length
+  }
+  const ground = Math.round(Math.max(0, low + (sum - low) * 0.5, Math.min(high, high + 2.4 - eaves)) * 8) / 8
+  for (const p of parts) low = Math.min(low, height(p))
+  return { ground, deep: low - ground - 2.5 }
+}
 
 /** What a surface is made of, sent along with its direction. */
 const WALL = 0
@@ -35,7 +67,7 @@ const TRIM = 3
 /** Width in metres of the shade that a building lays on the ground around it. */
 const SHADE = 3.2
 /** Houses that can step aside at once. */
-const ASIDE = 24
+const ASIDE = 48
 
 const grow = /* glsl */ `
 ${GLSL}
@@ -236,11 +268,12 @@ void main() { makeWay(); gl_FragColor = vec4(0.085, 0.075, 0.080, 0.62 * vEdge *
 // The same triangles as the terrain, laid over it once more to darken what the houses keep from the sun.
 const landVert = /* glsl */ `
 ${GLSL}
-attribute float aH;
+attribute float aH, aL;
+uniform float uSea;
 varying vec3 vWorld;
 void main() {
   vec4 w = modelMatrix * vec4(position.x, 0.0, position.z, 1.0);
-  w.y = aH * uExag;
+  w.y = max(aH + aL * uSea, 0.0) * uExag;
   vWorld = w.xyz;
   gl_Position = projectionMatrix * viewMatrix * w;
 }`
@@ -300,7 +333,7 @@ export class Towns {
   private shadeMat = new THREE.ShaderMaterial({ vertexShader: shadeVert, fragmentShader: shadeFrag, uniforms: { ...U, uClear: this.clear, ...this.aside, uEye: this.cast.uEye }, defines: { PAD: '1024.0', ASIDE }, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })
   private depthMat = new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: depthFrag, uniforms: { ...U, uClear: this.clear, ...this.aside, uEye: this.cast.uEye }, defines: { PAD: '1024.0', ASIDE }, side: THREE.DoubleSide })
   private landMat = new THREE.ShaderMaterial({
-    vertexShader: landVert, fragmentShader: landFrag, uniforms: { ...U, ...this.cast }, transparent: true, depthWrite: false,
+    vertexShader: landVert, fragmentShader: landFrag, uniforms: { ...U, ...this.cast, uSea: { value: 1 } }, transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
     blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
   })
@@ -315,6 +348,8 @@ export class Towns {
   private taken = new Map<number, number>()
   /** Which house that is: its middle, as the shader knows it, and its number. */
   private owner = new Map<number, House>()
+  /** All houses that reach into a cell, with the height of each: in a row of houses the tallest is not the only one in the way. */
+  private crowd = new Map<number, Map<House, number>>()
   private gone = new Map<House, { want: number; now: number }>()
   /** Goes up whenever more houses are known. */
   version = 0
@@ -325,22 +360,75 @@ export class Towns {
     const top = this.taken.get(this.spot(x, z))
     if (top === undefined) return -1e4
     const { ox, oz } = this.focus
-    if ((this.gone.get(this.owner.get(this.spot(x, z))!)?.now ?? 0) > 0.5) return -1e4
-    return this.clear.value.some((c) => c.w > 0.5 && Math.hypot(x - ox - c.x, z - oz - c.y) < c.z) ? -1e4 : top
+    const house = this.owner.get(this.spot(x, z))!
+    if ((this.gone.get(house)?.now ?? 0) > 0.5) return -1e4
+    return this.clear.value.some((c) => c.w > 0.5 && Math.hypot(x - ox - c.x, z - oz - c.y) < c.z) ? -1e4 : top + (house?.up ?? 0)
+  }
+  /** The same as it was built, for what must not depend on the moment. */
+  top = (x: number, z: number) => this.taken.get(this.spot(x, z)) ?? -1e4
+  /** The land has changed: what stands there goes with it, and so do the shadows. */
+  reseat(where: Box[]) {
+    const size = this.meta?.block
+    if (!size) return
+    for (const b of this.blocks) {
+      if (!b.mesh || !b.stands) continue
+      const [X, Z] = [b.bx * size, b.bz * size]
+      const near = where.filter((w) => w[0] < X + size + 200 && w[2] > X - 200 && w[1] < Z + size + 200 && w[3] > Z - 200)
+      if (!near.length) continue
+      const pos = b.mesh.geometry.getAttribute('position') as THREE.BufferAttribute
+      const seat = b.mesh.geometry.getAttribute('aSeat') as THREE.BufferAttribute
+      const under = b.shade?.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
+      const height = this.heightIn(X, Z)
+      for (const s of b.stands) {
+        if (!near.some((w) => s.box[0] < w[2] - X && s.box[2] > w[0] - X && s.box[1] < w[3] - Z && s.box[3] > w[1] - Z)) continue
+        if (under && s.shade[1] > s.shade[0]) {
+          for (let k = s.shade[0]; k < s.shade[1]; k++) under.setY(k, height([under.getX(k), under.getZ(k)]))
+          under.addUpdateRange(s.shade[0] * 3, (s.shade[1] - s.shade[0]) * 3)
+          under.needsUpdate = true
+        }
+        const { ground, deep } = seatOf(s, height)
+        const by = ground - s.ground
+        if (!by && Math.abs(deep - s.deep) < 0.01) continue
+        for (let k = s.from; k < s.to; k++) {
+          seat.setZ(k, seat.getZ(k) + by * 8)
+          if (pos.getY(k) < -2) pos.setY(k, deep)
+        }
+        seat.addUpdateRange(s.from * 4, (s.to - s.from) * 4)
+        pos.addUpdateRange(s.from * 3, (s.to - s.from) * 3)
+        seat.needsUpdate = pos.needsUpdate = true
+        if (s.house) s.house.up = (s.house.up ?? 0) + by
+        s.ground = ground
+        s.deep = deep
+        this.moved++
+      }
+    }
+  }
+  /** Counts what was moved, so that the shadows are drawn again. */
+  private moved = 0
+  /** Height of the land for points of a block, as it is drawn at this moment. Beyond its edge the next block may still be coming in: reseat() follows. */
+  private heightIn(X: number, Z: number) {
+    return ([x, z]: P2) => this.terrain.height(X + x, Z + z)
   }
   /** Some houses are needed out of the way: those on the ground of a phone scan, and those between the eye and what it looks at. */
-  part(grounds: { x: number; z: number; r: number; on: number }[], eye?: THREE.Vector3Like, at?: THREE.Vector3Like, wide = 0) {
+  part(grounds: { x: number; z: number; r: number; on: number; spots?: Spots; open?: number }[], eye?: THREE.Vector3Like, at?: THREE.Vector3Like, wide = 0) {
     for (const g of this.gone.values()) g.want = 0
-    const ask = (x: number, z: number, y: number, on: number, hidden = false) => {
-      const key = this.spot(x, z)
-      if ((this.taken.get(key) ?? -1e4) < y) return
-      const h = this.owner.get(key)
-      if (!h || (h.stays && !hidden)) return
+    const give = (h: House, on: number) => {
       const g = this.gone.get(h)
       if (g) g.want = Math.max(g.want, on)
       else if (this.gone.size < ASIDE) this.gone.set(h, { want: on, now: 0 })
     }
-    for (const { x, z, r, on } of grounds) if (on > 0) for (let a = -r; a <= r; a += 2) for (let b = -r; b <= r; b += 2) if (a * a + b * b <= r * r) ask(x + a, z + b, -1e3, on)
+    const ask = (x: number, z: number, y: number, on: number, hidden = false) => {
+      for (const [h, top] of this.crowd.get(this.spot(x, z)) ?? []) {
+        if (top + (h.up ?? 0) < y || (h.stays && !hidden)) continue
+        give(h, on)
+      }
+    }
+    for (const { x, z, r, on, spots, open = 0 } of grounds) {
+      if (on <= 0) continue
+      if (spots) {
+        for (const [h, from] of this.standing(spots)) if (from <= open && !h.stays) give(h, on)
+      } else for (let a = -r; a <= r; a += 2) for (let b = -r; b <= r; b += 2) if (a * a + b * b <= r * r) ask(x + a, z + b, -1e3, on)
+    }
     if (eye && at) {
       const [dx, dz] = [at.x - eye.x, at.z - eye.z]
       const l = Math.hypot(dx, dz) || 1
@@ -352,6 +440,16 @@ export class Towns {
         ask(eye.x + dx * t - (dz / l) * off, eye.z + dz * t + (dx / l) * off, eye.y + (at.y - eye.y) * t - 0.5, 1, true)
       }
     }
+  }
+  /** The houses on the ground of a scan, and how far it has to open to reach each. Worked out once, until more houses are known. */
+  private known = new WeakMap<Spots, { version: number; all: Map<House, number> }>()
+  private standing(spots: Spots) {
+    const old = this.known.get(spots)
+    if (old?.version === this.version) return old.all
+    const all = new Map<House, number>()
+    for (const [x, z, from] of spots) for (const h of this.crowd.get(this.spot(x, z))?.keys() ?? []) all.set(h, Math.min(all.get(h) ?? 2, from))
+    this.known.set(spots, { version: this.version, all })
+    return all
   }
   private step(dt: number) {
     const { uAside, uAsides } = this.aside
@@ -373,6 +471,9 @@ export class Towns {
       for (let a = 0; a <= n; a++) for (let b = 0; b <= deep; b++) {
         const [x, z] = [0, 1].map((k) => mid[k] + (p[k] + ((q[k] - p[k]) * a) / n - mid[k]) * (b / deep))
         const at = this.spot(X + x, Z + z)
+        const all = this.crowd.get(at)
+        if (all) all.set(house, Math.max(all.get(house) ?? -1e4, top))
+        else this.crowd.set(at, new Map([[house, top]]))
         if (top >= (this.taken.get(at) ?? 0)) {
           this.taken.set(at, top)
           this.owner.set(at, house)
@@ -423,7 +524,7 @@ export class Towns {
     cast.w = 0.94 * up * (1 - THREE.MathUtils.smoothstep(dist, 3400, 4600))
     if (cast.w <= 0.01) return
     const [fx, fz, R] = this.reach()
-    const key = [fx, fz, R, ox, oz, U.uExag.value.toFixed(3), sun.x.toFixed(3), sun.y.toFixed(3), sun.z.toFixed(3), this.blocks.reduce((n, b) => n + (b.mesh?.scale.y ?? 0), 0),
+    const key = [fx, fz, R, ox, oz, this.moved, U.uExag.value.toFixed(3), sun.x.toFixed(3), sun.y.toFixed(3), sun.z.toFixed(3), this.blocks.reduce((n, b) => n + (b.mesh?.scale.y ?? 0), 0),
       ...this.aside.uAside.value.slice(0, this.aside.uAsides.value).map((v) => `${v.x.toFixed(0)} ${v.z.toFixed(1)}`), ...this.clear.value.map((c) => (c.w > 0 ? `${c.w.toFixed(2)} ${c.z.toFixed(0)}` : ''))].join()
     // On the walk the sun moves all the time; eight new pictures a second are plenty.
     const now = performance.now()
@@ -558,7 +659,7 @@ export class Towns {
     for (const b of this.blocks) {
       const d = from(b, fx, fz)
       const e = landing ? from(b, next_!.x, next_!.z) : Infinity
-      if (b.state === 'empty' && (d < reach || e < landing) && Math.min(d, e) < best && this.terrain.settled(b.bx, b.bz)) {
+      if (b.state === 'empty' && (d < reach || e < landing) && Math.min(d, e) < best && this.terrain.firm(b.bx, b.bz)) {
         best = Math.min(d, e)
         next = b
       }
@@ -569,7 +670,7 @@ export class Towns {
             this.group.remove(q)
             q.geometry.dispose()
           }
-          b.mesh = b.shade = undefined
+          b.mesh = b.shade = b.stands = undefined
           b.state = 'empty'
         } else {
           b.mesh.position.set(b.bx * m.block - ox, 0, b.bz * m.block - oz)
@@ -620,8 +721,9 @@ export class Towns {
     const X = b.bx * m.block
     const Z = b.bz * m.block
     const near = this.keep.some((k) => Math.abs(X + m.block / 2 - k.x) < k.half + m.block / 2 && Math.abs(Z + m.block / 2 - k.z) < k.half + m.block / 2)
-    const inBlock = (a: number) => Math.min(m.block - 1, Math.max(1, a))
-    const survey = (p: P2) => this.terrain.survey(X + inBlock(p[0]), Z + inBlock(p[1]))
+    const survey = this.heightIn(X, Z)
+    const stands: Stand[] = []
+    let stand: Stand | undefined
     let top = 0
     let o = 4
     // Seat of the building in hand; its further parts share it.
@@ -674,25 +776,20 @@ export class Towns {
       if (outer.length < 3) continue
       const mid = outer.reduce((s, p) => [s[0] + p[0] / outer.length, s[1] + p[1] / outer.length] as P2, [0, 0] as P2)
       if (!(flags & 2)) {
-        let low = Infinity
-        let high = 0
-        let sum = 0
-        for (const p of outer) {
-          const y = survey(p)
-          low = Math.min(low, y)
-          high = Math.max(high, y)
-          sum += y / outer.length
-        }
-        // On a slope a house stands a little above its lowest corner, or its uphill side would drown.
-        const ground = Math.max(low + (sum - low) * 0.5, Math.min(high, high + 2.4 - eaves))
-        deep = low - ground - 2.5
-        at = [(mid[0] + m.pad) * 8, (mid[1] + m.pad) * 8, Math.max(0, ground) * 8].map(Math.round)
+        const its = seatOf({ outline: outer, parts: [], eaves }, survey)
+        const { ground } = its
+        deep = its.deep
+        const [xs, zs] = [0, 1].map((k) => outer.map((p) => p[k]))
+        stand = { outline: outer, parts: [], eaves, box: [Math.min(...xs) - SHADE, Math.min(...zs) - SHADE, Math.max(...xs) + SHADE, Math.max(...zs) + SHADE], from: pos.n / 3, to: 0, shade: [sPos.n / 3, 0], ...its }
+        stands.push(stand)
+        at = [(mid[0] + m.pad) * 8, (mid[1] + m.pad) * 8, ground * 8].map(Math.round)
         // Small houses go by their middle, large ones by how far they reach.
         const out = Math.max(...outer.map((p) => Math.hypot(p[0] - mid[0], p[1] - mid[1])))
         wide = out > 14 ? Math.min(31, Math.round((out - 2) / 4)) : 0
         if (wide && (kind === 1 || kind === 2)) at[2] += 32768
-      }
-      if (near) this.occupy(outer, mid, X, Z, this.terrain.survey(X + mid[0], Z + mid[1]) + eaves + rise, (house = flags & 2 && house ? house : { x: X + at[0] / 8 - m.pad, z: Z + at[1] / 8 - m.pad, stays: at[2] > 32767 }))
+      } else if (stand && !base) stand.parts.push(...outer)
+      if (near) this.occupy(outer, mid, X, Z, survey(mid) + eaves + rise, (house = flags & 2 && house ? house : { x: X + at[0] / 8 - m.pad, z: Z + at[1] / 8 - m.pad, stays: at[2] > 32767 }))
+      if (stand) stand.house ??= house
       const own = [at[0], at[1], at[2], Math.min(2047, Math.round(eaves * 8)) + 2048 * wide]
       top = Math.max(top, (at[2] % 32768) / 8 + eaves + rise)
       let v = pos.n / 3
@@ -829,6 +926,10 @@ export class Towns {
             sIndex.push(start + j * 2, start + j * 2 + 1, start + h * 2, start + h * 2, start + j * 2 + 1, start + h * 2 + 1)
           })
         }
+      if (stand) {
+        stand.to = pos.n / 3
+        stand.shade[1] = sPos.n / 3
+      }
       if (i % 12 === 0) yield
     }
     const mesh = (mat: THREE.Material, parts: Record<string, [ArrayLike<number> & ArrayBufferView, number, boolean]>, ix: Uint32Array) => {
@@ -847,6 +948,9 @@ export class Towns {
       b.shade.renderOrder = 1
       this.group.add(b.shade)
     }
+    b.stands = stands
+    // It may have changed while they were built.
+    this.reseat([[X - 100, Z - 100, X + m.block + 100, Z + m.block + 100]])
     b.state = 'ready'
     if (near) this.version++
     this.busy = false

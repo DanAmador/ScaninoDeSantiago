@@ -147,7 +147,7 @@ export function followAddress(world: World) {
     }
     set({ stagesOpen: false })
     const p = world.byId.get(shown())
-    if (close && !looked && p?.splat) return rigRef.current?.enter(p)
+    if (close && !looked && p?.splat) return rigRef.current?.explore(p)
     if (looked && !close) {
       if (get().mode === 'place') rigRef.current?.leave()
       return write(world)
@@ -171,7 +171,7 @@ export function followAddress(world: World) {
     if (again && a.ready && a.mode === 'path' && a.active === again.id) {
       const p = again
       again = undefined
-      setTimeout(() => get().mode === 'path' && get().active === p.id && rigRef.current?.enter(p), 1200)
+      setTimeout(() => get().mode === 'path' && get().active === p.id && rigRef.current?.explore(p), 1200)
     }
     if (a.mode !== b.mode || a.active !== b.active || a.stage !== b.stage || a.stagesOpen !== b.stagesOpen) settle(world)
     if (a.km === b.km) return

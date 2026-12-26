@@ -45,3 +45,58 @@ its own ground) in metres, `focus` in the frame of the scan, `azimuth`, `pitch` 
 (1 right, -1 left) and `clear`, the radius in metres in which houses make way (left out: the scan's own ground).
 `view` is the close look, which is only ever chosen. Sizes come from `pipeline/sizes.json`, directions from
 `pipeline/stands.json`; `build_journey.py` puts both in (`sized`), before the settings of the studio. Tests: `node tests/walk.mjs` (numbers), `node tests/route.mjs <address>` (the real page).
+
+### Phone scans shown wider than their subject (`stand.wide`)
+
+A clean phone scan holds the whole surroundings of its subject. `stand.edge` stays the subject, which the camera of the walk keeps out
+of; `stand.wide` is how far the scan is shown. Without `wide` nothing changes. It is chosen in `pipeline/stands.json` and lands in
+`journey.json` as it is. `scene.clean.reach` of the studio wins over `r` and `close`. Code: `site/src/world/wide.ts`.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `r` | none; with only `close` the subject alone, good for rooms | Metres from the subject shown on the walk. One number, or a list of any length for directions evenly round: the first to the south, then turning east, as `azimuth` counts. At most 41 m (14 m where the ground was measured finer: rooms and small things; 55 m round very large ones), never less than `core` |
+| `close` | 1.5 x `r` | The same for "Look closer" |
+| `soft` | 0.3 | Share of the radius over which the rim breaks up |
+| `top` | `stand.top`, or 12, or 1.5 times the height of a tall subject | Metres above the ground from which on nothing is shown |
+| `over` | `top`, or 12, or 1.5 times the height of a tall subject | The same for what stands around the subject, if that is another height |
+| `core` | `stand.edge` | Metres up to which the ground of the subject always stays, a number or a list as in `r`. Smaller, it takes away a blur that stands inside of `edge`: then `r` (and `close`) may be as small there. The camera keeps to `edge` all the same |
+| `even` | 0.5 | 0 to 1: how far light and colour of the surroundings are brought to those of the subject's own ground. For scans in shade that came out blue |
+| `aside` | 1 | 0 to 1: how far what stands between camera and subject steps aside |
+| `blur` | [0.6, 1.4], in rooms [3, 6] | Metres: points of the surroundings between these sizes fade out |
+| `sky` | 0.8, in rooms 0 | 0 to 1: how strictly pale pieces of sky are taken away |
+| `wood` | 0.5 | 0 to 1: how far the drawn trees behind it step back into the shade, or two kinds of wood lie over each other |
+
+Three more in `stands.json`, each beside `wide`, for the few scans that need them:
+- `end`: [a, b], metres above its ground. From `a` on only what is not pale is shown, up to `b`, which then counts instead of `top` and `wide.top`: for something
+  with sky sticking to its top. Without `over`, `wide.top` still limits what stands around it. Needs a new light file only if `b` is higher than everything `top` and `over` keep.
+- `whole`: [east, south, r] in metres as the scan was measured. What stands within `r` of that spot never steps out of the way of the camera in pieces.
+- `lie`: {turn, east, south}. How the scan really lies, where its heading or place was a wrong guess. It goes into `scene.shift`, and what was saved in the
+  studio wins over it. `simple.py` counts with it.
+
+How far one can turn in "Look closer" is `turn` in `stands.json` (middle and half, in radians; it lands in `scene.limits.yaw`): for scans
+whose other side is only torn walls. Houses of the map leave the whole circle, trees and grass only the ground that was measured.
+
+The surroundings open only when the camera is down at the stop (`open` in `site/src/world/rig.ts`), and close before it leaves. On the way
+there only the subject stands, on drawn land, so nobody travels through the back of a scan. Only the scan one stands at opens, never a
+neighbour. A drone scan that lies over such a stop leaves the place around it free meanwhile (`gap` in `splats.ts`).
+The height of the scan comes from the ground within `close`, also when another circle was chosen in the studio: that does not move it up
+or down.
+
+How far one can look down there is `scene.limits.pitch`, made from `steep` in `stands.json`: the angle from which the phone filmed looking
+down the most, plus 15 degrees, never less than the views a scan is first seen from. `python pipeline/phone_eyes.py` writes `steep` from
+the positions Luma recorded (`_work/luma-raw`). Limits chosen in the studio win.
+
+After a change in `stands.json`: `python pipeline/build_journey.py --stands` puts only that into `journey.json`, and nothing else of the
+places.
+
+Light files of phone scans (`compress.py`, `site/scripts/shown-phone.mjs`): the subject, up to 1.19 times `edge`, is **not thinned** (only
+above 900,000 points, which four scans have); what is shown around it (`r`, `close`) is thinned to 200,000 points, after
+everything went that neither the site from any side nor the phone itself saw. Not in the file: Luma's ball of sky (the last 50,000 points),
+the far background, blurs. So a scan needs a new light file after a change of `edge`, `focus`, `r`, `close`, `core`, `top`, `over`, `blur`, of its
+size, or of "Show only up to" in the studio; until then a wider circle shows nothing new. `compress.py` finds out by itself, about a minute
+a scan. Turning limits, `even`, `soft`, `aside`, `sky` and `wood` need none.
+
+The ground of the surroundings is measured by `node scripts/bubble.mjs [ids]` in `site` (also part of `npm run captures`):
+`data/patches/<id>.bin` and `around` in `splat-info.json`. Again after a change of size, subject or `edge`, and before `compress.py`. The land then takes that
+ground on as it does under a drone scan; grass, trees and houses leave it. To try values without changing a file:
+`node scripts/try-wide.mjs`, see its head; it needs a build made with `VITE_TRY=1`.

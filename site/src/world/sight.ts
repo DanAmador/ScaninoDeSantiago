@@ -102,6 +102,34 @@ export function through(p: Points, eye: THREE.Vector3, spots: THREE.Vector3[], r
   return rays.map((r) => r.left)
 }
 
+/** How far from `eye` in the direction `d` (length 1) the scan stands in the way: where half of the light is gone. All in the
+ *  splat's own axes. */
+export function hit(p: Points, eye: THREE.Vector3, d: THREE.Vector3, most = Infinity): number | undefined {
+  const size = sizes(p.enc)
+  const { list, drawn, n } = p
+  const float = floats()
+  const met: [number, number][] = []
+  for (let i = 0; i < n; i++) {
+    const k = (drawn ? drawn[i] : i) * 4
+    const w3 = list[k + 3]
+    const [a, b, c] = [size[w3 & 255], size[(w3 >>> 8) & 255], size[(w3 >>> 16) & 255]]
+    const big = Math.max(a, b, c)
+    if (big > most) continue
+    const x = float[list[k + 1] & 65535] - eye.x
+    const y = float[list[k + 1] >>> 16] - eye.y
+    const z = float[list[k + 2] & 65535] - eye.z
+    const t = x * d.x + y * d.y + z * d.z
+    if (t <= 0) continue
+    // Taken as a ball between its smallest and its largest size: close enough to know where a finger points.
+    const r = Math.sqrt(big * (a + b + c) / 3)
+    const off = (x * x + y * y + z * z - t * t) / (r * r || 1e-9)
+    if (off < EDGE) met.push([t, Math.min(1, (list[k] >>> 24) / (p.enc.lodOpacity ? 127.5 : 255)) * Math.exp(-off / 2)])
+  }
+  met.sort((a, b) => a[0] - b[0])
+  let left = 1
+  for (const [t, a] of met) if ((left *= 1 - a) < 0.5) return t
+}
+
 export interface Dab {
   at: THREE.Vector3
   colour: [number, number, number]

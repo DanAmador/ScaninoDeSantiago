@@ -108,6 +108,14 @@ def journey(take, scenes, notes, waiting):
                    B.read(os.path.join(HERE, "overrides.json")), results, anchors, scenes, B.left_out(notes), {"places": ready})
 
 
+def simple(take):
+    """The five simple parts of places that are new or trained again (simple.py). Without them a scan is shown as before."""
+    py = os.path.join(WORK, "tools", "osmvenv", "Scripts", "python.exe")
+    if not os.path.exists(py): return print("no Python with map tools, so simple.json stays as it is")
+    r = subprocess.run([py, "-B", os.path.join(HERE, "simple.py"), "--jobs", "2"], creationflags=CALM)
+    if r.returncode: print("simple.py did not finish, so simple.json stays as it was")
+
+
 def convert(take, data):
     """Copies the originals, measures their ground, and packs them."""
     originals, d = os.path.join(PREVIEW, "originals"), os.path.join(PREVIEW, "data")
@@ -115,6 +123,9 @@ def convert(take, data):
     info = {**json.load(open(os.path.join(PUBLIC, "splat-info.json"), encoding="utf8"))}
     places = {p["id"]: p for p in data["places"]}
     for id, (way, _) in list(take.items()):
+        if not places.get(id, {}).get("assets"):
+            # Hidden by overrides.json, or without a position: that must not stop the others.
+            print(f"{id}: trained, but the journey shows no scan there, so it is left out this time"); del take[id]; continue
         a, b = os.path.join(PREP, id, "runs", way + ".spz"), os.path.join(originals, id + ".spz")
         s = os.stat(a)
         if not os.path.exists(b) or (os.stat(b).st_size, int(os.stat(b).st_mtime)) != (s.st_size, int(s.st_mtime)):
@@ -193,6 +204,7 @@ def main():
     # Without a drone splat to show, a phone scan may still have been left out, or taken back.
     if a.list or not take and (a.places or not any(id.startswith("luma-") for id in notes)): return 0 if take else 1
     waiting = {}
+    simple(take)
     data = journey(take, B.read(B.SAVED), notes, waiting)
     write(os.path.join(PREVIEW, "waiting.json"), waiting)
     failed = convert(take, data)

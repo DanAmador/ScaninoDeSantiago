@@ -26,7 +26,12 @@ export function carry<T extends Entry>(e: T, was?: number[], now?: number[]): T 
   if (c.walk) c.walk = view(c.walk)
   if (c.dan) c.dan = move(c.dan, 'at')
   if (c.notes) c.notes = c.notes.map((n) => ({ ...move(n, 'at'), ...(n.view && { view: view(n.view) }) }))
-  if (c.path?.keys) c.path = { ...c.path, keys: c.path.keys.map((k) => move(k, 'eye', 'look')) }
+  if (c.sphere) c.sphere = move(c.sphere, 'c')
+  if (c.me) c.me = move(c.me, 'at')
+  if (c.path) {
+    const { look, via, keys } = c.path
+    c.path = { ...move(c.path, 'in', 'out'), ...(via && { via: via.map(spot) }), ...(look && { look: Array.isArray(look[0]) ? (look as Vec3[]).map(spot) : spot(look as Vec3) }), ...(keys && { keys: keys.map((k) => move(k, 'eye', 'look')) }) }
+  }
   if (c.water) c.water = rebase(c.water as Water[], was as Vec3, now as Vec3)
   if (c.clean) {
     const q = (c.clean = { ...c.clean })

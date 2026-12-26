@@ -4,10 +4,12 @@
     python pipeline/compress.py --only luma-memory-grave drone-0062
     python pipeline/compress.py --list             sizes so far, nothing is converted
 
-Of a drone scan, first everything goes that the site never draws (site/scripts/shown.mjs): most of the points of a flight lie outside
-the ground it covers or the circle that is shown. Only what is still over the limit then is thinned. Each scan is sorted into a tree from coarse to fine and written
-as one .rad file, which the site reads piece by piece with Range requests: about 0.8 MB is enough for
-a first picture. Runs on the processor only. The originals are only ever read.
+First everything goes that the site never draws. Most of the points of a flight lie outside the ground it covers or the circle that is
+shown (site/scripts/shown.mjs). Only what is still over the limit then is thinned. A phone scan is cut in two (site/scripts/shown-phone.mjs):
+its subject is not thinned at all, or its lettering and stone would blur (only the few very large ones are, lightly), and what is shown
+around it (stand.wide) is thinned to a fixed number. Its ball of sky, its far background and what nobody ever sees go. Each scan is
+sorted into a tree from coarse to fine and written as one .rad file, which the site reads piece by piece with Range requests: about
+0.9 MB is enough for a first picture. Runs on the processor only. The originals are only ever read.
 
 What was marked in the studio under "Clean up" is taken out of a copy first (site/scripts/clean.mjs), so visitors never
 load it. A scan is converted again when its clean-up changes, or the part of it that is shown.
@@ -31,15 +33,17 @@ THIN = os.path.join(WORK, "tools/splat-transform/node_modules/@playcanvas/splat-
 if not os.path.exists(THIN):  # on GitHub, where the site brings its own copy
     THIN = os.path.join(SITE, "node_modules/@playcanvas/splat-transform/bin/cli.mjs")
 SHOWN, SHOWN_RULE = os.path.join(SITE, "scripts/shown.mjs"), [os.path.join(SITE, f) for f in ("scripts/shown.mjs", "scripts/ground.mjs", "src/world/shown.ts")]
+SHOWN_PHONE = os.path.join(SITE, "scripts/shown-phone.mjs")
 CUT, RULE = os.path.join(SITE, "scripts/clean.mjs"), os.path.join(SITE, "src/studio/clean/cut.js")
 from build_journey import SAVED as SCENES  # what was saved in the studio
+import parts
 SPARK = os.path.join(SITE, "node_modules/@sparkjsdev/spark/dist")
 DRONES, LIMIT, AIM = 41, 1000e6, 900e6
-MOST, MOST_DRONE = 600_000, 720_000  # points kept. The scans trained for the shown part have 675,000 and are never thinned
-VERSION = 1  # raise when ENCODER changes what it writes
+MOST, AROUND, MOST_DRONE = 900_000, 200_000, 720_000  # points kept: of the subject of a phone scan, around it, of a drone scan. The scans trained for the shown part have 675,000 and are never thinned
+VERSION, VERSION_PHONE = 1, 2  # raise when ENCODER changes what it writes, or one of them if only those scans have to be made again
 
 ENCODER = r'''
-// Written by pipeline/compress.py. Usage: node encode.mjs <spark dist> <in.ply> <out.rad> <base>
+// Written by pipeline/compress.py. Usage: node encode.mjs <spark dist> <in.ply> <out.rad> <base> [x,y,z,radius of the subject]
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
@@ -116,18 +120,19 @@ const morton = (n, pos) => {
 const pad = (b) => Buffer.concat([b, Buffer.alloc((8 - (b.length % 8)) % 8)])
 const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b }
 
-function encodeRad(e) {
+function encodeRad(e, subject) {
   const n = e.numSplats, { ext0, ext1, lodTree } = e
   const f0 = new Float32Array(ext0.buffer, ext0.byteOffset, ext0.length)
   const pos = new Float32Array(n * 3), size = new Float32Array(n)
   for (let i = 0; i < n; i++) { for (let a = 0; a < 3; a++) pos[i * 3 + a] = f0[i * 4 + a]; size[i] = h2f[lodTree[i * 4 + 1] >>> 16] }
   // Coarse points are refined by how large they look from the middle of the scan, not by true size:
   // otherwise the first block goes to sky and far background, and the subject arrives as a blur.
-  const mids = [0, 1, 2].map((a) => { const v = []; for (let i = 0; i < n; i += 7) if (!(lodTree[i * 4 + 2] & 0xffff)) v.push(pos[i * 3 + a]); return v.sort((x, y) => x - y)[v.length >> 1] })
+  const mids = subject ?? [0, 1, 2].map((a) => { const v = []; for (let i = 0; i < n; i += 7) if (!(lodTree[i * 4 + 2] & 0xffff)) v.push(pos[i * 3 + a]); return v.sort((x, y) => x - y)[v.length >> 1] })
   const away = new Float32Array(n)
   for (let i = 0; i < n; i++) away[i] = Math.hypot(pos[i * 3] - mids[0], pos[i * 3 + 1] - mids[1], pos[i * 3 + 2] - mids[2])
-  const near = away.filter((_, i) => i % 7 === 0).sort()[Math.floor(n / 7 * 0.25)]
-  for (let i = 0; i < n; i++) size[i] /= Math.max(near, away[i])
+  const near = subject ? subject[3] * 0.6 : away.filter((_, i) => i % 7 === 0).sort()[Math.floor(n / 7 * 0.25)]
+  // Where the subject is known, it comes first: what lies around it waits until it is twice as fine.
+  for (let i = 0; i < n; i++) size[i] /= Math.max(near, away[i]) * (subject && away[i] > subject[3] * 1.3 ? 2 : 1)
   const { order, start } = blocks(n, lodTree, pos, size, morton(n, pos))
   const conv = new Float32Array(1), bits = new Uint32Array(conv.buffer)
   const toHalf = (v) => {
@@ -178,13 +183,13 @@ function encodeRad(e) {
   return { file: Buffer.concat([Buffer.from('RAD0'), u32(meta.length), pad(meta), ...out]), chunks }
 }
 
-const [, script, dist, src, out, base] = process.argv
+const [, script, dist, src, out, base, middle] = process.argv
 const wasm = await sparkWasm(dist, path.dirname(script))
 const reader = wasm.decode_to_gsplatarray('ply', undefined)
 reader.push(fs.readFileSync(src))
 const splats = reader.finish(), points = splats.len()
 splats.bhatt_lod(+base)
-const tree = splats.to_extsplats_lod(), { file, chunks } = encodeRad(tree)
+const tree = splats.to_extsplats_lod(), { file, chunks } = encodeRad(tree, middle?.split(',').map(Number))
 // Read it back the way the site will, block by block.
 const { meta, chunksStart } = wasm.decode_rad_header(file.subarray(0, 65536))
 let seen = 0
@@ -231,13 +236,29 @@ def cuts():
 
 
 def views():
-    """The job for shown.mjs, for every drone scan: where it stands, how much of it is shown, and its water."""
+    """The job for shown.mjs, for every drone scan: where it stands, how much of it is shown, and its water. For phone scans that for
+    shown-phone.mjs: subject and surroundings, and the ground measured there (site/scripts/bubble.mjs)."""
     read = lambda n: json.load(open(os.path.join(DATA, n), encoding="utf8"))
     journey, water = read("journey.json"), read("water.json") if os.path.exists(os.path.join(DATA, "water.json")) else {}
+    info = read("splat-info.json") if os.path.exists(os.path.join(DATA, "splat-info.json")) else {}
     out = {}
     for p in journey["places"]:
-        if not p.get("transform") or p.get("transformCertain") is False: continue
-        s = p.get("scene") or {}
+        if not p.get("transform"): continue
+        s, stand = p.get("scene") or {}, p.get("stand") or {}
+        if p.get("transformCertain") is False:
+            if not stand.get("focus") or not stand.get("edge"): continue
+            job = {"phone": True, "place": {"id": p["id"], "transform": p["transform"], "transformCertain": False, "stand": stand, "scene": {"setting": s.get("setting")}}}
+            # "Show only up to" of the studio, in the measure of the scan before it was made larger there.
+            if reach := s.get("clean", {}).get("reach"):
+                hand = s.get("shift") or {}; clean = job["place"]["scene"]["clean"] = {"reach": reach / (hand.get("size") or 1)}
+                if m := s["clean"].get("middle"): q = parts.spun([m[0], 0, m[1]], hand, -1); clean["middle"] = [round(q[0], 4), round(q[2], 4)]
+                # Where less is shown than the subject, it is that much round the chosen middle: standing() in shapes.ts.
+                if m and clean["reach"] <= stand["edge"]: job["place"]["stand"] = {**stand, "focus": [clean["middle"][0], stand["focus"][1], clean["middle"][1]]}
+            patch = os.path.join(DATA, "patches", p["id"] + ".bin")
+            around = next((info.get(a["url"], {}).get("around") for a in p.get("assets", []) if a["type"] == "splat"), None)
+            if around and os.path.exists(patch): job |= {"around": around, "patch": patch}
+            out[p["id"]] = job
+            continue
         scene = {"clean": {k: v for k, v in s.get("clean", {}).items() if k in ("reach", "middle", "soft", "largest")}, "shift": {k: v for k, v in s.get("shift", {}).items() if k in ("turn", "size")}}
         if "water" in s: scene["water"] = s["water"]
         out[p["id"]] = {"place": {"id": p["id"], "transform": p["transform"], "scene": scene},
@@ -248,7 +269,13 @@ def views():
 def shown_sign(view):
     """A short name for the part that is shown. The same as long as the same points would stay."""
     if not view: return None
-    return hashlib.md5((json.dumps(view, sort_keys=True) + "".join(open(f, encoding="utf8").read() for f in SHOWN_RULE)).encode()).hexdigest()[:10]
+    if not view.get("phone"): return hashlib.md5((json.dumps(view, sort_keys=True) + "".join(open(f, encoding="utf8").read() for f in SHOWN_RULE)).encode()).hexdigest()[:10]
+    # The patch by what is in it, not by where it lies. Turning the camera elsewhere or another colour is no reason.
+    p, patch = view["place"], view.get("patch")
+    stand = {k: v for k, v in p["stand"].items() if k in ("edge", "focus", "tall", "top")}
+    wide = {k: v for k, v in (p["stand"].get("wide") or {}).items() if k in ("r", "close", "core", "top", "over", "blur")}
+    said = [p["transform"], p["scene"], stand, wide, hashlib.md5(open(patch, "rb").read()).hexdigest() if patch and (wide or p["scene"].get("clean")) else None]
+    return hashlib.md5((json.dumps(said, sort_keys=True) + open(SHOWN_PHONE, encoding="utf8").read()).encode()).hexdigest()[:10]
 
 
 def sign(job):
@@ -277,13 +304,18 @@ def stale():
     with the new position and ground, so build_journey.py asks for this after every change."""
     done, jobs, seen = load(), cuts(), views()
     old = lambda i, p: i in done and (done[i]["stamp"].split()[1:3] != stamp(p, 0, 0).split()[1:3] or done[i].get("cut") != sign(jobs.get(i))
-                                      or "shown" in done[i] and done[i]["shown"] != shown_sign(seen.get(i)))
+                                      or "shown" in done[i] and done[i]["shown"] != shown_sign(seen.get(i))
+                                      or phone(seen.get(i)) and done[i]["stamp"].split()[0] != stamp(p, 0, 0, True).split()[0])
     return [i for i, p in scans()[0] if old(i, p)]
 
 
-def stamp(path, points, base):
+def phone(view):
+    return bool(view and view.get("phone"))
+
+
+def stamp(path, points, base, phone=False):
     s = os.stat(path)
-    return f"v{VERSION} {s.st_size} {int(s.st_mtime)} {points} {base}"
+    return f"{f'p{VERSION_PHONE}' if phone else f'v{VERSION}'} {s.st_size} {int(s.st_mtime)} {points} {base}"
 
 
 def run(*cmd):
@@ -294,11 +326,12 @@ def run(*cmd):
 
 
 def convert(id, path, points, base, job=None, view=None):
-    cut, note, part_ = os.path.join(TEMP, id + ".cut.spz"), os.path.join(TEMP, id + ".cut.json"), os.path.join(TEMP, id + ".shown.spz")
+    cut, note, part_, far, less, thinned = (os.path.join(TEMP, id + end) for end in (".cut.spz", ".cut.json", ".shown.spz", ".far.spz", ".near.ply", ".far.ply"))
     ply, part = os.path.join(TEMP, id + ".ply"), os.path.join(TEMP, id + ".rad")
     t = time.time()
+    thin = lambda sources, to, *how: run("node", THIN, "-w", "-g", "cpu", *sources, "-N", "-H", "0", *how, "--ply-logit-opacity", to)
     try:
-        source, cleaned = path, {}
+        source, cleaned, middle = path, {}, []
         if job:
             with open(note, "w", encoding="utf8") as f:
                 json.dump(job, f)
@@ -307,18 +340,32 @@ def convert(id, path, points, base, job=None, view=None):
             source = cut
             # What stays is kept as fine as before, so what goes makes the file smaller.
             if not view: points = max(1000, round(points * (1 - told["gone"] / told["points"])))
-        few = False
         if view:
             with open(note, "w", encoding="utf8") as f: json.dump(view, f)
-            told = json.loads(run("node", SHOWN, source, note, part_, path))
-            cleaned |= {"unseen": told["unseen"], "shown": shown_sign(view)}
-            few, source = told["points"] - told["unseen"] <= points, part_
-        thin = lambda *how: run("node", THIN, "-w", "-g", "cpu", source, "-N", "-H", "0", *how, "--ply-logit-opacity", ply)
-        thin(*([] if few else ["--decimate-adaptive", str(points)]))
-        info = json.loads(run("node", os.path.join(TEMP, "encode.mjs"), SPARK, ply, part, str(base)).strip().splitlines()[-1])
+        if phone(view):
+            most, around = points
+            told = json.loads(run("node", SHOWN_PHONE, source, note, part_, far, path))
+            cleaned |= {k: told[k] for k in ("near", "far", "hidden")} | {"unseen": told["points"] - told["near"] - told["far"], "shown": shown_sign(view)}
+            middle, sources = [",".join(map(str, told["middle"]))], [part_]
+            if told["near"] > most:
+                thin([part_], less, "--decimate-adaptive", str(most))
+                sources = [less]
+            if told["far"] > around:
+                thin([far], thinned, "--decimate-adaptive", str(around))
+                sources.append(thinned)
+            elif told["far"]: sources.append(far)
+            thin(sources, ply)
+        else:
+            few = False
+            if view:
+                told = json.loads(run("node", SHOWN, source, note, part_, path))
+                cleaned |= {"unseen": told["unseen"], "shown": shown_sign(view)}
+                few, source = told["points"] - told["unseen"] <= points, part_
+            thin([source], ply, *([] if few else ["--decimate-adaptive", str(points)]))
+        info = json.loads(run("node", os.path.join(TEMP, "encode.mjs"), SPARK, ply, part, str(base), *middle).strip().splitlines()[-1])
         os.replace(part, os.path.join(OUT, id + ".rad"))
     finally:
-        for f in (ply, part, cut, note, part_):
+        for f in (ply, part, cut, note, part_, far, less, thinned):
             if os.path.exists(f):
                 os.remove(f)
     return {**info, **cleaned, "source": os.path.basename(path), "was": os.path.getsize(path), "seconds": round(time.time() - t)}
@@ -340,19 +387,24 @@ def report(done, ids):
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--only", nargs="+", metavar="ID", help="place ids")
-    a.add_argument("--points", type=int, default=MOST, help="points kept per phone scan")
+    a.add_argument("--points", type=int, default=MOST, help="points kept of the subject of a phone scan")
+    a.add_argument("--around", type=int, default=AROUND, help="points kept of what is shown around it")
     a.add_argument("--drone-points", type=int, default=MOST_DRONE, help="points kept per drone scan, after what is never shown is gone")
     a.add_argument("--base", type=float, default=3, help="how much coarser each level is; higher is smaller but rougher from afar")
     a.add_argument("--jobs", type=int, default=3, help="scans at a time, about 2 GB of memory each")
     a.add_argument("--list", action="store_true")
     a = a.parse_args()
-    if away := [os.path.basename(f) for f in (*SHOWN_RULE, CUT, RULE, SPARK) if not os.path.exists(f)]:
+    if away := [os.path.basename(f) for f in (*SHOWN_RULE, SHOWN_PHONE, CUT, RULE, SPARK) if not os.path.exists(f)]:
         sys.exit(f"This does not work from here: {', '.join(away)} is not in {SITE}. Run it from _work/studio: python pipeline/compress.py")
     found, missing = scans()
     for id, name in missing:
         print("no file for", id, name)
     ids, done, jobs, seen = [i for i, _ in found], load(), cuts(), views()
-    most = lambda i: a.drone_points if i in seen else a.points
+    from phone_eyes import eyes
+    for i, e in eyes(json.load(open(os.path.join(DATA, "journey.json"), encoding="utf8"))["places"]).items():
+        if i in seen: seen[i]["eyes"] = e
+    most = lambda i: (a.points, a.around) if phone(seen.get(i)) else a.drone_points if i in seen else a.points
+    mark = lambda i, p: stamp(p, "+".join(map(str, most(i))) if phone(seen.get(i)) else most(i), a.base, phone(seen.get(i)))
     if a.list:
         return report(done, ids)
     if a.only:
@@ -363,15 +415,15 @@ def main():
     with open(os.path.join(TEMP, "encode.mjs"), "w", encoding="utf8", newline="\n") as f:
         f.write(ENCODER)
     todo = [(i, p) for i, p in found if (not a.only or i in a.only)
-            and not (done.get(i, {}).get("stamp") == stamp(p, most(i), a.base) and done[i].get("cut") == sign(jobs.get(i)) and done[i].get("shown") == shown_sign(seen.get(i)) and os.path.isfile(os.path.join(OUT, i + ".rad")))]
+            and not (done.get(i, {}).get("stamp") == mark(i, p) and done[i].get("cut") == sign(jobs.get(i)) and done[i].get("shown") == shown_sign(seen.get(i)) and os.path.isfile(os.path.join(OUT, i + ".rad")))]
     print(f"{len(todo)} to convert")
     failed = 0
 
     def one(job):
         id, path = job
         try:
-            mark = stamp(path, most(id), a.base)
-            return id, {**convert(id, path, most(id), a.base, jobs.get(id), seen.get(id)), "stamp": mark}, None
+            was = mark(id, path)
+            return id, {**convert(id, path, most(id), a.base, jobs.get(id), seen.get(id)), "stamp": was}, None
         except Exception as e:
             return id, None, e
 
@@ -384,7 +436,7 @@ def main():
             done[id] = info
             save(done)
             print(f"{id:36} {info['was'] / 1e6:5.1f} -> {info['bytes'] / 1e6:4.1f} MB, first picture {info['first'] / 1e6:.2f} MB, {info['seconds']} s"
-                  + (f", {info['points']:,} points, {info['unseen']:,} never shown" if "unseen" in info else "") + (f", {info['gone']} points cleaned away" if "gone" in info else ""), flush=True)
+                  + (f", {info['points']:,} points, {info['unseen']:,} never shown" + (f", subject {info['near']:,}" if "near" in info else "") if "unseen" in info else "") + (f", {info['gone']} points cleaned away" if "gone" in info else ""), flush=True)
     report(done, ids)
     sys.exit(1 if failed else 0)
 

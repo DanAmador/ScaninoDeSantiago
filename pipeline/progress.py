@@ -612,8 +612,9 @@ def ready(id):
 
 def journey(host):
     """The site's journey.json with every finished drone splat in it, published or not, and the settings saved so far."""
-    from build_journey import chosen, indoors, merge, moved, settle, turns
-    inside_, turn = indoors(), turns()
+    import parts
+    from build_journey import chosen, indoors, merge, moved, settle, starts
+    inside_, begin = indoors(), starts()
     try: cut = {i for i, d in read(MADE).items() if d.get("cut")}
     except (OSError, ValueError, AttributeError): cut = set()
     data = json.load(open(os.path.join(SITE or os.path.join(HERE, "..", "site", "public"), "data", "journey.json"), encoding="utf8"))
@@ -626,7 +627,7 @@ def journey(host):
             p.update(display="splat", assets=[{"type": "splat", "source": "luma", "url": "splats/" + os.path.basename(known[p["id"]][1])}])
         p.pop("scene", None)  # the build may hold older settings
         if p["id"] in inside_: p["scene"] = {"setting": "indoor"}
-        if p["id"] in turn: p["scene"] = {**p.get("scene", {}), "limits": {"yaw": turn[p["id"]]}}
+        if begin.get(p["id"]): p["scene"] = merge(p.get("scene", {}), begin[p["id"]])
         extra = {"scene": by_hand["scene"]} if "scene" in by_hand else {}
         if r:
             shown = p["display"] != "none" and p["assets"]
@@ -639,6 +640,7 @@ def journey(host):
             extra = {k: v for k, v in by_hand.items() if k not in ("assets", "display")}
             merge(p, anchors.get("places", {}).get(p["id"], {}))
         merge(p, extra)
+        parts.lay(p)
         p.setdefault("studio", {})["base"] = {k: copy.deepcopy(p[k]) for k in ("view", "scene") if k in p}  # what "Reset" goes back to
         chosen(p, mine, studio=True)
         if moved(p, mine): p["studio"]["moved"] = True
@@ -921,6 +923,10 @@ def water(v, at):  # one water of a place, see docs/scene-settings.md
     return v
 
 
+def looks(v, at):  # one spot for the whole path, or one for each of its points
+    return many(SPOT, 2, 5)(v, at) if isinstance(v, list) and v and isinstance(v[0], list) else SPOT(v, at)
+
+
 LOOK_FROM = {"azimuth": number(-TURN, TURN), "pitch": number(-1.5, 1.5), "distance": number(.1, 5000), "focus": SPOT, "turn": number(-3.1416, 3.1416)}
 STAND = {k: LOOK_FROM[k] for k in ("azimuth", "pitch", "distance", "focus")}
 RULES = {
@@ -931,7 +937,10 @@ RULES = {
         "about": group({"name": words(80), "text": words(600)}), "checked": many(words(40), 0, 60),
         "setting": choice("outdoor", "indoor", "covered"), "move": choice("orbit", "path"),
         "limits": group({"yaw": row(number(-TURN, TURN), number(0, 3.1416)), "pitch": row(number(-1.5, 1.5), number(-1.5, 1.5), rising=True), "distance": row(number(.1, 5000), number(.1, 5000), rising=True)}),
-        "path": group({"seconds": number(1, 600), "loop": choice("none", "repeat", "pingpong"), "keys": keys}),
+        "path": group({"seconds": number(1, 600), "loop": choice("none", "repeat", "pingpong"), "keys": keys,
+                       "in": SPOT, "via": many(SPOT, 0, 3), "out": SPOT, "look": looks, "metres": number(1, 5000)}),
+        "sphere": group({"c": SPOT, "r": number(.2, 5000)}, ("c", "r")), "me": group({"at": SPOT, "from": choice("recording", "seen", "guess"), "sure": number(0, 1)}, ("at", "from", "sure")),
+        "fog": number(0, 1),
         "look": group({"exposure": number(-3, 3), "warmth": number(-1, 1), "saturation": number(0, 2), "contrast": number(.5, 2), "haze": number(0, 1), "vignette": number(0, 1), "sight": number(5, 5000), "hour": number(0, 24)}),
         "clean": group({"middle": row(number(-400, 400), number(-400, 400)), "soft": number(0, .9), "reach": number(2, 400), "haze": number(0, 1), "largest": number(.3, 3.6),
                         "loose": number(0, 1), "shapes": many(shape, 0, 40)}),
@@ -940,11 +949,16 @@ RULES = {
     "view": group({**LOOK_FROM, "fixed": yes, "portrait": group({**LOOK_FROM, "fixed": yes})})}
 
 
+def whole(k, v):
+    """Said whole or not at all: half a sphere means nothing, and the dots of two paths do not mix."""
+    return k in ("sphere", "me") or k == "path" and isinstance(v, dict) and "in" in v
+
+
 def lay(old, new):
     """new on top of old: groups field by field, null takes a field away, empty groups disappear. Only an empty list of water stays: no water here."""
     out = dict(old) if isinstance(old, dict) else {}
     for k, v in new.items():
-        if isinstance(v, dict): v = lay(out.get(k), v)
+        if isinstance(v, dict): v = lay({} if whole(k, v) else out.get(k), v)
         if v is None or v == {} or v == [] and k != "water": out.pop(k, None)
         else: out[k] = v
     return out
@@ -971,11 +985,14 @@ def settings(b, host):
         here_ = p.get("transform", {}).get("offset"); again, seat = moved(p, old), old.get("seat") or {}
         old = carry(old, seat.get("offset"), here_); new = carry(new, b.get("offset"), here_)
         mine = lay(old, new); scene = mine.get("scene", {})
-        if "path" in scene and not {"seconds", "keys"} <= scene["path"].keys(): raise ValueError("scene.path needs both seconds and keys")
-        if scene.get("move") == "path" and "path" not in scene: raise ValueError("scene.move is path, but there is no path yet")
+        if way := scene.get("path"):
+            if ("in" in way) != ("out" in way): raise ValueError("scene.path needs both in and out")
+            if "in" not in way and not {"seconds", "keys"} <= way.keys(): raise ValueError("scene.path needs both seconds and keys")
+            if "in" in way and way.get("look") and isinstance(way["look"][0], list) and len(way["look"]) != 2 + len(way.get("via", [])): raise ValueError("scene.path.look needs one spot for each point of the path")
+        if scene.get("move") == "path" and "keys" not in scene.get("path", {}): raise ValueError("scene.move is path, but there is no path yet")
         if mine.keys() & RULES.keys():
             # Where the scan stood then. look: it was placed again, and none of its views and points has been chosen anew since.
-            said = new.get("scene") or {}; fresh = new.get("view") or {"path", "notes", "walk", "dan", "water"} & said.keys() or "shapes" in (said.get("clean") or {})
+            said = new.get("scene") or {}; fresh = new.get("view") or {"path", "notes", "walk", "dan", "water", "sphere", "me"} & said.keys() or "shapes" in (said.get("clean") or {})
             mine["seat"] = {"position": p["position"][:2], "offset": here_, **({"look": True} if again and not fresh else {})}
             all_["places"][b["id"]] = {**mine, "rev": time.time_ns() // 1000000, "saved": time.strftime("%Y-%m-%d %H:%M")}
         else: all_["places"].pop(b["id"], None)

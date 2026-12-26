@@ -4,8 +4,9 @@ import { lookOf, moved, swung } from '../../world/water/settings'
 import { waters } from '../../world/water/waters'
 import type { Entry } from '../api'
 import type { Part } from './history'
-import { type Grip, type Seg, add as addKinds, along, flat } from './kinds'
-import { type Ctx, metres, round, wind } from './look'
+import { type Grip, type Seg, add as addKinds, along, flat, side } from './kinds'
+import { type Ctx, V, amid, metres, round, wind } from './look'
+import { is, put as tell } from './store'
 import { type Dial, type Item, add as addLines } from './table'
 
 // The waters of a place for the settings and their handles: a plane to lift, corners to drag, an arrow for the flow. Loaded once by
@@ -14,9 +15,9 @@ import { type Dial, type Item, add as addLines } from './table'
 // (scene.shift) they are drawn where they lie now, and what is dragged there is turned back before it is kept.
 
 const UP = new THREE.Vector3(0, 1, 0)
-const MOST = 3
-const NAMES = { basin: 'Basin', spout: 'Basin with a spout', river: 'River', sea: 'Sea' }
-const listOf = (c: Ctx, e: Entry = c.e): Water[] => e.scene?.water ?? waters.listAll(c.p.id)
+export const MOST = 3
+export const NAMES = { basin: 'Basin', spout: 'Basin with a spout', river: 'River', sea: 'Sea' }
+export const listOf = (c: Ctx, e: Entry = c.e): Water[] => e.scene?.water ?? waters.listAll(c.p.id)
 const put = (c: Ctx, i: number, part: Partial<Water>): Part => ({ scene: { water: listOf(c).map((w, k) => (k === i ? { ...w, ...part } : w)) } }) as Part
 const middle = (w: Water) => new THREE.Vector3(w.outline.reduce((a, q) => a + q[0], 0) / w.outline.length, w.level, w.outline.reduce((a, q) => a + q[1], 0) / w.outline.length)
 const across = (w: Water) => Math.max(...[0, 1].map((k) => { const v = w.outline.map((q) => q[k]); return Math.max(...v) - Math.min(...v) }))
@@ -42,13 +43,6 @@ for (let i = 0; i < MOST; i++) {
   const dial = (name: string, min: number, max: number, step: number, get: (w: Water) => number, set: (w: Water, v: number) => Partial<Water>, read: (v: number) => string): NonNullable<Item['dials']> => () =>
     [{ name, min, max, step, read, get: (c, e) => { const w = at(c, e) ?? at(c); return w ? get(w) : min }, put: (c, v) => put(c, i, set(at(c)!, v)) } satisfies Dial]
   addLines(
-    line('', 'Water', 'Clear, moving water instead of the blurred water of the scan.', 'the outline of the water', (c, e) => { const w = at(c, e); return w ? `${NAMES[w.kind]}, ${w.on === false ? 'off' : 'on'}` : 'none' }, {
-      on: (c) => !!at(c),
-      dials: () => [{ name: 'Water', min: 0, max: 1, step: 1, get: (c, e) => +shown(c, e), put: (c, v) => put(c, i, { on: v > 0.5 }), read: (v) => (v > 0.5 ? 'on' : 'off') }],
-    }),
-    line('level', 'Water level', 'Lift the plane until it touches the wet edge of the stone. A sea keeps its height on the map: there the scan goes up or down instead.', 'a plane; drag it up or down', (c, e) => metres(at(c, e)?.level ?? 0), {
-      dials: (c) => { const l = at(c)?.level ?? 0; const r = Math.max(0.5, Math.min(6, c.size * 0.1)); return dial('Up', round(l - r), round(l + r), 0.01, (w) => w.level, (_, v) => ({ level: round(v) }), (v) => `${v.toFixed(2)} m`)(c) },
-    }),
     line('line', 'Edge of the water', 'Drag a corner. Under rims and stones it may go a little too far: they hide it.', 'the outline with a grip at each corner', (c, e) => `${at(c, e)?.outline.length ?? 0} corners`),
     line('flow', 'Flow', 'Which way the water goes, and how fast.', 'an arrow; drag its tip', (c, e) => { const w = at(c, e); if (!w) return ''; const [v, a] = flowOf(w); return v ? `${v.toFixed(2)} m a second, to the ${wind(Math.sin(a), Math.cos(a))}` : 'still' }, {
       on: (c) => shown(c) && at(c)!.kind !== 'sea',
@@ -61,15 +55,6 @@ for (let i = 0; i < MOST; i++) {
   const lines = (c: Ctx, e: Entry): Seg[] => { const w = drawn(c, e); return w ? [w.outline, ...(w.holes ?? [])].map((r) => ({ loop: true, pts: r.map(([x, z]) => new THREE.Vector3(x, w.level, z)) })) : [] }
   const spot = (c: Ctx) => { const w = drawn(c); return w && hold(c, w) }
   addKinds(
-    { key: `water${i}`, spot, lines },
-    {
-      key: `water${i}level`, spot, lines,
-      grips: (c) => { const m = spot(c); return m ? [{ id: 'level', at: m, icon: 'up', name: 'Higher or lower', drag: ({ c, e0, ray, from }) => {
-        const [a, b] = [along(from, m, UP), along(ray, m, UP)]
-        const w = at(c, e0)!
-        return a === undefined || b === undefined ? undefined : put(c, i, { level: down(c, w, lies(c, w, e0).level + b - a) })
-      } }] : [] },
-    },
     {
       key: `water${i}line`, spot, lines,
       grips: (c) => drawn(c)?.outline.map((q, k): Grip => ({ id: 'c' + k, at: new THREE.Vector3(q[0], drawn(c)!.level, q[1]), icon: 'move', name: 'Corner of the water', drag: ({ c, ray }) => {
@@ -91,3 +76,63 @@ for (let i = 0; i < MOST; i++) {
     { key: `water${i}waves`, spot, lines }, { key: `water${i}clear`, spot, lines },
   )
 }
+
+// ---- the simple part: all waters of the place, and one that is chosen
+const write = (water: Water[]): Part => ({ scene: { water } }) as Part
+/** The chosen one, if there still is one with that number. */
+export const pondOf = (c: Ctx) => Math.min(is().pond, listOf(c).length - 1)
+export const setPond = (c: Ctx, i: number, w: Partial<Water>) => put(c, i, w)
+export const dropPond = (c: Ctx, i: number) => write(listOf(c).filter((_, k) => k !== i))
+export const levelOf = (c: Ctx, i: number, e = c.e) => { const w = listOf(c, e)[i]; return w ? lies(c, w, e).level : 0 }
+export const setLevel = (c: Ctx, i: number, y: number) => put(c, i, { level: down(c, listOf(c)[i], y) })
+/** A round one where the middle of the picture is. undefined: there is only sky, or it is far away. */
+export function addPond(c: Ctx): Part | undefined {
+  const at = amid()
+  if (!at || at.length() > c.size * 4) return
+  const r = Math.min(Math.max(0.4, c.size * 0.09), 12)
+  const { size = 1 } = c.e.scene?.shift ?? {}
+  const outline = Array.from({ length: 10 }, (_, k) => back(c, at.x + Math.cos((k / 10) * Math.PI * 2) * r, at.z + Math.sin((k / 10) * Math.PI * 2) * r))
+  return write([...listOf(c), { kind: 'basin', outline, level: round(at.y / size) }])
+}
+/** Moved, or drawn larger round its own middle, with all that belongs to it. */
+function reshape(c: Ctx, w: Water, f: (q: THREE.Vector3) => THREE.Vector3): Partial<Water> {
+  const now = lies(c, w)
+  const to = ([x, z]: readonly number[]): [number, number] => { const q = f(new THREE.Vector3(x, 0, z)); return back(c, q.x, q.z) }
+  return {
+    outline: now.outline.map(to), ...(now.holes && { holes: now.holes.map((r) => r.map(to)) }),
+    ...(now.spouts && { spouts: now.spouts.map(([x, z, s]) => [...to([x, z]), s] as [number, number, number]) }), ...(now.zones && { zones: now.zones.map((q) => ({ ...q, at: q.at.map(to) })) }),
+  }
+}
+const ringsOf = (w: Water): Seg[] => [w.outline, ...(w.holes ?? [])].map((r) => ({ loop: true, pts: r.map(([x, z]) => V([x, w.level, z])) }))
+addKinds({
+  key: 'water',
+  spot: (c) => { const w = listOf(c)[pondOf(c)]; return w && hold(c, lies(c, w)) },
+  lines: (c, e) => { const w = listOf(c, e)[pondOf(c)]; return w ? ringsOf(lies(c, w, e)) : [] },
+  faint: (c) => listOf(c).flatMap((w, k) => (k === pondOf(c) ? [] : ringsOf(lies(c, w)))),
+  presses: (c) => listOf(c).flatMap((w, k) => (k === pondOf(c) ? [] : [{ id: 'pond' + k, at: hold(c, lies(c, w)), icon: 'dot' as const, name: `Water ${k + 1}`, go: () => tell({ pond: k }) }])),
+  grips: (c) => {
+    const i = pondOf(c)
+    const w = listOf(c)[i]
+    if (!w) return []
+    const now = lies(c, w)
+    const m = hold(c, now)
+    // Its corner farthest to the right of the picture, so that the hand finds it beside the middle.
+    const rim = Math.max(...now.outline.map(([x, z]) => Math.hypot(x - m.x, z - m.z)))
+    const n = new THREE.Vector3(Math.sin(side.az + Math.PI / 2), 0, Math.cos(side.az + Math.PI / 2))
+    const near = Math.min(rim, c.size)
+    const lift = Math.max(near * 0.7, c.size * 0.05)
+    const up = m.clone().setY(m.y + lift)
+    return [
+      { id: 'middle', at: m, icon: 'move', form: 'round', name: 'Move the water', word: 'Move', drag: ({ c, e0, ray, from }) => { const [a, b] = [flat(from, m.y), flat(ray, m.y)]; const w0 = listOf(c, e0)[i]; if (!a || !b || w.kind === 'sea') return; const d = b.sub(a); return put(c, i, reshape(c, w0, (q) => q.add(d))) } },
+      { id: 'level', at: up, icon: 'up', form: 'diamond', name: 'Higher or lower', word: 'Height', drag: ({ c, e0, ray, from }) => { const [a, b] = [along(from, m, UP), along(ray, m, UP)]; const w0 = listOf(c, e0)[i]; return a === undefined || b === undefined ? undefined : put(c, i, { level: down(c, w0, lies(c, w0, e0).level + b - a) }) } },
+      { id: 'size', at: m.clone().addScaledVector(n, near), icon: 'across', form: 'square', name: 'Larger or smaller', word: 'Edge', drag: ({ c, e0, ray, from }) => {
+        const w0 = listOf(c, e0)[i]
+        const o = hold(c, lies(c, w0, e0))
+        const [a, b] = [along(from, o, n), along(ray, o, n)]
+        if (a === undefined || b === undefined || Math.abs(a) < 0.01) return
+        const k = Math.min(20, Math.max(0.1, Math.abs(b / a)))
+        return put(c, i, reshape(c, w0, (q) => q.sub(o).multiplyScalar(k).add(o)))
+      } },
+    ]
+  },
+})

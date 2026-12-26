@@ -1,6 +1,7 @@
 import { DATA_BASE } from './config'
 import { file } from './net'
 import type { Setup } from './world/setup'
+import type { Around, Wide } from './world/wide'
 import { moor } from './world/shift'
 
 export type Vec3 = [number, number, number]
@@ -65,7 +66,7 @@ export interface Place {
   /** focus: metres east, up and south of the place. */
   view?: View & { portrait?: View }
   /** How it stands in the map, seen from the path, in metres: what is not given is worked out in world/shapes.ts. */
-  stand?: { across?: number; tall?: number; edge?: number; /** East, up, south of the place. */ focus?: Vec3; azimuth?: number; pitch?: number; distance?: number; /** Dan stands to the right (1) or left (-1). */ side?: number; /** Metres above its ground from which on nothing of it is shown. */ top?: number; /** Metres above its ground up to which nothing is shown: reflections in a floor. */ floor?: number; /** Metres before the eye that stay free of it, seen from the path. */ front?: number; /** Metres that Dan stands higher than the land, where its ground does. */ foot?: number; /** Where Dan stands: metres to the right of its middle, and towards the eye. */ dan?: [number, number]; /** There is no free spot for the drawn Dan beside it, or none on upright screens. */ alone?: 'all' | 'tall' }
+  stand?: { across?: number; tall?: number; edge?: number; /** East, up, south of the place. */ focus?: Vec3; azimuth?: number; pitch?: number; distance?: number; /** Dan stands to the right (1) or left (-1). */ side?: number; /** Metres above its ground from which on nothing of it is shown. */ top?: number; /** Where sky sticks to the top of the subject: from the first height on (metres above its ground) only what is not pale is shown, and up to the second, which then counts instead of `top`. */ end?: [number, number]; /** Metres above its ground up to which nothing is shown: reflections in a floor. */ floor?: number; /** Metres before the eye that stay free of it, seen from the path. */ front?: number; /** Metres that Dan stands higher than the land, where its ground does. */ foot?: number; /** Where Dan stands: metres to the right of its middle, and towards the eye. */ dan?: [number, number]; /** There is no free spot for the drawn Dan beside it, or none on upright screens. */ alone?: 'all' | 'tall'; /** Phone scans: shown further out than their subject. */ wide?: Wide; /** Somebody sitting in it, or a bench, that does not step out of the way of the camera in pieces: metres east and south, and how far around. */ whole?: [number, number, number] }
   /** How it is shown. Missing values mean the usual picture. */
   scene?: Setup
   studio?: StudioInfo
@@ -94,6 +95,8 @@ export interface SplatInfo {
   /** Set for captures with a transform: numbers are metres east, up, south of the place. */
   metric?: boolean
   patch?: { n: number; cell: number; /** Where it is, if not with the others in patches/. */ url?: string }
+  /** Phone scans: the ground around the subject, see scripts/bubble.mjs. */
+  around?: Around
   /** Extra turn that makes y point down, for the few captures where it does not. Applied before centre and entry. */
   upright?: [number, number, number, number]
   /** Least obstructed viewpoint, in splat space. */

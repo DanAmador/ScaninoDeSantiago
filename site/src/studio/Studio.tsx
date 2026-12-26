@@ -11,11 +11,13 @@ import { Choice } from './Look'
 import { Mark } from './Mark'
 import { Box, Pointing, Review, useQuiet } from './review/Review'
 import { Hands } from './handles/Hands'
+import { Whose, check } from './handles/Five'
+import { ABOUT, NAMES, doubts, stateOf } from './handles/parts'
 import { useHandles } from './handles/store'
 import { Views } from './move/Views'
 import { pins } from './photos'
 import { comparing, now, tell, useStudio } from './state'
-import { dots, open, open as visit } from './world'
+import { base, dots, open, open as visit } from './world'
 
 export default function Studio({ world }: { world: World }) {
   const { rows, later, screen, id, bare, shape, tab, kind, camera, blind, part, up, pointing, mark } = useStudio()
@@ -202,6 +204,8 @@ function Board({ all: every }: { all: Item[] }) {
   const talk = all.filter((q) => within(q, 'talk'))
   const wait = all.filter((q) => unsorted(q.row) > 0)
   const open = talk.reduce((n, q) => n + openComments(q.row).length, 0)
+  // What the scan is set to: the first along the way where something was only guessed.
+  const guess = all.filter((q) => q.open && q.group !== 'out').map((q) => ({ q, l: doubts(drafts[q.id] ?? saved[q.id], base(q.id)) })).filter((x) => x.l.length)
   const about = tab === 'talk' ? `${open} comment${open > 1 ? 's are' : ' is'} not solved yet.` : GROUPS.find(([g]) => g === tab)![2]
   return (
     <main className='board'>
@@ -216,12 +220,20 @@ function Board({ all: every }: { all: Item[] }) {
       </div>
       {wait.length > 0 && <button className='compare-next go' onClick={() => void visit(wait[0].id)}>Compare versions: {wait[0].name}{wait.length > 1 && <small>{wait.length} splats wait</small>}</button>}
       {next && tab !== 'look' && <button className='onward' onClick={() => void visit(next.id)}>Next to look at: {next.name}</button>}
+      {guess.length > 0 && <button className='onward' onClick={() => check(guess[0].q.id, guess[0].l[0])}>Next to check: {guess[0].q.name}, {ABOUT[guess[0].l[0]].name}<small> {guess.length} splat{guess.length > 1 ? 's have' : ' has'} something only guessed</small></button>}
       <p className='soft'>{own.length ? about : tab === 'look' ? `No new splats to look at. They appear here by themselves.${open ? ` ${open} open comment${open > 1 ? 's' : ''} on ${talk.length} splat${talk.length > 1 ? 's' : ''}.` : ''}${list.length ? ' These are all the others:' : ''}` : 'Nothing here.'}</p>
+      <p className='legend'><Whose state='yours' /><Whose state='auto' /><Whose state='unsure' /></p>
       <ul className='cards'>
         {list.map((q, i) => <Card key={q.id} item={q} i={i} changed={differs(saved[q.id], drafts[q.id])} />)}
       </ul>
     </main>
   )
+}
+/** The five parts of a scan, and whose each of them is. */
+function Parts({ id }: { id: string }) {
+  const own = useStudio((q) => q.drafts[id] ?? q.saved[id])
+  const b = base(id)
+  return <small className='parts'>{NAMES.map((n) => { const { state } = stateOf(n, own, b); return <span key={n}><Whose state={state} bare />{ABOUT[n].name}</span> })}</small>
 }
 function Card({ item, i, changed }: { item: Item; i: number; changed: boolean }) {
   const [none, setNone] = useState(false)
@@ -237,6 +249,7 @@ function Card({ item, i, changed }: { item: Item; i: number; changed: boolean })
         <i>{!none && <img src={src} alt='' loading='lazy' decoding='async' onError={() => setNone(true)} />}</i>
         <strong>{item.name}</strong>
         <small><Mark group={item.group} live={item.live && !item.phone} phone={item.phone} />{aboutItem(item)}</small>
+        {item.open && <Parts id={item.id} />}
         {wait > 0 && <small className='talk'>{wait} versions to compare</small>}
         {waiting > 0 && <small className='talk'>{waiting} open comment{waiting > 1 ? 's' : ''}{what.length > 0 && `: ${what.join(', ').toLowerCase()}`}</small>}
         {lost && <small className='talk'>{lost.text}</small>}

@@ -1,9 +1,9 @@
 import * as THREE from 'three'
 import { create } from 'zustand'
-import { REDUCED_MOTION } from '../../config'
 import { get, set } from '../../store'
-import { type Pose, airtime, ease, mix } from '../../world/rig'
-import { coming, pathOf } from '../../world/setup'
+import { glide } from '../../world/explore'
+import { type Pose, STROLL, mix } from '../../world/rig'
+import { coming } from '../../world/setup'
 import { risen } from '../../world/splats'
 import { haste } from '../../world/way'
 import { here, live, site } from '../frame'
@@ -35,11 +35,6 @@ const RATE = 30
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 
-/** How the site's camera follows where it wants to be, number by number (rig.update). */
-const nearer = (p: Pose, g: Pose, k: number): Pose => ({
-  x: lerp(p.x, g.x, k), z: lerp(p.z, g.z, k), dist: Math.exp(lerp(Math.log(p.dist), Math.log(g.dist), k)),
-  az: p.az + Math.atan2(Math.sin(g.az - p.az), Math.cos(g.az - p.az)) * k, pitch: lerp(p.pitch, g.pitch, k), lift: lerp(p.lift, g.lift, k),
-})
 /** Plays the walk past this place once, without drawing. */
 export function shoot(c: Ctx): Frame[] {
   const { rig } = site.stage!
@@ -56,11 +51,10 @@ export function shoot(c: Ctx): Frame[] {
   const { scene } = c.p
   const full = rig.full(c.p)
   const seconds = scene?.come?.seconds
-  const track = pathOf(scene)
   const out: Frame[] = []
-  let [goal, u, form] = [start, start, 0]
+  let [goal, u, form, rush] = [start, start, 0, 0]
   const dt = 1 / RATE
-  let now_ = way.look(u)
+  let now_ = rig.picture(u)
   let pose = { ...now_.pose }
   const put = (part: string, mode: Frame['mode'], p: Pose, ds: number) => void out.push({ u, ds, pose: { ...p }, form: mode === 'place' ? (form = 1) : form, mode, part })
   const walk = (until: number) => {
@@ -68,9 +62,13 @@ export function shoot(c: Ctx): Frame[] {
     for (let k = 0; k < RATE * 90 && u < most - 1 && (u < until - 1 || (until === end && form > 0.005)); k++) {
       goal = Math.min(rig.end, goal + rig.pace(goal, now_.near) * dt)
       const step = haste(now_) * dt
-      u += clamp((goal - u) * (1 - Math.exp(-dt * 6)), -step, step)
-      now_ = way.look(u)
-      pose = nearer(pose, now_.pose, REDUCED_MOTION ? 1 : 1 - Math.exp(-dt * 7))
+      // As rig.scroll() follows while the walk plays by itself.
+      const [to, fast] = glide(u, rush, goal, STROLL, dt)
+      const du = clamp(to - u, -step, step)
+      rush = Math.abs(to - u) > step ? du / dt : fast
+      u += du
+      now_ = rig.picture(u)
+      pose = { ...now_.pose }
       const ds = now_.s - c.p.s
       const up = coming(scene, ds) ?? risen(full, pose.dist, Math.hypot(c.p.x - pose.x, c.p.z - pose.z))
       form = seconds ? (up > form ? Math.min(up, form + dt / seconds) : Math.max(up, form - dt / seconds)) : up
@@ -79,30 +77,7 @@ export function shoot(c: Ctx): Frame[] {
       put(part, 'path', pose, ds)
     }
   }
-  const fly = (to: () => Pose, mode: Frame['mode'], part: string) => {
-    const a = { ...pose }
-    const b = to()
-    const D = Math.max(a.dist, b.dist)
-    const far = Math.hypot(a.x - b.x, a.z - b.z)
-    const dur = airtime(a, b)
-    for (let t = dt; ; t += dt) {
-      const e = ease(Math.min(1, t / dur))
-      pose = mix(a, b, e, Math.max(0, Math.log((far * 0.9) / D)) * 4 * e * (1 - e))
-      put(part, mode, pose, 0)
-      if (t >= dur) return
-    }
-  }
   put('On the path', 'path', pose, now_.s - c.p.s)
-  // Half way through the stay a visitor presses the place, looks at it closely, and goes on.
-  walk((v.u0 + v.u1) / 2)
-  const close = (run = 0) => rig['at'](c.p, v.pose.az, run)
-  fly(() => close(), 'place', 'Pressed: on to the closer view')
-  if (track && !REDUCED_MOTION) {
-    for (let t = 0; t <= track.seconds; t += dt) put('Camera path', 'place', (pose = close(t / track.seconds)), 0)
-  } else for (let k = 0; k < RATE * 3; k++) put('Closer view', 'place', pose, 0)
-  u = goal = (v.u0 + v.u1) / 2
-  now_ = way.look(u)
-  fly(() => way.look(u).pose, 'path', 'Back to the path')
   walk(end)
   return out
 }

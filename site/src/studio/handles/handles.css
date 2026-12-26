@@ -56,12 +56,6 @@
 
 /* ---- the panel */
 .settings { display: grid; gap: 0; }
-.overview-card { display: grid; gap: 12px; padding: 14px 16px; margin-bottom: 8px; border-radius: 14px; background: #343a54; }
-.overview-card p { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-.overview-card b { font: 400 20px/1.2 var(--serif); }
-.overview-card small { color: #c9c4bf; }
-.overview-card.calm { background: none; padding: 0 0 8px; }
-.overview-card.calm b { font: inherit; color: #c9c4bf; font-size: 16px; }
 .fold { border-bottom: 1px solid #ffffff14; }
 .fold h3 { margin: 0; font: inherit; }
 .studio .fold h3 button { width: 100%; min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 2px; border: 0; background: none; text-align: left; font: 400 20px/1.2 var(--serif); }
@@ -104,30 +98,6 @@
 .known dt { color: #c9c4bf; } .known dd { margin: 0; text-align: right; }
 .back-all { padding-top: 16px; display: grid; gap: 10px; }
 .back-all > button { width: 100%; }
-.check { display: grid; gap: 14px; }
-.check nav { margin: 0 !important; justify-content: space-between; display: flex; }
-.studio .check nav button { display: block; border: 1px solid var(--line); padding: 8px 14px; }
-.check nav small { color: #c9c4bf; }
-.check h3 { font: 400 24px/1.2 var(--serif); }
-.check dl { margin: 0; display: grid; gap: 8px; }
-.check dl div { padding: 10px 14px; border-radius: 12px; background: #ffffff0c; }
-.check dl .new { box-shadow: inset 0 0 0 1.5px var(--amber); }
-.check dt { color: #c9c4bf; font-size: 15px; } .check dd { margin: 2px 0 0; }
-.check { scroll-margin-top: 66px; }
-.check .why summary { cursor: pointer; padding: 6px 0; color: #c9c4bf; } .check .why p { margin: 4px 0 0; }
-.check-bar { position: sticky; bottom: 0; z-index: 3; display: grid; gap: 8px; margin: 18px -20px -26px; padding: 12px 20px 16px; background: #343a54; box-shadow: 0 -6px 20px #0003; }
-/* While one question is asked there is nothing else to read. */
-.stack > .check-step ~ * { display: none; }
-.replies { display: flex; flex-wrap: wrap; gap: 8px; }
-.replies button { flex: 1; }
-.studio .replies .go { flex: 1 0 100%; min-height: 52px; }
-.studio .check-bar .also { min-height: 36px; padding: 4px 0; border: 0; background: none; text-align: left; font-size: 16px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #ffffff60; }
-.check-bar .with { display: grid; gap: 3px; font-size: 15px; color: #ddd6cb; max-height: 22dvh; overflow: auto; }
-.overview-card .taken { font-size: 15px; display: grid; gap: 6px; }
-.overview-card .taken p { display: block; }
-.overview-card .taken li { color: #ddd6cb; padding: 2px 0; }
-.studio .every[aria-pressed='true'] { background: #50556f; }
-
 @media (max-width: 1180px) { .studio .bar:not(.film, .preview) > button span { display: none; } }
 @media (pointer: coarse) { .hands .held .what { top: auto; bottom: 56px; font-size: 16px; } }
 @media (max-width: 800px) {
@@ -137,28 +107,86 @@
   .hands .sign:not(.on, .away) span { display: none; }
   .studio .hands .sign { font-size: 14px; }
   .studio .hands .on { flex-wrap: wrap; justify-content: center; gap: 0 8px; max-width: calc(100vw - 20px); }
-  .check { gap: 10px; }
-  .check-bar { margin: 12px -16px -22px; padding: 8px 12px max(8px, env(safe-area-inset-bottom)); }
-  .studio .replies button { padding: 8px 10px; min-height: 48px; white-space: nowrap; }
-  .studio .replies .go { flex: 1 1 auto; }
-  .overview-card .soft, .overview-card .every, .overview-card .taken { grid-column: 1 / -1; } .overview-card .soft, .overview-card .every, .overview-card .taken { order: 1; }
-  .check > .soft:not(.with) { font-size: 15px; }
-  .check h3 { margin-top: -4px; }
-  .check dl { grid-template-columns: 1fr 1fr; }
-  .check h3 + .soft { display: none; }
   .studio .film .x { padding: 8px 4px; min-width: 40px; }
   .film .time small { display: none; }
   .studio .film .choice { flex-direction: column; }
   .studio .film .choice button { min-height: 32px; font-size: 14px; padding: 3px 8px; }
-  .overview-card { grid-template-columns: 1fr auto; align-items: center; padding: 10px 14px; }
-  .overview-card p { display: grid; gap: 0; }
 }
 /* What the night found out, and what it suggests. */
 .found { display: grid; gap: 8px; padding: 6px 2px 16px; }
 .found h3 { font: 400 20px/1.2 var(--serif); }
 .found .known { margin: 0; }
 .lines dd { text-align: right; }
-.asked summary { cursor: pointer; padding: 6px 0; }
-.asked li button { display: flex; justify-content: space-between; gap: 14px; width: 100%; min-height: 40px; padding: 8px 0; border: 0; border-top: 1px solid #ffffff1c; border-radius: 0; background: none; text-align: left; }
-.asked li em { font-style: normal; color: #ffd59a; text-align: right; }
-@media (max-width: 800px) { .asked { grid-column: 1 / -1; order: 1; } }
+
+/* ---- the five parts of a scan */
+.five { display: grid; }
+.five > .soft { margin-bottom: 6px; }
+.five section { scroll-margin-top: 58px; border-bottom: 1px solid #ffffff14; }
+.five h3 { margin: 0; font: inherit; }
+.studio .five h3 button { width: 100%; min-height: 64px; display: grid; grid-template-columns: 1fr auto; gap: 1px 12px; align-items: baseline; padding: 10px 2px; border: 0; background: none; text-align: left; }
+.five h3 button > b { font: 400 21px/1.25 var(--serif); }
+.five h3 button > span:not(.whose) { grid-column: 1 / -1; color: #c9c4bf; font-size: 16px; }
+.five h3 em { grid-column: 1 / -1; font-style: normal; font-size: 16px; font-variant-numeric: tabular-nums; }
+.five section.open { margin: 6px 0; padding: 0 12px; border: 0; border-radius: 14px; background: #1f2436; box-shadow: inset 0 0 0 1.5px var(--amber); }
+.five .within { display: grid; gap: 12px; padding: 2px 0 14px; }
+.five .usual { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #c9c4bf; font-size: 15px; border-top: 1px solid #ffffff14; padding-top: 10px; }
+.studio .five .usual button { flex: none; font-size: 15px; padding: 6px 14px; min-height: 44px; }
+.studio .five .choice { width: 100%; display: flex; }
+.studio .five .choice button { flex: 1; padding: 8px 6px; }
+/* Whose a value is: a sign and a word. */
+.whose { display: inline-flex; align-items: baseline; gap: 6px; color: #c9c4bf; font-size: 14px; white-space: nowrap; }
+.whose b { font-size: 16px; line-height: 1; }
+.whose.yours { color: var(--amber); }
+.whose.unsure { color: #fff; }
+.whose.unsure b { font-size: 13px; width: 18px; height: 18px; border-radius: 50%; background: #fff; color: #1b1f30; font-weight: 700; display: grid; place-items: center; align-self: center; }
+.ride { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ride input { flex: 1; min-width: 120px; height: 44px; }
+.studio .ride .start { display: flex; align-items: center; gap: 8px; min-width: 100px; }
+.ride svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.dots-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.studio .dots-row button { min-width: 48px; min-height: 48px; padding: 6px 12px; }
+.studio .dots-row button[aria-pressed='true'] { background: var(--amber); color: #2a1a10; border-color: var(--amber); font-weight: 600; }
+.studio .dots-row .add { border-style: dashed; background: none; }
+.pond { display: flex; align-items: center; gap: 8px; }
+.pond > button:first-child { flex: 1; text-align: left; }
+.studio .pond.on > button:first-child { border-color: var(--amber); }
+.pond label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.pond input { width: 22px; height: 22px; accent-color: var(--amber); }
+.spare > h3 { margin: 0; font: inherit; }
+.studio .spare > h3 button { width: 100%; min-height: 60px; display: flex; align-items: center; justify-content: space-between; border: 0; background: none; padding: 6px 2px; text-align: left; font: 400 21px/1.2 var(--serif); }
+.spare > h3 small { font: 400 15px/1.2 var(--sans); color: #c9c4bf; }
+.spare > h3 small::after { content: ''; display: inline-block; width: 8px; height: 8px; margin: 0 4px 3px 12px; border: solid #c9c4bf; border-width: 0 1.6px 1.6px 0; rotate: 45deg; }
+.spare.open > h3 small::after { rotate: 225deg; margin-bottom: -2px; }
+.spare .fold { padding-left: 14px; }
+
+/* Their dots: each kind has its own outline and its word beside it. */
+.studio .hands .form { width: 48px; height: 48px; margin: -24px; }
+.studio .hands .form .what { top: 50px; font-size: 15px; font-weight: 500; }
+.studio .hands .form.square { border-radius: 10px; }
+.studio .hands .form.in { border-radius: 24px 4px 4px 24px; }
+.studio .hands .form.diamond { border: 0; background: none; box-shadow: none; }
+.studio .hands .form.diamond::before { content: ''; position: absolute; inset: 6px; rotate: 45deg; border: 2px solid #2a1a10; border-radius: 6px; background: var(--amber); z-index: -1; box-shadow: 0 2px 8px #0007; }
+.studio .hands .form.diamond.held::before { background: #fff; }
+.studio .hands .form.pin { border: 0; background: none; box-shadow: none; margin: -58px -24px 0; }
+.studio .hands .form.pin::before { content: ''; position: absolute; inset: 0; rotate: -45deg; border: 2px solid #2a1a10; border-radius: 50% 50% 50% 3px; background: var(--amber); z-index: -1; box-shadow: 0 2px 8px #0007; }
+.studio .hands .form.pin.held::before { background: #fff; }
+.studio .hands .form.pin .what { top: -34px; }
+.studio .hands .form.picked { outline: 3px solid #fff; outline-offset: 2px; z-index: 6; }
+.studio .hands .form.diamond.picked { outline: 0; }
+.studio .hands .form.diamond.picked::before { outline: 3px solid #fff; outline-offset: 2px; }
+.hands .form text { font: 700 15px var(--sans); fill: currentColor; stroke: none; text-anchor: middle; }
+.cross { position: absolute; left: 50%; width: 26px; height: 26px; translate: -50% -50%; pointer-events: none; z-index: 1; background: linear-gradient(#fff, #fff) 50% / 2px 100% no-repeat, linear-gradient(#fff, #fff) 50% / 100% 2px no-repeat; filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 1px #000); }
+@media (max-width: 800px) {
+  .studio .five h3 button { min-height: 56px; padding: 8px 2px; }
+  /* While something is not saved, only that bar: the settings need the height. */
+  .studio:has(.savebar .go) .review { display: none; }
+  .studio .five section.open h3 button > span:not(.whose), .five section.open h3 em { display: none; }
+  .studio .five section.open h3 button { min-height: 48px; }
+}
+
+/* On the board: the five of each scan. */
+.cards .parts { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.cards .parts > span { display: inline-flex; align-items: center; gap: 5px; }
+.cards .parts .whose { font-size: 13px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 14px; }
+.board .onward small { display: block; font-size: 14px; }

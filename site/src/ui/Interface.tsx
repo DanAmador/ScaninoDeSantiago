@@ -85,10 +85,10 @@ export function Interface({ world }: { world: World }) {
             ['Height', `${Math.round(place.position[2] ?? route.at(place.s).alt)} m`],
             ['On the walk', `${route.at(place.s).km.toFixed(1)} km`],
           ]} />
-          <p className='soft'>{place.id.startsWith('drone') ? `Filmed from the air. ${place.fitted?.by === 'map' ? 'Fitted to the map.' : 'Placed by the drone’s GPS.'}` : 'Scanned by phone. Placed by GPS; size and direction are estimated.'}</p>
+          <p className='soft'>{place.id.startsWith('drone') ? `Filmed from the air. ${place.fitted?.by === 'map' ? 'Fitted to the map.' : 'Placed by the drone’s GPS.'}` : place.fitted?.by === 'map' ? 'Scanned by phone. Fitted to the map.' : 'Scanned by phone. Placed by GPS; size and direction are estimated.'}</p>
           {plays(place) && foundAt(place.id) && <p className='met'><svg viewBox='0 0 20 20' aria-hidden><path d='M10 16 3 9M10 16 5.5 5M10 16V3M10 16l4.5-11M10 16l7-7M7 17.5h6' /></svg>You found me here</p>}
           <div className='acts'>
-            {mode === 'place' ? <button onClick={() => rig()?.leave()}>Back to the path</button> : !failed[place.id] && <button onClick={() => rig()?.enter(place)}>Look closer</button>}
+            {mode === 'place' ? <button className='explore' onClick={() => rig()?.leave()}>Back to the walk</button> : !failed[place.id] && <button className='explore' disabled={!ready || loading[place.id] !== 1} onClick={() => rig()?.explore(place)}>Explore freely</button>}
             <button onClick={() => void share(`${place.name}, ${journey.title}`, place.id)}>Share</button>
             {/* For whoever cannot point at things: seen only when the keyboard comes to it, and the same at every scan. */}
             {!failed[place.id] && <button className='ask' onClick={() => { if (!api.ask(place.id)) say('Not here.') }}>Is Dan here?</button>}
@@ -134,7 +134,7 @@ export function Interface({ world }: { world: World }) {
       )}
 
       <footer>
-        {!inside && <p className='hint'>{hint(mode)}</p>}
+        {(!inside || mode === 'place') && <p className='hint'>{hint(mode)}</p>}
         <div className='bar'>
           <button className='play' onClick={() => rig()?.togglePlay()} aria-label={playing ? 'Pause' : 'Walk by itself'}>
             <svg viewBox='0 0 20 20' aria-hidden>
@@ -252,9 +252,11 @@ function Title({ world, stage }: { world: World; stage: number }) {
 }
 
 const hint = (mode: string) =>
-  PHONE
-    ? mode === 'free' ? 'Drag to move, pinch to zoom, twist to turn' : 'Slide up to walk, pinch to zoom'
-    : mode === 'free' ? 'Drag to move, right-drag to turn, scroll to zoom' : 'Scroll to walk from scan to scan, Shift and scroll to zoom, drag to leave the path'
+  mode === 'place'
+    ? PHONE ? 'One finger turns, two move and zoom, tap twice to go nearer' : 'Drag to turn, right-drag to move, scroll to zoom, double-click to go nearer, Esc for the walk'
+    : PHONE
+      ? mode === 'free' ? 'Drag to move, pinch to zoom, twist to turn' : 'Slide up to walk, pinch to zoom'
+      : mode === 'free' ? 'Drag to move, right-drag to turn, scroll to zoom' : 'Scroll to walk from scan to scan, Shift and scroll to zoom, drag to leave the path'
 
 /** Scans whose marks would touch share one; clicking it goes through them in turn. */
 function Marks({ world, width }: { world: World; width: number }) {

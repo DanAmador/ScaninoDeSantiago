@@ -12,6 +12,7 @@ precision highp sampler2D;
 ${GLSL}
 uniform sampler2D uTable;
 uniform vec3 uOrg, uEye, uFoc, uLeaf;
+uniform vec4 uShy;
 uniform vec2 uBand;
 uniform float uMany;
 varying vec3 vCol;
@@ -91,6 +92,9 @@ void main() {
   float sunny = clamp(dot(n, uSun) * 0.75 + 0.25, 0.0, 1.0) * day;
   float through = aLeaf.x < 0.0 ? 0.0 : pow(max(dot(normalize(base - uEye), uSun), 0.0), 6.0) * 0.35 * day;
   vec3 col = leaf * 1.5 * (skyFill() * mix(0.50, 1.0, deep) * (0.74 + 0.26 * n.y) + sunLight() * (sunny * mix(0.40, 1.0, deep) + through));
+  // Behind a scan that has trees of its own these are in the shade, and paler.
+  float shy = uShy.w * (1.0 - smoothstep(uShy.z + 15.0, uShy.z + 90.0, distance(base.xz, uShy.xy)));
+  col = mix(col, toned(col, 0.35) * vec3(0.52, 0.60, 0.58), shy);
   vec3 at = base + c * S, to = at - uEye;
   float way = length(to);
   vCol = mix(col, sky(to / way), haze(way, at.y));
@@ -118,6 +122,9 @@ void main() {
   vec2 long_ = off * position.x * 2.0 * (S * 0.34 + run * 0.60), wide = vec2(-off.y, off.x) * position.z * 2.0 * S * 0.36;
   vec3 at = A.xyz - uOrg + vec3(off.x, 0.0, off.y) * run * 0.5 + vec3(long_.x + wide.x, 0.22, long_.y + wide.y);
   vDark = 0.62 * grow * mix(0.35, 1.0, smoothstep(0.15, 0.9, sunLight().y)) * (1.0 - haze(distance(at, uEye), at.y));
+  // It is a level sheet: from low down it would be seen from its edge, and on a slope from below.
+  vec3 low = uEye - A.xyz + uOrg;
+  vDark *= smoothstep(0.06, 0.24, low.y / length(low));
   gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.0);
 }`
 const shadeFrag = /* glsl */ `
@@ -127,7 +134,7 @@ varying float vDark;
 void main() { gl_FragColor = vec4(0.070, 0.080, 0.085, vDark * (1.0 - smoothstep(0.35, 1.0, length(vAt)))); }`
 
 /** What the shaders are told besides the light, the same for every ring. */
-export const eyes = { uOrg: { value: new THREE.Vector3() }, uEye: { value: new THREE.Vector3() }, uFoc: { value: new THREE.Vector3() }, uLeaf: { value: U.uLook.value[0] } }
+export const eyes = { uOrg: { value: new THREE.Vector3() }, uEye: { value: new THREE.Vector3() }, uFoc: { value: new THREE.Vector3() }, uLeaf: { value: U.uLook.value[0] }, /** East, south and radius of the scan that is visited, and how far the trees around step back for it. */ uShy: { value: new THREE.Vector4() } }
 
 /** One ring of plants, `near` to `far` metres from the eye, each of `leaves` leaves. */
 export function grove(table: THREE.DataTexture, row: number, ring: { plants: number; leaves: number; near: number; far: number }) {

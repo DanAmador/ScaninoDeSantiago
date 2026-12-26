@@ -4,11 +4,13 @@ import { equal } from './desk'
 
 export type Bag = Record<string, unknown>
 const group = (v: unknown): v is Bag => typeof v === 'object' && v !== null && !Array.isArray(v)
+/** Said whole or not at all: half a sphere means nothing, and dots of two paths do not mix (docs/scene-settings.md). */
+const whole = (k: string, v: unknown) => k === 'sphere' || k === 'me' || (k === 'path' && group(v) && 'in' in v)
 /** `change` on top of `old`, group by group. null takes a value away, and empty groups go. */
 export function put(old: unknown, change: unknown): Bag {
   const out: Bag = group(old) ? { ...old } : {}
   for (const [k, v] of Object.entries((change ?? {}) as Bag)) {
-    const next = group(v) ? put(out[k], v) : v
+    const next = group(v) && !whole(k, v) ? put(out[k], v) : v
     if (next === null || next === undefined || (group(next) && !Object.keys(next).length)) delete out[k]
     else out[k] = next
   }
@@ -20,7 +22,7 @@ export function changes(is: unknown, was: unknown): Bag {
   const out: Bag = {}
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
     if (equal(a[k], b[k])) continue
-    out[k] = a[k] === undefined ? null : group(a[k]) && group(b[k]) ? changes(a[k], b[k]) : a[k]
+    out[k] = a[k] === undefined ? null : group(a[k]) && group(b[k]) && !whole(k, a[k]) ? changes(a[k], b[k]) : a[k]
   }
   return out
 }
@@ -55,7 +57,7 @@ export function rejoin(there: unknown, was: unknown, mine: unknown, at = ''): Ba
   const out = { ...n }
   for (const k of new Set([...Object.keys(w), ...Object.keys(m)])) {
     if (equal(m[k], w[k])) continue
-    const v = at + k === 'scene.water' ? waters(n[k], w[k], m[k]) : EACH.test(at + k) ? both(n[k], w[k], m[k]) : group(m[k]) || group(w[k]) ? rejoin(n[k], w[k], m[k], `${at + k}.`) : m[k]
+    const v = at + k === 'scene.water' ? waters(n[k], w[k], m[k]) : EACH.test(at + k) ? both(n[k], w[k], m[k]) : (group(m[k]) || group(w[k])) && !whole(k, m[k]) && !whole(k, w[k]) ? rejoin(n[k], w[k], m[k], `${at + k}.`) : m[k]
     if (v === undefined || v === null || (Array.isArray(v) && !v.length && at + k !== 'scene.water') || (group(v) && !Object.keys(v).length)) delete out[k]
     else out[k] = v
   }
@@ -64,5 +66,5 @@ export function rejoin(there: unknown, was: unknown, mine: unknown, at = ''): Ba
 /** Without what the place says by itself. A camera path is only ever stored whole. */
 export function own(v: unknown, base: unknown): Bag {
   const b = group(base) ? base : {}
-  return put({}, Object.fromEntries(Object.entries((v ?? {}) as Bag).flatMap(([k, x]) => (equal(x, b[k]) ? [] : [[k, group(x) && k !== 'path' ? own(x, b[k]) : x]]))))
+  return put({}, Object.fromEntries(Object.entries((v ?? {}) as Bag).flatMap(([k, x]) => (equal(x, b[k]) ? [] : [[k, group(x) && k !== 'path' && !whole(k, x) ? own(x, b[k]) : x]]))))
 }

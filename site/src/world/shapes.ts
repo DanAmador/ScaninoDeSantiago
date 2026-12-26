@@ -1,12 +1,13 @@
-import type { PlaceNode, SplatInfo } from '../journey'
+import type { PlaceNode, SplatInfo, Vec3 } from '../journey'
 import { REACH } from './seats'
+import { roundOf } from './setup'
 import { spun } from './shift'
 import { type Shape, clamp } from './way'
 
 const metric = (p: PlaceNode) => !!p.transform && p.transformCertain !== false
 
 /** What was measured of a scan, in metres, as it was measured: before anybody turned it or made it larger. */
-function measured(p: PlaceNode, info?: SplatInfo): Shape {
+export function measured(p: PlaceNode, info?: SplatInfo): Shape {
   const own = p.stand ?? {}
   const more = { az: own.azimuth, dist: own.distance, side: own.side, dan: own.dan }
   if (metric(p)) {
@@ -36,12 +37,14 @@ function standing(p: PlaceNode, info?: SplatInfo): Shape {
     q.focus = spun(q.focus, turn, size)
   }
   if (clean?.reach) {
+    // A phone scan may be shown further out than its subject, see wide.ts. The camera then goes by the subject all the same.
+    if (info?.around && !metric(p) && clean.reach > q.edge) return q
     q.edge = clean.reach
     // What is wider than what is left of it cannot be seen. A drone scan fills the picture as one that ends there by itself does.
     q.across = Math.min(q.across, (metric(p) ? 1.25 : 2) * clean.reach)
   }
-  // Only drone scans can be cut round another middle.
-  if (clean?.middle && metric(p)) q.focus = [clean.middle[0], q.focus[1], clean.middle[1]]
+  // Only drone scans can be cut round another middle, and phone scans once they have a sphere.
+  if (clean?.middle && (metric(p) || p.scene?.sphere)) q.focus = [clean.middle[0], q.focus[1], clean.middle[1]]
   return q
 }
 
@@ -85,9 +88,19 @@ export function pieceOf(p: PlaceNode, info?: SplatInfo) {
   return { edge, x: focus[0], z: focus[2] }
 }
 
-/** Heights in metres between which a phone scan is shown, and the gap in front of it, as large as it stands now. */
+/** What is shown of a scan and what exploring stays around, metres from the place: the sphere that was chosen, or one round what stands
+ *  there now. */
+export function sphereOf(p: PlaceNode, info?: SplatInfo): { c: Vec3; r: number } {
+  const own = roundOf(p.scene)
+  if (own) return own
+  const { edge, focus, tall } = standing(p, info)
+  return { c: focus, r: Math.max(edge, 0.6 * tall) }
+}
+
+/** Heights in metres between which a phone scan is shown, the height from which on pale points are sky, and the gap in front of it, as large as it stands now. */
 export function gaps(p: PlaceNode) {
-  const { top = 1e6, floor = -1e6, front = 0 } = p.stand ?? {}
+  const { end, floor = -1e6, front = 0 } = p.stand ?? {}
+  const [sift, top] = end ?? [1e6, p.stand?.top ?? 1e6]
   const k = p.scene?.shift?.size ?? 1
-  return { top: top * k, floor: floor * k, front: front * k }
+  return { top: top * k, sift: sift * k, floor: floor * k, front: front * k }
 }

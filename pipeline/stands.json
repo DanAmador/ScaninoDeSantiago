@@ -1,350 +1,426 @@
 {
  "luma-porto-angel": {
   "azimuth": 0.158,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [14, 15, 16, 13, 10, 10, 11, 9], "close": [24, 28, 28, 16, 11, 11, 14, 14], "top": 4.5},
+  "steep": 0.332
  },
  "luma-scare-crow": {
   "azimuth": 0.7,
   "pitch": 0.22,
   "edge": 4.6,
-  "dan": [
-   1.9,
-   1.9
-  ],
+  "dan": [1.9, 1.9],
   "alone": "tall",
-  "turn": [
-   0.905,
-   0.785
-  ]
+  "turn": [0.7, 0.6],
+  "wide": {"r": [16, 16, 18, 14, 20, 20, 18, 16], "close": 24},
+  "steep": 0.364
  },
  "luma-villa-cha": {
   "azimuth": 2.611,
   "pitch": 0.24,
   "top": 2.7,
   "floor": 0.08,
-  "alone": "tall"
+  "alone": "tall",
+  "wide": {"r": 9, "close": 9, "top": 3.4},
+  "steep": 0.41
  },
  "luma-caxinas-brunnen": {
   "azimuth": -0.8,
   "pitch": 0.24,
-  "side": 1
+  "side": 1,
+  "wide": {"r": [24, 24, 36, 38, 30, 22, 18, 22], "close": 40},
+  "steep": -0.019
  },
  "luma-fiddler": {
   "azimuth": 0.05,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": 28, "close": 38},
+  "steep": 0.843
  },
  "luma-miguel-conch-tree": {
   "azimuth": 2.393,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": 16, "close": 32, "top": 2.4, "core": 3},
+  "steep": 0.844,
+  "edge": 2
  },
  "luma-tememos": {
   "azimuth": 0.431,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [14, 15, 24, 30, 32, 28, 26, 16], "close": 38},
+  "steep": 0.358
  },
  "luma-che-gue-bar-a": {
   "azimuth": 1.512,
   "pitch": 0.24,
   "alone": "all",
-  "turn": [
-   1.905,
-   1.178
-  ]
+  "turn": [1.905, 1.178],
+  "steep": 0.111
  },
  "luma-memory-grave": {
   "azimuth": 1.444,
   "pitch": 0.24,
-  "turn": [
-   2.229,
-   1.309
-  ]
+  "turn": [1.9, 0.9],
+  "wide": {"r": [3, 3, 12, 8, 7, 10, 6, 3.5], "close": [3, 3.5, 16, 8, 8, 14, 7, 3.5]},
+  "steep": 0.706
  },
  "luma-salvation-outpost": {
   "azimuth": 1.418,
   "pitch": 0.24,
   "alone": "tall",
-  "turn": [
-   1.287,
-   0.45
-  ]
+  "turn": [1.287, 0.45],
+  "wide": {"r": [3.5, 3.5, 6, 8, 7, 3.5, 3.5, 3.5], "close": [3.5, 4, 7, 12, 14, 4, 3.5, 3.5]},
+  "steep": 0.828
  },
  "luma-brunnen": {
   "edge": 5.4,
-  "focus": [
-   -1.5,
-   1.45,
-   -0.1
-  ],
+  "focus": [-1.5, 1.45, -0.1],
   "azimuth": 1.23,
   "pitch": 0.24,
   "alone": "all",
-  "turn": [
-   1.5,
-   0.45
-  ]
+  "turn": [1.5, 0.45],
+  "wide": {"r": [6, 10, 14, 12, 8, 5.4, 5.4, 6], "close": [8, 18, 22, 18, 14, 5.4, 5.4, 8], "top": 2.2},
+  "steep": 0.969
  },
  "luma-fisherman-caminha": {
   "azimuth": 1.001,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [18, 18, 18, 20, 26, 26, 22, 18], "close": 32},
+  "steep": 0.319
  },
  "luma-jalopi": {
   "azimuth": 0.789,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [6, 4, 4.5, 11, 9, 7, 6, 11], "close": [9, 7, 8, 16, 10, 8, 7, 16]},
+  "turn": [0.3, 1.6],
+  "steep": 0.589
  },
  "luma-fountain-roundabout": {
   "azimuth": 0.349,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [14, 20, 14, 11, 22, 28, 20, 24], "close": [20, 26, 18, 14, 26, 28, 26, 30]},
+  "steep": 0.818
  },
  "luma-piedras-do-caminho": {
   "azimuth": 2.741,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": 30, "close": 40},
+  "steep": 0.251
  },
  "luma-horsey": {
   "azimuth": -0.145,
   "pitch": 0.24,
   "alone": "all",
-  "turn": [
-   0.771,
-   1.178
-  ]
+  "turn": [0.771, 1.178],
+  "wide": {"r": [20, 15, 20, 20, 24, 18, 13, 14], "close": [22, 15, 22, 22, 26, 20, 14, 16]},
+  "steep": 0.159
  },
  "luma-memorial": {
   "azimuth": 0.841,
   "pitch": 0.24,
-  "turn": [
-   1.103,
-   1.309
-  ]
+  "turn": [1.1, 0.7],
+  "wide": {"r": [3, 3, 3, 6, 4, 3, 3, 4], "close": [3, 3, 3, 7, 5, 3, 3, 5]},
+  "steep": 0.741
  },
  "luma-albergue-pontevedra": {
   "azimuth": -2.299,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [14, 11, 9, 3, 2.4, 4, 4, 6], "close": [20, 14, 12, 3, 2.4, 5, 5, 10], "top": 7, "even": 0, "core": [3.9, 3.9, 3.9, 2.4, 2.4, 3.4, 3.9, 3.9]},
+  "steep": 0.097,
+  "turn": [-3.548, 1.375]
  },
  "luma-pontevedra-fountain": {
   "azimuth": 0.351,
   "pitch": 0.24,
-  "foot": 0.3
+  "foot": 0.3,
+  "wide": {"r": [5, 7, 20, 28, 30, 24, 26, 14], "close": 36},
+  "steep": 0.176
  },
  "luma-wooden-statues": {
   "azimuth": -0.6,
   "pitch": 0.24,
-  "top": 1.65
+  "top": 1.65, "end": [1.2, 2.2],
+  "wide": {"r": [2.4, 2.4, 2.4, 2.4, 1.2, 0.75, 0.8, 2], "close": [2.4, 2.4, 2.4, 2.4, 1.2, 0.75, 0.8, 2], "core": [2.4, 2.4, 2.4, 2.4, 1.2, 0.75, 0.8, 2], "top": 1.65},
+  "steep": 0.745
  },
  "luma-pilgrim-statue": {
   "azimuth": 0.62,
   "pitch": 0.24,
-  "side": -1
+  "side": -1,
+  "wide": {"r": [11, 13, 11, 7, 8, 15, 15, 11], "close": 22},
+  "turn": [-0.25, 1.9],
+  "steep": 0.754
  },
  "luma-pontesures": {
   "azimuth": 0.595,
   "pitch": 0.24,
-  "front": 6.4
+  "front": 6.4,
+  "wide": {"r": [7, 7, 15, 20, 19, 16, 8, 12], "close": [7, 8, 18, 30, 24, 20, 9, 20], "top": 16},
+  "turn": [1.2, 1.4],
+  "steep": 0.422
  },
  "luma-padron-square": {
   "azimuth": -0.315,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [16, 14, 18, 24, 18, 12, 10, 10], "close": [26, 20, 20, 26, 20, 14, 12, 16], "top": 14},
+  "steep": 0.1
  },
  "luma-padron-church": {
   "azimuth": 1.088,
   "pitch": 0.24,
   "alone": "all",
-  "turn": [
-   0.913,
-   0.45
-  ]
+  "turn": [0.913, 0.45],
+  "steep": -0.058
  },
  "luma-caga-tio": {
   "azimuth": -0.161,
   "pitch": 0.24,
-  "dan": [
-   1.0,
-   -0.9
-  ]
+  "dan": [1.0, -0.9],
+  "steep": 0.368,
+  "turn": [-0.161, 0.5]
  },
  "luma-sanatorio-psiquaitrico": {
   "azimuth": 0.842,
   "pitch": 0.24,
-  "turn": [
-   0.58,
-   0.785
-  ]
+  "turn": [0.597, 0.445],
+  "wide": {"r": [42, 46, 46, 34, 26, 26, 28, 34], "close": [55, 55, 50, 34, 26, 26, 30, 40], "top": 24},
+  "steep": -0.053
  },
  "luma-carts": {
   "azimuth": 1.963,
   "pitch": 0.24,
-  "top": 1.9
+  "top": 1.9,
+  "wide": {"r": 14, "close": 14, "top": 3.2, "blur": [3, 6], "core": [2.9, 2.9, 2.9, 2.9, 2.3, 2.3, 2.9, 2.9]},
+  "turn": [0.9, 1.3],
+  "steep": 0.78
  },
  "luma-facistol": {
   "azimuth": -2.559,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": 14, "close": 14, "top": 8, "blur": [3, 6], "core": 1.6},
+  "steep": 0.558
  },
  "luma-baskets": {
   "azimuth": -1.397,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "top": 2.3,
+  "wide": {"r": [3, 4, 14, 4, 3, 6, 5, 3], "close": [3, 4, 14, 4, 3, 6, 5, 3], "top": 3.7, "core": [1.2, 2.2, 2.2, 2.2, 2.2, 2.2, 2.2, 1.5]},
+  "turn": [-1.75, 0.65],
+  "steep": 0.625
  },
  "luma-galician-spring-costumes": {
   "azimuth": 0.584,
   "pitch": 0.24,
   "alone": "all",
-  "turn": [
-   0.584,
-   0.45
-  ]
+  "turn": [0.584, 0.45],
+  "steep": 0.561
  },
  "luma-gallego-boats": {
   "azimuth": -1.498,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": 14, "close": 14, "top": 4, "blur": [3, 6], "core": 2.7},
+  "turn": [-0.6, 1.3],
+  "steep": 0.328
  },
  "luma-cathedral-santiago-side": {
-  "azimuth": 2.911,
+  "azimuth": 0.151,
   "pitch": 0.24,
-  "turn": [
-   2.911,
-   1.047
-  ]
+  "turn": [0.151, 0.7],
+  "wide": {"r": [55, 46, 36, 33, 33, 33, 38, 50], "close": [69, 60, 41, 33, 33, 33, 45, 63], "top": 57},
+  "steep": -0.195
  },
  "luma-compostela-stairs": {
   "azimuth": -2.074,
   "pitch": 0.6,
-  "turn": [
-   -2.423,
-   1.309
-  ]
+  "turn": [-2.6, 0.65],
+  "wide": {"r": [6, 7, 16, 20, 20, 18, 6, 6], "close": [7, 10, 16, 24, 28, 28, 20, 10], "top": 4.6, "sky": 1},
+  "steep": 0.819
  },
  "luma-goal-obelisk": {
   "azimuth": 2.216,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": 12, "close": 18, "wood": 1},
+  "steep": 0.792,
+  "dan": [0.95, -0.3]
  },
  "luma-heavy-water-stone-bridge": {
   "azimuth": -1.857,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [18, 20, 24, 28, 30, 20, 13, 16], "close": [24, 30, 36, 40, 40, 20, 13, 18]},
+  "steep": 0.859
  },
  "luma-negreira": {
   "azimuth": -0.3,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [16, 20, 26, 28, 28, 24, 6, 7], "close": [20, 24, 30, 32, 32, 28, 8, 9], "top": 15, "even": 0},
+  "steep": 0.082
  },
  "luma-abandoned-house": {
   "azimuth": -0.345,
   "pitch": 0.24,
-  "front": 3.8
+  "front": 3.8,
+  "wide": {"r": 5.1, "close": 5.1, "top": 5},
+  "turn": [-0.495, 0.45],
+  "steep": 0.223
  },
  "luma-vending-machine-of-hope": {
   "azimuth": -0.821,
   "pitch": 0.24,
-  "turn": [
-   -1.475,
-   1.178
-  ]
+  "turn": [-1.0, 0.8],
+  "wide": {"r": [6, 8, 6, 7, 12, 12, 4, 3.2], "close": [7, 9, 6, 8, 14, 12, 4, 3.2]},
+  "steep": 0.954
  },
  "luma-stone-house": {
   "azimuth": 2.512,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [9, 2.8, 2.8, 6, 7, 5, 5, 9], "close": [13, 2.8, 2.8, 7, 12, 8, 9, 14], "top": 4.5, "core": [5, 2.8, 2.8, 4, 5, 5, 5, 5]},
+  "steep": 0.182,
+  "turn": [2.237, 0.725]
  },
  "luma-corzon-grave": {
   "azimuth": -0.655,
-  "pitch": 0.4
+  "pitch": 0.4,
+  "wide": {"r": [10, 16, 28, 16, 11, 9, 6, 7], "close": [14, 26, 36, 24, 12, 8.5, 6, 7]},
+  "turn": [0.2, 1.8],
+  "steep": -0.077
  },
  "luma-conch-necklace-obelisk": {
   "azimuth": 0.161,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [11, 14, 18, 14, 8, 10, 16, 14], "close": [11, 20, 35, 16, 10, 14, 24, 18]},
+  "turn": [0.16, 1.2],
+  "steep": 0.751
  },
  "luma-vakner": {
   "azimuth": -0.742,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": 18, "close": 32, "even": 0.7},
+  "steep": 0.605
  },
  "luma-caravana-de-lys": {
   "azimuth": 1.234,
   "pitch": 0.24,
-  "top": 2.5
+  "top": 2.5,
+  "wide": {"r": [5, 5.5, 6, 6, 9, 12, 9, 5], "close": [5, 6, 6, 7, 10, 18, 14, 5], "top": 2.4},
+  "steep": 0.379,
+  "turn": [1.734, 1.6]
  },
  "luma-cruceiro-da-armada": {
   "azimuth": 2.313,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [1.4, 1.4, 3, 9, 12, 10, 2.4, 1.4], "close": [1.4, 1.4, 3, 9, 12, 10, 2.4, 1.4], "top": 8, "sky": 1, "core": [1.4, 1.4, 2, 4, 4, 4, 2.4, 1.4], "wood": 0.5, "over": 1.2},
+  "steep": 0.114,
+  "edge": 2.2
  },
  "luma-cee-no-camino": {
   "azimuth": -0.624,
   "pitch": 0.24,
-  "side": 1
+  "side": 1,
+  "wide": {"r": 30, "close": 36},
+  "steep": 0.497
  },
  "luma-plaza-8-de-marzo-dia-de-muller": {
   "azimuth": -1.069,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": 32, "close": 41, "top": 15, "even": 0.2},
+  "steep": 0.402
  },
  "luma-os-defensores-das-liberdades": {
   "azimuth": -1.774,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": 22, "close": 35},
+  "steep": 0.273
  },
  "luma-fisterra-way-sunrise": {
   "azimuth": 2.095,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [24, 18, 22, 20, 16, 10, 12, 28], "close": [30, 24, 34, 34, 24, 10, 14, 38]},
+  "steep": 0.42
  },
  "luma-giuseppe-stand": {
   "azimuth": 1.924,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [26, 14, 9, 8, 9, 16, 28, 28], "close": [36, 18, 10, 9, 10, 18, 30, 34], "top": 7},
+  "steep": 0.282,
+  "turn": [2.524, 1.5]
  },
  "luma-fisterra-beach": {
   "azimuth": 0.206,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [14, 8, 5.5, 5, 5, 6, 9, 11], "close": [16, 8, 5.5, 5, 5, 7, 10, 13]},
+  "steep": 0.009
  },
  "luma-fisterra-roundabout": {
   "azimuth": 3.067,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [38, 36, 32, 24, 7, 8, 14, 30], "close": 40, "top": 18},
+  "steep": 0.154
  },
  "luma-alley-way": {
   "azimuth": -2.58,
   "pitch": 0.4,
-  "turn": [
-   -1.489,
-   0.916
-  ]
+  "turn": [-1.489, 0.916],
+  "steep": 0.883
  },
  "luma-fisterra-ancla": {
   "azimuth": 1.211,
   "pitch": 0.24,
-  "top": 2.35
+  "top": 2.35, "end": [2.2, 4],
+  "lie": {"turn": -1.13, "east": 6, "south": -14}, "whole": [5, 5.3, 2.7],
+  "wide": {"r": [14, 8, 10, 14, 12, 12, 18, 18], "close": [30, 9, 10, 30, 35, 35, 35, 35]},
+  "steep": 0.351
  },
  "luma-the-pilgrim": {
   "azimuth": 1.274,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [2.2, 3.4, 9, 6, 5, 6, 12, 2.6], "close": [4.1, 5, 12, 8, 5, 8, 16, 6], "core": [2.2, 3.2, 4.1, 4.1, 4.1, 4.1, 4.1, 2.4]},
+  "steep": 0.641,
+  "turn": [2.448, 1.45]
  },
  "luma-postcard-alley": {
   "azimuth": -0.095,
   "pitch": 0.24,
-  "turn": [
-   0.036,
-   1.178
-  ]
+  "turn": [-0.3, 0.22],
+  "steep": 0.354
  },
  "luma-as-eiras-pilgrim-statue": {
   "azimuth": -1.337,
   "pitch": 0.24,
-  "top": 2.85
+  "top": 2.85, "end": [2.55, 3.45],
+  "wide": {"r": [14, 16, 16, 8, 5, 3.5, 5, 9], "close": [16, 18, 18, 14, 8, 5, 7, 14], "top": 2.6, "over": 3.3},
+  "steep": 0.656
  },
  "luma-weirdest-fucking-shower-ever": {
   "azimuth": -2.4,
   "pitch": 0.24,
-  "turn": [
-   -2.645,
-   0.654
-  ]
+  "turn": [-2.645, 0.654],
+  "steep": 0.768
  },
  "luma-lires-tractor-lookout": {
   "azimuth": -0.206,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": [13, 13, 16, 20, 22, 22, 20, 12], "close": 32, "even": 0.3},
+  "steep": 0.559
  },
  "luma-sports-car": {
   "azimuth": -0.624,
-  "pitch": 0.5
+  "pitch": 0.5,
+  "wide": {"r": [0.6, 0.6, 0.7, 0.7, 0.6, 0.45, 0.45, 0.6], "close": [1, 1, 1.2, 1.2, 1, 0.7, 0.7, 1]},
+  "steep": 1.233,
+  "alone": "all"
  },
  "luma-random-muxia-plaza": {
   "azimuth": -1.394,
   "pitch": 0.24,
-  "turn": [
-   -1.263,
-   0.916
-  ]
+  "turn": [-1.35, 0.5],
+  "wide": {"r": [24, 17, 17, 19, 17, 20, 34, 32], "close": 40},
+  "steep": 0.001
  },
  "luma-muxia-albergue-rooftop": {
   "azimuth": 2.325,
-  "pitch": 0.24
+  "pitch": 0.24,
+  "wide": {"r": 42, "close": 55},
+  "turn": [2.325, 0.25],
+  "steep": 0.132
  }
 }

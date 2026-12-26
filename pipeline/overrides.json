@@ -1,9 +1,5 @@
 {
  "places": {
-  "drone-0015": {
-   "assets": [],
-   "display": "none"
-  },
   "drone-0001": {
    "view": {
     "portrait": {
@@ -500,6 +496,14 @@
       6.85
      ]
     }
+   },
+   "position": [
+    -8.5443246,
+    42.881274
+   ],
+   "fitted": {
+    "by": "map",
+    "within": 2
    }
   },
   "luma-compostela-stairs": {

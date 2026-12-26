@@ -7,11 +7,14 @@ import { holding } from './Settings'
 import { redo, undo, useSteps } from './history'
 import { ctx } from './look'
 import * as run from './run'
+import { middle } from './look'
+import { isPart } from './parts'
+import { end, useRide } from './ride'
 import { Arming } from '../clean/Clean'
 import { useClean } from '../clean/live'
 import { arm } from '../clean/shapes'
 import { board, cancel } from './stage'
-import { before, choose, is, open, put, useHandles } from './store'
+import { before, choose, is, open, part, put, useHandles } from './store'
 import './handles.css'
 
 /** What lies over the picture for the settings: their names and handles, and one bar with what one does with them. */
@@ -20,6 +23,8 @@ export function Hands() {
   const { bare, raw, camera } = useStudio()
   const preview = useHandles((q) => q.preview)
   const on = run.useRun((q) => q.on)
+  const riding = useRide((q) => q.on)
+  const key = useHandles((q) => q.key)
   useEffect(() => {
     board(root.current)
     addEventListener('keydown', keys, true)
@@ -36,10 +41,14 @@ export function Hands() {
     <>
       <div className='hands' ref={root} />
       {!bare && !raw && !on && camera !== 'photo' && <Arming />}
+      {!bare && !raw && !on && !riding && camera === 'free' && (key === 'me' || key === 'water') && <Cross />}
       {preview ? <Preview /> : bare || camera === 'photo' ? null : on ? <Film /> : !raw && <Bar />}
     </>
   )
 }
+
+/** Where "here" is: the middle of what is free of the picture. */
+const Cross = () => <i className='cross' aria-hidden ref={(e) => { if (e) e.style.top = `${((1 - middle().y) / 2) * 100}%` }} />
 
 function keys(e: KeyboardEvent) {
   // Escape ends the pointing first, see review/Review.tsx
@@ -63,16 +72,16 @@ function keys(e: KeyboardEvent) {
   if (is().preview) { stop(); return leave() }
   if (run.useRun.getState().on) { stop(); return run.stop() }
   if (useClean.getState().arming) { stop(); return arm() }
-  if (is().tip) { stop(); return put({ tip: undefined }) }
+  if (useRide.getState().on) { stop(); return end() }
+  if (isPart(is().key)) { stop(); return part() }
   if (is().key) { stop(); return choose() }
-  if (is().all) { stop(); put({ all: false }) }
 }
 
 const Icon = ({ d }: { d: string }) => <svg viewBox='0 0 20 20' aria-hidden className='arrow'><path d={d} /></svg>
 const DO = {
   handles: 'M10 2.5v15M2.5 10h15M10 2.5L7.8 5M10 2.5L12.2 5M10 17.5L7.8 15M10 17.5l2.2-2.5M2.5 10L5 7.8M2.5 10L5 12.2M17.5 10L15 7.8M17.5 10L15 12.2',
   undo: 'M7 4L3 8l4 4M3.4 8H12a4.5 4.5 0 0 1 0 9H8', redo: 'M13 4l4 4-4 4M16.6 8H8a4.5 4.5 0 0 0 0 9h4',
-  before: 'M10 2.5v15M3 5h4.5v10H3M17 5h-4.5v10H17', way: 'M3 16c5 0 3-11 8-11h5M13.5 2.5L16.5 5l-3 2.5', guest: 'M1.8 10S5 4.8 10 4.8 18.2 10 18.2 10 15 15.2 10 15.2 1.8 10 1.8 10M10 7.7a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6',
+  before: 'M10 2.5v15M3 5h4.5v10H3M17 5h-4.5v10H17', guest: 'M1.8 10S5 4.8 10 4.8 18.2 10 18.2 10 15 15.2 10 15.2 1.8 10 1.8 10M10 7.7a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6',
 }
 function Bar() {
   const { back, on } = useSteps()
@@ -85,7 +94,6 @@ function Bar() {
       <button disabled={!back} onClick={() => undo()} aria-label='Undo' title='Undo'><Icon d={DO.undo} /></button>
       <button disabled={!on} onClick={() => redo()} aria-label='Redo' title='Redo'><Icon d={DO.redo} /></button>
       <button disabled={!some} aria-pressed={held} title={dirty ? 'Hold: as it was saved' : 'Hold: without your choices'} {...holding(() => before(true), () => before(false))}><Icon d={DO.before} /><span>{held ? (dirty ? 'As saved' : 'Without your choices') : 'Hold: before'}</span></button>
-      <button disabled={!run.possible()} onClick={() => { const c = ctx(); if (!c) return; open('way'); run.start(c, !c.drone) }}><Icon d={DO.way} /><span>Way in and out</span></button>
       <button onClick={() => visit()}><Icon d={DO.guest} /><span>As visitors see it</span></button>
     </div>
   )
@@ -157,4 +165,7 @@ useStudio.subscribe((a, b) => { if (a.id !== b.id || a.screen !== b.screen || (a
 // For tests, next to what world.ts puts there.
 import * as stage from './stage'
 import * as history from './history'
-Object.assign(window, { handles: { stage, history, run, use: useHandles, choose, open, ctx } })
+import * as parts from './parts'
+import * as ride from './ride'
+import * as simple from './simple'
+Object.assign(window, { handles: { stage, history, run, use: useHandles, choose, open, part, ctx, parts, ride, simple } })

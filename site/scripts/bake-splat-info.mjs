@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
+import { bubble, wideable } from './bubble.mjs'
 import { pct, survey, turn } from './ground.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -114,6 +115,13 @@ for (const place of journey.places)
       groundColor: mean.map(round),
       ...(upright && { upright: upright.map((v) => Math.round(v * 1e4) / 1e4) }),
       entry: { dir: entry.dir, dist: entry.dist },
+    }
+    // The ground around the subject, for scans that are shown wider than that (src/world/wide.ts).
+    if (wideable(place)) {
+      const { around, file: patch } = bubble(place, b)
+      fs.mkdirSync(path.join(dataDir, 'patches'), { recursive: true })
+      fs.writeFileSync(path.join(dataDir, 'patches', place.id + '.bin'), patch)
+      out[asset.url].around = around
     }
     const R = (p) => pct(r, p).toFixed(2)
     console.log(asset.url.padEnd(48), 'v' + version, 'sh' + b[12], n, 'c', c.map((v) => v.toFixed(2)).join(','), 'r25/50/70/90', R(0.25), R(0.5), R(0.7), R(0.9), 'entry', entry.dist, entry.blocked.toFixed(1), 'y', pct(ys, 0.03).toFixed(2), ground.toFixed(2))

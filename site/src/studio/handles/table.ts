@@ -1,7 +1,7 @@
 import type { Vec3 } from '../../journey'
 import { HIDDEN, plays } from '../../world/hidden'
-import { REACH, SEATS } from '../../world/seats'
-import { PITCH, SOFT, graded, gradeOf, pathOf } from '../../world/setup'
+import { SEATS } from '../../world/seats'
+import { PITCH, SOFT, graded, gradeOf } from '../../world/setup'
 import { hourOf } from '../../world/shift'
 import { DRIFT } from '../../world/way'
 import type { Entry } from '../api'
@@ -10,17 +10,18 @@ import { equal } from '../desk'
 import { now } from '../state'
 import type { Part } from './history'
 import { is } from './store'
-import { type Ctx, MOST, bounds, circle, comes, danOf, deg, edge, metres, rad, round, viewOf, wind } from './look'
+import { type Ctx, MOST, bounds, circle, comes, danOf, deg, metres, rad, round, viewOf, wind } from './look'
 
 // Every number the site is told about a place, once. The panel, the names on the picture and the list in docs/scene-settings.md
 // are all made from this. Another kind of setting (water, shapes that clean up) adds its lines with add() and its handles in kinds.ts.
 
-export type Group = 'stand' | 'shown' | 'clear' | 'look' | 'way' | 'mood' | 'about'
+export type Group = 'simple' | 'stand' | 'shown' | 'clear' | 'look' | 'way' | 'mood' | 'about'
+/** Everything under "More". The five parts above it are the group 'simple' (partLines.ts). */
 export const GROUPS: [Group, string, string][] = [
   ['stand', 'Where it stands', 'The scan on the map.'],
   ['shown', 'How it is shown', 'How much of the scan visitors see.'],
   ['clear', 'Clean up', 'Takes away what floats in the air. Nothing is lost: every scan keeps all its points.'],
-  ['look', 'Where one looks from', 'The views, and how far visitors can move.'],
+  ['look', 'Closer view', 'Where exploring begins for a scan that is not on the walk, and how far one can move while exploring.'],
   ['way', 'Way in and out', 'How it appears on the walk, and goes again.'],
   ['mood', 'Mood', 'Light, colour, fog and sun.'],
   ['about', 'About this place', 'Its name, and what is known.'],
@@ -254,20 +255,9 @@ const items: Item[] = [
   },
   // ---- how it is shown
   {
-    key: 'circle', group: 'shown', name: 'Circle that is shown', hint: 'Beyond it the land of the map goes on. The walk always stays outside of it.', paths: ['scene.clean.reach'], sign: 'a ring on the ground; drag its edge',
-    read: (c, e) => (e.scene?.clean?.reach === undefined ? `as usual, ${metres(edge(c))} from its middle` : `${metres(circle(c, e).outer)} from its middle`),
-    why: (c) => ({ tag: 'standard', text: REACH[c.id] ? 'as far as the scan is good' : c.drone ? 'everything that was scanned' : 'the thing itself and the ground around it' }),
-    dials: (c) => [{ name: 'Show only up to', min: c.drone ? 10 : 2, max: Math.round(Math.min(400, Math.max(20, edge(c) * 1.5))), step: c.drone ? 1 : 0.5, get: (_, e) => circle(c, e).outer, put: (_, v) => ({ scene: { clean: { reach: Math.max(2, v) } } }), read: metres }],
-  },
-  {
-    key: 'soft', group: 'shown', name: 'Soft edge', hint: 'Between the two rings the scan melts into the map.', paths: ['scene.clean.soft'], on: (c) => c.drone && c.e.scene?.clean?.reach !== undefined, sign: 'the inner ring; drag it',
+    key: 'soft', group: 'shown', name: 'Soft edge', hint: 'Between the two rings the scan melts into the map. The outer one is the sphere.', paths: ['scene.clean.soft'], on: (c) => c.drone, sign: 'the inner ring; drag it',
     read: (c, e) => { const k = circle(c, e); return `the outer ${metres(k.outer - k.inner)}` }, why: standard('the outer 15 percent'),
     dials: (c) => [{ name: 'Melts over', min: 0, max: 0.9, step: 0.01, ...number('scene.clean.soft', SOFT), read: (v) => metres(circle(c).outer * v) }],
-  },
-  {
-    key: 'middle', group: 'shown', name: 'Middle of the circle', paths: ['scene.clean.middle'], on: (c) => c.drone && c.e.scene?.clean?.reach !== undefined, sign: 'a point in the ring; drag it',
-    read: (_, e) => { const [x, z] = e.scene?.clean?.middle ?? [0, 0]; return Math.hypot(x, z) < 0.05 ? 'the middle of the scan' : `${metres(Math.hypot(x, z))} ${wind(x, z)} of the middle` }, why: standard('the middle of the scan'),
-    dials: () => [0, 1].map((k) => ({ name: k ? 'North and south' : 'East and west', min: -100, max: 100, step: 0.5, get: (_: Ctx, e: Entry) => (e.scene?.clean?.middle?.[k] ?? 0) * (k ? -1 : 1), put: (c: Ctx, v: number) => { const m = [...(c.e.scene?.clean?.middle ?? [0, 0])] as [number, number]; m[k] = k ? -v : v; return { scene: { clean: { middle: m } } } }, read: (v: number) => (v ? `${metres(v)} ${k ? (v > 0 ? 'north' : 'south') : v > 0 ? 'east' : 'west'}` : '0') })),
   },
   {
     key: 'setting', group: 'shown', name: 'Kind of place', hint: 'Indoors: once somebody goes closer there is no sky, land or fog around it, only the dark. On the walk it stands in the land like all others.', paths: ['scene.setting'], sign: 'nothing to place in space; the sky and land around it change',
@@ -284,10 +274,8 @@ const items: Item[] = [
     read: (_, e) => { const v = e.scene?.clean?.haze ?? 0; return v ? `${Math.round(v * 100)}%` : 'off' }, why: standard('off'), dials: () => [tone('scene.clean.haze', 0, 'Strength', 0, 1, 0.02, (v) => (v ? `${Math.round(v * 100)}%` : 'off'))],
   },
   // ---- where one looks from
-  view('arrive', 'Arrival view, computer', true, false, 'Where the walk comes down to: beside the scan, with the land around it. It never goes within the circle, so from there a view drawn nearer stays at its edge.'),
-  view('arrivePhone', 'Arrival view, phone', true, true, 'The same on a phone. Until it is chosen, the walk stands far enough off there for a narrow picture.'),
-  view('closer', 'Closer view, computer', false, false, 'What visitors see after pressing the place. Only then does the camera go nearer.'),
-  view('closerPhone', 'Closer view, phone', false, true, 'What visitors see after pressing the place on a phone.'),
+  view('closer', 'Closer view, computer', false, false, 'Where exploring begins for a scan that is not on the walk. On the walk it begins with the picture that is there.'),
+  view('closerPhone', 'Closer view, phone', false, true, 'The same on a phone.'),
   {
     key: 'around', group: 'look', name: 'How far one can turn', paths: ['scene.limits.yaw'], sign: 'a fan on the ground around the middle; drag either side',
     read: (_, e) => { const y = e.scene?.limits?.yaw; return y && y[1] < Math.PI - 0.01 ? `${deg(y[1])}° to each side` : 'all the way round' }, why: standard('all the way round'),
@@ -302,10 +290,6 @@ const items: Item[] = [
     key: 'range', group: 'look', name: 'How near and far', hint: 'After pressing the place. Farther away than this, one is back on the walk.', paths: ['scene.limits.distance'], sign: 'two marks on the line from the middle to the camera; drag them',
     read: (c, e) => rangeOf(c, e).map(metres).join(' to '), why: () => ({ tag: 'standard', text: 'so that the land around stays in the picture' }),
     dials: (c) => [0, 1].map((k) => ({ name: k ? 'Farthest' : 'Nearest', min: round(c.foot.entry * 0.05, 1), max: Math.round(c.foot.entry * 6), step: 0.1, even: true, get: (_: Ctx, e: Entry) => rangeOf(c, e)[k], put: (d: Ctx, v: number) => limit(d, 'distance', k, v), read: metres })),
-  },
-  {
-    key: 'path', group: 'look', name: 'Camera path', hint: 'After pressing the place the camera glides through these views by itself, until somebody touches the picture. The walk itself stays beside the scan.', paths: ['scene.path', 'scene.move'], sign: 'a curve with a small camera at each view; drag a camera',
-    read: (_, e) => { const p = pathOf(e.scene); return p ? `${p.keys.length} views in ${p.seconds} s` : 'none, the picture stands still' }, why: standard('none, the picture stands still'),
   },
   // ---- the way in and out
   come('from', 'Begins to appear', 'So far before the place on the path.', (v) => `${metres(v)} before`, 'the first mark on the path; drag it along'),
@@ -339,12 +323,8 @@ const items: Item[] = [
     key: k, group: 'mood', name, strip: true, paths: ['scene.look.' + k], sign: 'no place in space; the strip of colours in the panel, before and after', read: (_, e) => read((at(e, 'scene.look.' + k) as number | undefined) ?? usual), why: standard('as filmed'), dials: () => [tone('scene.look.' + k, usual, name, min, max, step, read)],
   })),
   {
-    key: 'fog', group: 'mood', name: 'Soft fog', hint: 'The far side goes soft, what is near stays clear.', paths: ['scene.look.haze'], on: outside, sign: 'the rings of "How far one sees" show where it is',
-    strip: true, read: (_, e) => { const v = e.scene?.look?.haze ?? 0; return v ? `${Math.round(v * 100)}%` : 'none' }, why: standard('none'), dials: () => [tone('scene.look.haze', 0, 'Soft fog', 0, 1, 0.02, (v) => (v ? `${Math.round(v * 100)}%` : 'none'))],
-  },
-  {
     key: 'sight', group: 'mood', name: 'How far one sees', hint: 'Between the rings the fog grows thick, seen from the closer view. It only shows with some soft fog.', paths: ['scene.look.sight'], on: outside, sign: 'two rings around the camera of the closer view; drag the outer one',
-    read: (c, e) => `${metres(sightOf(c, e))}${e.scene?.look?.haze ? '' : ', no fog now'}`, why: () => ({ tag: 'standard', text: 'from how far away one stands' }),
+    read: (c, e) => `${metres(sightOf(c, e))}${e.scene?.fog ?? e.scene?.look?.haze ? '' : ', no fog now'}`, why: () => ({ tag: 'standard', text: 'from how far away one stands' }),
     dials: (c) => [{ name: 'Up to', min: 10, max: 3000, step: 5, even: true, get: (_, e) => sightOf(c, e), put: (_, v) => ({ scene: { look: { sight: v } } }), read: metres }],
   },
   {
@@ -356,11 +336,11 @@ const items: Item[] = [
   { key: 'name', group: 'about', name: 'Name', paths: ['scene.about.name'], words: { most: 80 }, sign: 'the name at the middle', read: (c, e) => e.scene?.about?.name ?? c.p.name, why: () => ({ tag: 'standard', text: 'from the list of places' }) },
   { key: 'text', group: 'about', name: 'Text', hint: 'Kept for the site. It does not show it yet.', paths: ['scene.about.text'], words: { most: 600, long: true }, sign: 'words only', read: (_, e) => e.scene?.about?.text ?? 'none yet', why: standard('none yet') },
   {
-    key: 'dan', group: 'about', name: 'Where Dan stood', hint: 'In the game this is the spot to press. Otherwise the figure of the walk stands or sits there.', paths: ['scene.dan'], on: (c) => c.drone, sign: 'a figure; drag it, or the arrow for where it looks',
+    key: 'dan', group: 'about', name: 'Spot to press', hint: 'In the game this is where visitors find Dan.', paths: ['scene.dan'], on: (c) => c.drone && inGame(c, c.e), sign: 'a figure; drag it, or the arrow for where it looks',
     read: (c, e) => { const { at: [x, , z] } = danOf(c, e); return `${metres(Math.hypot(x, z))} ${wind(x, z)} of the middle` }, why: (c) => (SEATS[c.id] ? { tag: 'measured', text: 'where the drone saw Dan' } : HIDDEN[c.id] ? { tag: 'measured', text: 'where the photos show Dan' } : { tag: 'standard', text: 'beside it, looking at it' }),
   },
   {
-    key: 'find', group: 'about', name: 'Find me', hint: 'Whoever presses on Dan in the scan gets a small surprise. Nothing on the site gives it away.', paths: ['scene.find'], on: (c) => c.drone, sign: 'the figure of "Where Dan stood"; "Try it" plays the surprise there',
+    key: 'find', group: 'about', name: 'Find me', hint: 'Whoever presses on Dan in the scan gets a small surprise. Nothing on the site gives it away.', paths: ['scene.find'], on: (c) => c.drone, sign: 'the figure of "Spot to press"; "Try it" plays the surprise there',
     read: (c, e) => (inGame(c, e) ? 'in the game' : 'not in the game'), why: (c) => (HIDDEN[c.id] ? { tag: 'measured', text: 'Dan can be made out in this scan' } : { tag: 'standard', text: 'nobody has made out Dan here for certain' }),
     // Without a known spot it begins where the figure stands, to be dragged from there.
     choice: { options: [['yes', 'In the game'], ['no', 'Leave it out']], get: (e, c) => (inGame(c, e) ? 'yes' : 'no'), put: (v, c) => ({ scene: { find: v === 'yes', ...(v === 'yes' && !HIDDEN[c.id] && !c.e.scene?.dan ? { dan: { at: danOf(c).at.map((x) => round(x)) as Vec3 } } : {}) } }) },

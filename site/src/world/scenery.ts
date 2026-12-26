@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { PHONE } from '../config'
+import { FIGURE, PHONE } from '../config'
 import type { World } from '../journey'
 import { AMOUNT, heed, quality, useQuality } from '../quality'
 import { Ground } from './ground'
@@ -9,8 +9,8 @@ import { near } from './shared'
 import { later } from '../net'
 import { get } from '../store'
 import type { Splats } from './splats'
-import type { Terrain } from './terrain'
-import { grove } from './trees'
+import type { Box, Terrain } from './terrain'
+import { eyes, grove } from './trees'
 import type { Towns } from './towns'
 import type { Verge } from './tsl'
 import { Companion } from './walker/companion'
@@ -19,6 +19,8 @@ import { type Stop, smooth } from './way'
 /** Metres of path before and after a scan along which something grows, and how much earlier it is fetched and planted. */
 const LEAD = 1100
 const EARLY = 1500
+/** Metres between which the light on the path goes out. */
+const SEEN = [600, 200]
 
 /** What makes one place out of land and scan where the camera comes down: Dan himself, the plants around him, the grass
  *  at the edge of the path and at the rim of the scan. High above the land nothing of it is drawn. */
@@ -29,6 +31,7 @@ export class Scenery {
   private at?: Stop['p']
   private ground?: Ground
   private asked = false
+  private rim?: object
   private stop: () => void
   /** A tree of nothing, kept so that its shader stays prepared. */
   private sample = grove(new THREE.DataTexture(new Float32Array(8), 2, 1, THREE.RGBAFormat, THREE.FloatType), ROW, { plants: 1, leaves: 1, near: 0, far: 1 })
@@ -43,6 +46,7 @@ export class Scenery {
 
   /** The figure is small and drawn with the other shaders, so it can be prepared with them. */
   samples = () => {
+    if (!FIGURE) return [this.sample.group]
     this.companion.group.visible = true
     return [this.companion.group, this.sample.group]
   }
@@ -76,8 +80,9 @@ export class Scenery {
     const p = this.at
     if (!p || !this.ground || !this.verge) return
     const { x, z, edge } = this.splats.pieceOf(p)
+    this.rim = this.splats.live.get(p.id)?.wide
     const metric = this.splats.foot(p).metric
-    this.verge.settle(this.ground, { x: p.x + x, z: p.z + z, edge: metric ? 0 : edge }, [p.s - 60, p.s + 48])
+    this.verge.settle(this.ground, { x: p.x + x, z: p.z + z, edge: metric ? 0 : edge, ring: this.splats.live.get(p.id)?.wide?.r }, [p.s - 60, p.s + 48])
   }
   private move(p: Stop['p']) {
     this.at = p
@@ -92,15 +97,22 @@ export class Scenery {
     // The nearest scan along the path.
     const v = rig.stops.reduce((a, b) => (Math.abs(b.s - rig.s) < Math.abs(a.s - rig.s) ? b : a))
     const { seat } = v
-    companion.update(dt, { ...rig.now.walker, place: v.p, seat }, origin, camera.position, height, seat ? rig.base(v.p) : 0, !rig.moving, this.covers(camera.position, rig, origin))
-    // Where the drone filmed him he is in the scan as well. There is only one of him.
-    this.splats.sit(v.p.id, seat ? 1 - companion.shown : 1)
+    const wide = this.splats.live.get(v.p.id)?.wide
+    // It is asked for again once its rim is known.
+    if (this.at === v.p && this.rim !== wide) this.dress()
+    if (FIGURE) {
+      companion.update(dt, { ...rig.way.walker(rig.u, rig.now), place: v.p, seat, firm: this.splats.live.get(v.p.id)?.rim?.firm }, origin, camera.position, height, seat ? rig.base(v.p) : 0, !rig.moving, this.covers(camera.position, rig, origin))
+      // Where the drone filmed him he is in the scan as well. There is only one of him.
+      this.splats.sit(v.p.id, seat ? 1 - companion.shown : 1)
+      if (wide) this.splats.guest(v.p.id, v.spot.x, v.spot.z, 1 - companion.shown * rig.near)
+    } else companion.feet.set(rig.pose.x - origin.x, 0, rig.pose.z - origin.z)
+    this.near = smooth(SEEN[0], SEEN[1], rig.pose.dist)
     near.walk = rig.near
 
     const [far, dist] = [Math.abs(v.s - rig.s), rig.pose.dist]
     if (far > LEAD + EARLY || dist > 4500 || rig.pose.lift > 1e4) {
       this.plants?.update(origin, camera.position, rig.pose, false)
-      this.verge?.update(origin, rig.s, companion.feet, false)
+      this.verge?.update(origin, rig.s, companion.feet, camera.position, false)
       return
     }
     if (this.at !== v.p) this.move(v.p)
@@ -110,7 +122,9 @@ export class Scenery {
     }
     if (!this.asked) void this.fetchVerge(scene, camera)
     this.plants.update(origin, camera.position, rig.pose, dist < 1700 && rig.room < 0.4)
-    this.verge?.update(origin, rig.s, companion.feet, dist < 75 && rig.room < 0.4)
+    const l = this.splats.live.get(v.p.id)
+    this.verge?.update(origin, rig.s, companion.feet, camera.position, dist < 75 && rig.room < 0.4, l?.wide ? l.fx.grow.value * l.piece.edge : 0)
+    eyes.uShy.value.set(v.p.x + (l?.piece.x ?? 0) - origin.x, v.p.z + (l?.piece.z ?? 0) - origin.z, l?.wide?.mean ?? 0, l?.wide ? l.wide.wood * l.open * smooth(0, 0.5, l.fx.t.value) : 0)
     if (rig.near > 0.5) heed(dt)
   }
   /** Dan stands between the eye and what somebody looks at closely. */
@@ -124,12 +138,15 @@ export class Scenery {
     return along > -0.5 && along < l && Math.abs(x * dz - z * dx) / l < 0.5 + 0.22 * Math.max(0, along)
   }
   /** The land has changed its shape. */
-  relay() {
-    this.verge?.relay()
+  relay(where?: Box[], moving = false) {
+    if (where) this.plants?.follow(where)
+    if (where) this.verge?.follow(where)
+    if (!moving) this.verge?.relay()
   }
-  /** 1 while he is a light on the path, 0 when he is there himself. */
+  /** A light on the path shows from afar where the walk is. Close by the picture itself does. */
+  private near = 0
   get light() {
-    return 1 - smooth(0.1, 0.6, this.companion.shown)
+    return 1 - (FIGURE ? smooth(0.1, 0.6, this.companion.shown) : this.near)
   }
   dispose() {
     this.stop()

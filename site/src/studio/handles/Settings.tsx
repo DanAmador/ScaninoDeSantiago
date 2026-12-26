@@ -1,42 +1,40 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Vector2 } from 'three'
 import type { PlaceNode } from '../../journey'
-import { pathOf } from '../../world/setup'
 import { Choice, useUpright } from '../Look'
-import { type Seen, arrival, spread } from '../arrive'
-import { capture, lookFrom, seen as standing } from '../camera'
-import { useChanged } from '../desk'
+import { arrival } from '../arrive'
+import { capture, seen as standing } from '../camera'
 import type { Entry } from '../api'
 import * as scan from '../move/scan'
 import { site } from '../frame'
 import { plays } from '../../world/hidden'
 import { put as lay } from '../settings'
 import { now, tell, useStudio } from '../state'
-import { peek, save } from '../world'
+import { save } from '../world'
 import { type Part, change, count } from './history'
-import { frames, kind, through } from './kinds'
+import { frames, through } from './kinds'
 import { type Ctx, ctx, metres, round, viewOf } from './look'
 import { Clean, Shape } from '../clean/Clean'
 import { useClean } from '../clean/live'
-import { type Tip, ready } from './ready'
+import { Five } from './Five'
+import { isPart } from './parts'
+import { ready } from './ready'
 import * as run from './run'
-import { show, showAll, stir } from './stage'
-import { byEye, choose, is, open, put, useHandles } from './store'
-import { backTo, keep } from '../move/move'
+import { show, stir } from './stage'
+import { choose, is, open, put, useHandles } from './store'
+export type { Dial } from './table'
 import { type Dial, GROUPS, type Item, TAGS, at, back, changed, find, fit, join, lines, room, says, source, swatches, usual, within } from './table'
 
 /** All settings of a place, in the same words as on the picture. Fed by table.ts. */
 export function Settings({ p }: { p: PlaceNode }) {
   const { drafts, saved, way, shots } = useStudio()
-  const { group, key, tip, before } = useHandles()
+  const { group, key, before, rest } = useHandles()
   const mine = drafts[p.id] ?? saved[p.id]
   // How many points go is known a moment after the change.
   useClean((q) => q.count)
   useClean((q) => q.found)
   // The scan stands only after the panel does; then everything that is measured on it is known.
   const [n, again] = useState(0)
-  // On a phone the work comes first, there is no room beside it.
-  const [wide] = useState(() => !matchMedia('(max-width: 800px)').matches)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const c = useMemo(() => ctx(), [p, mine, way, n, before, shots])
   useEffect(() => {
@@ -52,16 +50,18 @@ export function Settings({ p }: { p: PlaceNode }) {
   useEffect(() => {
     count(p.id)
     if (is().of === p.id) return
-    put({ of: p.id, tips: [], about: undefined, tip: undefined })
+    put({ of: p.id, tips: [], about: undefined })
     void ready(p.id, p.transform, p.s - (p.scene?.come?.stop ?? 0)).then((r) => { if (is().of === p.id) { put({ tips: r.tips, about: r.about }); stir() } })
   }, [p])
   if (!c) return <p className='soft'>Getting the place ready…</p>
-  if (tip) return <Step c={c} />
+  const rare = rarely(c).length
   return (
     <div className='settings'>
-      {wide && <Known />}
-      <Overview c={c} wide={wide} />
-      {!wide && <Known />}
+      <Five c={c} />
+      <section className={`spare${rest ? ' open' : ''}`}>
+      <h3><button aria-expanded={rest} onClick={() => { put({ rest: !rest }); if (rest && !isPart(key)) open() }}><span>More</span><small>{rare ? `${rare} changed` : 'hardly ever needed'}</small></button></h3>
+      {rest && <>
+      <Known />
       {GROUPS.map(([g, name, what]) => {
         const own = lines(c, g)
         const n = own.filter((i) => changed(i, c)).length
@@ -83,6 +83,8 @@ export function Settings({ p }: { p: PlaceNode }) {
         )
       })}
       <BackAll c={c} />
+      </>}
+      </section>
     </div>
   )
 }
@@ -110,7 +112,6 @@ function Line({ i, c, on }: { i: Item; c: Ctx; on: boolean }) {
           {i.choice && <Choice name={i.name} value={i.choice.get(c.e, c)} options={i.choice.options} onChange={(v) => set(i.choice!.put(v, c))} />}
           {i.view && <ViewButtons i={i} c={c} />}
           {i.words && <Words i={i} c={c} />}
-          {i.key === 'path' && <Path c={c} />}
           {i.group === 'clear' && <Shape key={i.key} i={i} c={c} />}
           {i.key === 'dan' && <button onClick={() => { const v = scan.spot(new Vector2(0, -0.05)); if (v) set({ scene: { dan: { at: v.toArray().map((x) => round(x)) as [number, number, number] } } }) }}>{c.e.scene?.dan ? 'Put me in the middle of the picture' : 'Put me here, in the middle of the picture'}</button>}
           {i.key === 'find' && <Try c={c} />}
@@ -146,7 +147,7 @@ const onScale = (d: Dial, v: number) => (d.even ? (Math.log(Math.max(v, low(d)) 
 const offScale = (d: Dial, v: number) => (d.even ? Math.max(d.min, Math.round((low(d) * (d.max / low(d)) ** (v / 1000)) / d.step) * d.step) : v)
 /** The even scale can not begin at nothing. */
 const low = (d: Dial) => Math.max(d.min, d.step * 2)
-function Slide({ d, c, i, onChange }: { d: Dial; c: Ctx; i: Item; onChange: (v: number) => void }) {
+export function Slide({ d, c, i, onChange }: { d: Dial; c: Ctx; i: Item; onChange: (v: number) => void }) {
   const v = d.get(c, c.e)
   const mark = d.get(c, usual(i, c))
   const [min, max] = d.even ? [0, 1000] : [d.min, d.max]
@@ -239,59 +240,6 @@ function ViewButtons({ i, c }: { i: Item; c: Ctx }) {
   )
 }
 
-/** Paths with one view only: too short to be kept in the settings. */
-const begun: Record<string, Pick<Seen, 'eye' | 'look'>[]> = {}
-function Path({ c }: { c: Ctx }) {
-  const path = c.e.scene?.path
-  const [first, setFirst] = useState(begun[c.id] ?? [])
-  const [said, say] = useState('')
-  const keys = path?.keys ?? first
-  const set = (part: Part) => change(c.id, part, 'path')
-  const setKeys = (next: Pick<Seen, 'eye' | 'look'>[]) => {
-    begun[c.id] = next.length < 2 ? next : []
-    setFirst(begun[c.id])
-    if (next.length >= 2) set({ scene: { move: 'path', path: { ...path, seconds: path?.seconds ?? 20, keys: spread(next) } } })
-    else if (path) set({ scene: { move: null, path: null } })
-  }
-  const add = () => {
-    const seen = capture()
-    if (!seen) return say('Wait a moment, the splat is still coming.')
-    if (keys.length >= 12) return say('Twelve views are enough for one path.')
-    say('')
-    setKeys([...keys, { eye: seen.eye, look: seen.look }])
-  }
-  const move = (i: number, d: number) => {
-    const next = [...keys]
-    ;[next[i], next[i + d]] = [next[i + d], next[i]]
-    setKeys(next)
-  }
-  return (
-    <>
-      {!!keys.length && (
-        <ol className='keys'>
-          {keys.map((k, i) => (
-            <li key={i}>
-              <button className='see' onClick={() => lookFrom(k.eye, k.look)}>View {i + 1}</button>
-              <button aria-label={`Move view ${i + 1} up`} disabled={!i} onClick={() => move(i, -1)}>↑</button>
-              <button aria-label={`Move view ${i + 1} down`} disabled={i === keys.length - 1} onClick={() => move(i, 1)}>↓</button>
-              <button aria-label={`Remove view ${i + 1}`} onClick={() => setKeys(keys.filter((_, j) => j !== i))}>✕</button>
-            </li>
-          ))}
-        </ol>
-      )}
-      <button onClick={add}>Add my view now</button>
-      <p className='said' role='status'>{said || (keys.length === 1 ? 'One more view, and the camera can glide.' : '')}</p>
-      {path && (
-        <>
-          <Slide d={{ name: 'Once through takes', min: 2, max: 120, step: 1, even: true, get: (_, e) => e.scene?.path?.seconds ?? 20, put: (_, v) => ({ scene: { path: { seconds: v } } }), read: (v) => `${v} s` }} c={c} i={find('path')!} onChange={(v) => set({ scene: { path: { ...path, seconds: v } } })} />
-          <Choice name='At the end' value={path.loop ?? 'none'} options={[['none', 'Stop'], ['repeat', 'Again'], ['pingpong', 'Back']]} onChange={(v) => set({ scene: { path: { ...path, loop: v as 'none' } } })} />
-          <Choice name='What the camera does' value={pathOf(c.e.scene) ? 'path' : 'orbit'} options={[['path', 'Follow the path'], ['orbit', 'Turn slowly']]} onChange={(v) => set({ scene: { move: v as 'path' | 'orbit' } })} />
-        </>
-      )}
-    </>
-  )
-}
-
 // ---- mood
 function Strip({ c }: { c: Ctx }) {
   const all = swatches(c)
@@ -350,145 +298,27 @@ function Known() {
   )
 }
 
+/** What was changed under "More". The water is one of the five, also where its flow and waves are set. */
+const rarely = (c: Ctx) => lines(c).filter((i) => i.group !== 'simple' && !i.apart && !i.paths.includes('scene.water') && changed(i, c))
 function BackAll({ c }: { c: Ctx }) {
   const [sure, ask] = useState(false)
   useEffect(() => ask(false), [c])
-  const own = lines(c).filter((i) => !i.apart && changed(i, c))
+  const own = rarely(c)
   if (!own.length) return null
-  // Only what stands in this panel: water, shapes and notes are left alone.
+  // Only what stands under "More": the five parts have a button of their own, and shapes and notes are left alone.
   const all = join(...own.map((i) => back(i, c)), { scene: { come: { from: null, whole: null, gone: null } } })
   return (
     <div className='back-all'>
       {sure ? (
         <>
-          <p>{own.length} {own.length > 1 ? 'settings go' : 'setting goes'} back to default. You can undo it.</p>
+          <p>{own.length} {own.length > 1 ? 'settings' : 'setting'} under "More" {own.length > 1 ? 'go' : 'goes'} back to default. You can undo it.</p>
           <div className='pair'><button onClick={() => ask(false)}>No</button><button className='go' onClick={() => change(c.id, all, '')}>Yes, all of them</button></div>
         </>
-      ) : <button className='quiet' onClick={() => ask(true)}>Everything back to default</button>}
+      ) : <button className='quiet' onClick={() => ask(true)}>All of these back to default</button>}
     </div>
   )
 }
 
-// ---- what is still to decide
-/** Suggestions that say something else than what is there, and questions nobody has answered yet. */
-export function todo(c: Ctx) {
-  const seen = new Set(c.own.scene?.checked)
-  // From where visitors see it comes first: the rest is judged from there.
-  const first = (t: Tip) => +(t.key !== 'arrive')
-  return [...useHandles.getState().tips].sort((a, b) => first(a) - first(b)).filter((t) => {
-    const i = find(t.key)
-    if (!i || t.quiet || !(i.on?.(c) ?? true) || seen.has(t.key)) return false
-    if (!t.part) return true
-    // Not worth asking: it would read exactly the same, and nothing else comes with it.
-    return !within(t.part, c.e) && (!!t.also?.length || i.read(c, lay(c.e, t.part) as Entry) !== i.read(c, c.e))
-  })
-}
-function Overview({ c, wide }: { c: Ctx; wide: boolean }) {
-  const list = todo(c)
-  const dirty = useChanged(c.id)
-  const { all, taken, lent } = useHandles()
-  useHandles((q) => q.tips)
-  const begin = (key = list[0].key) => {
-    came = { id: c.id, stand: keep() }
-    lit = false
-    put({ round: list.map((t) => t.key), taken: [] })
-    step(key)
-  }
-  return (
-    <div className={`overview-card${list.length ? '' : ' calm'}`}>
-      <p><b>{list.length ? `${list.length} thing${list.length > 1 ? 's' : ''} to check` : 'Nothing to check'}</b>{!dirty && <small>Everything is saved</small>}</p>
-      {lent === c.id && !c.e.scene?.walk && !c.e.view?.fixed && <p className='soft'>You came in by the arrival view that is only suggested. Visitors see another one until you take it.</p>}
-      {!!list.length && <button className='go' onClick={() => begin()}>Go through them</button>}
-      {!!list.length && (
-        <details className='asked' open={wide}>
-          <summary>What is suggested</summary>
-          <ul>{list.map((t) => { const i = find(t.key)!; return <li key={t.key}><button onClick={() => begin(t.key)}><span>{i.name}</span><em>{t.part ? i.read(c, lay(c.e, t.part) as Entry) : 'Is it right?'}</em></button></li> })}</ul>
-        </details>
-      )}
-      <button className='every' aria-pressed={all} onClick={showAll}>Show all settings in the picture</button>
-      {!!taken.length && dirty && (
-        <div className='taken'>
-          <p>You took these over. They are not saved yet:</p>
-          <ul>{taken.map((k) => find(k)!).map((i) => <li key={i.key}>{i.name}: {i.read(c, c.e)}</li>)}</ul>
-        </div>
-      )}
-    </div>
-  )
-}
-/** Where Dan stood before going through them, and whether the camera stands in the arrival view for questions about light. */
-let came: { id: string; stand: ReturnType<typeof keep> } | undefined
-let lit = false
-/** All answered, or enough of it: back to where one stood before. */
-function finish() {
-  put({ tip: undefined })
-  if (came?.id === now().id) backTo(came!.stand)
-  came = undefined
-}
-/** Leads to one suggestion: its group opens, its handle is chosen, and the camera goes where both can be seen. */
-function step(key?: string) {
-  const c = ctx()
-  const tip = c && todo(c).find((t) => t.key === key)
-  if (!tip) return finish()
-  const i = find(tip.key)!
-  put({ tip, key: tip.key, group: i.group, all: false, more: false })
-  const light = byEye(tip.key)
-  // Light and haze are judged as a visitor sees the place first, and not from far outside among the handles.
-  if (light && !lit) { const v = viewOf(c, true, site.cam!.aspect < 0.8, hinted(c)); lookFrom(v.eye.toArray(), v.look.toArray()) }
-  else if (!light && kind(tip.key)) show(tip.key)
-  lit = light
-}
-/** With the arrival view that is suggested, while there is none of one's own. */
-const hinted = (c: Ctx) => { const part = !c.e.scene?.walk && !c.e.view?.fixed && is().tips.find((t) => t.key === 'arrive')?.part; return part ? (lay(c.e, part) as Entry) : undefined }
-function Step({ c }: { c: Ctx }) {
-  const tip = useHandles((q) => q.tip)!
-  const round = useHandles((q) => q.round)
-  const i = find(tip.key)!
-  const [listed, list] = useState(false)
-  // Each new question begins at its top, also on a phone, where the panel is short.
-  const top = useRef<HTMLDivElement>(null)
-  useEffect(() => { top.current?.scrollIntoView({ block: 'start' }); list(false) }, [tip.key])
-  // Escape, or another place, while the button is held: its end is never heard then.
-  useEffect(() => () => peek(c.id), [tip.key, c.id])
-  const n = round.indexOf(tip.key)
-  const waits = todo(c).map((t) => t.key)
-  const after = round.slice(n + 1).find((k) => waits.includes(k))
-  const later = tip.part ? (lay(c.e, tip.part) as Entry) : undefined
-  const also = (later && tip.also) || []
-  const note = (part?: Part) => {
-    const checked = [...new Set([...(c.own.scene?.checked ?? []), tip.key])]
-    change(c.id, join(part ?? {}, { scene: { checked } }))
-    if (part) put({ taken: [...new Set([...is().taken, tip.key, ...also])] })
-    step(after)
-  }
-  const hold = (on: boolean) => () => peek(c.id, on ? later : undefined)
-  return (
-    <div className='check-step'>
-      <div className='check' ref={top}>
-        <nav><button className='quiet' onClick={finish}>All settings</button><small>{n + 1} of {round.length}</small></nav>
-        <h3>{i.name}</h3>
-        {i.hint && <p className='soft'>{i.hint}</p>}
-        <dl>
-          <div><dt>Now</dt><dd>{i.read(c, c.e)}</dd></div>
-          {later && <div className='new'><dt>Suggested</dt><dd>{i.read(c, later)}</dd></div>}
-        </dl>
-        {tip.ask && <p>{tip.ask}</p>}
-        {later && (i.view
-          ? <button onClick={() => { const v = viewOf(c, i.view!.first, i.view!.tall, later); lookFrom(v.eye.toArray(), v.look.toArray()) }}>Look through it</button>
-          : <button {...holding(hold(true), hold(false))}>Hold to see it</button>)}
-        <details className='why' key={tip.key}><summary>{tip.sure === 'guess' ? 'This is a guess. Why?' : tip.partly ? 'Partly a guess. Why?' : 'This was measured. How?'}</summary><p className='soft'>{tip.from.replace(/^./, (x) => x.toUpperCase())}.</p></details>
-      </div>
-      <div className='check-bar'>
-        {!!also.length && <button className='also' aria-expanded={listed} onClick={() => list(!listed)}>Also changes {also.length} more setting{also.length > 1 ? 's' : ''}</button>}
-        {listed && <div className='with'>{also.map((k) => <p key={k}>{find(k)!.name}: {find(k)!.read(c, later!)}</p>)}</div>}
-        <div className='replies'>
-          <button className='go' onClick={() => { peek(c.id); note(tip.part) }}>{tip.part ? 'Looks right, take it' : 'Looks right'}</button>
-          {tip.part ? <button onClick={() => { peek(c.id); note() }}>Keep mine</button> : <button onClick={() => { came = undefined; put({ tip: undefined }) }}>Move it myself</button>}
-          <button onClick={() => { peek(c.id); step(after) }}>Later</button>
-        </div>
-      </div>
-    </div>
-  )
-}
 /** For buttons that count while they are held, with a finger, the mouse or the space bar. */
 export function holding(on: () => void, off: () => void) {
   return {

@@ -14,6 +14,7 @@ import { Say, useAway } from './review/Review'
 import { advice } from './move/Views'
 import { drop } from './handles/history'
 import type { About as Found } from './handles/about'
+import { isPart } from './handles/parts'
 import { ready } from './handles/ready'
 import { useHandles } from './handles/store'
 import { says } from './handles/table'
@@ -134,8 +135,6 @@ function Showing({ item, way }: { item: Item; way?: string }) {
 /** Stays in sight while something is not saved, whatever tab is open. */
 function SaveBar({ id }: { id: string }) {
   const changed = useChanged(id)
-  // While things are checked one after the other, saving comes at the end.
-  const checking = useHandles((q) => !!q.tip)
   const [state, setState] = useState<{ busy?: boolean; text?: string; fine?: boolean }>({})
   useEffect(() => setState({}), [id])
   useEffect(() => { if (changed) setState((s) => (s.busy ? s : {})) }, [changed])
@@ -145,7 +144,7 @@ function SaveBar({ id }: { id: string }) {
     const t = setTimeout(() => setState({}), 6000)
     return () => clearTimeout(t)
   }, [state])
-  if ((!changed && !state.text) || checking) return null
+  if (!changed && !state.text) return null
   const keep = async () => {
     setState({ busy: true })
     const wrong = await save(id)
@@ -378,6 +377,7 @@ export function Tools({ item }: { item: Item }) {
 
 /** What is going on in the picture: loading, or a splat that does not come. */
 export function Loading({ item }: { item: Item }) {
+  const part = useHandles((q) => q.key)
   const { id } = item
   const share = useStore((q) => q.loading[id])
   const away = useAway(id)
@@ -400,7 +400,8 @@ export function Loading({ item }: { item: Item }) {
       </div>
     )
   if (camera === 'photo' || blind) return null
-  return <p className='advice'>{advice(guest)}</p>
+  // With one of the five parts open a press in the picture belongs to it.
+  return <p className='advice'>{part === 'path' ? advice(guest).replace('mark a spot', 'add a dot on the line') : isPart(part) ? advice(guest).replace(/, (click|tap) to mark a spot/, '') : advice(guest)}</p>
 }
 
 /** Numbers on the picture, one for each open comment. photos.ts puts them in their places. */

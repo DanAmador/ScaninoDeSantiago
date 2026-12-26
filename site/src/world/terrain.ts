@@ -9,17 +9,19 @@ import { GLSL, PLACE_SLOTS, U } from './shared'
 import { W, WATER } from './water/glsl'
 import { waters } from './water/waters'
 
+/** How far the land has gone down to a shoreline that is coming in: uCoastBox.w, the first half of it. sunkBy() is the same. */
+const SUNK = 'min(1.0, uCoastBox.w * 2.0)'
+const sunkBy = (w: number) => Math.min(1, w * 2)
 const vert = /* glsl */ `
 ${GLSL}
 attribute float aH, aC, aD;
 attribute vec2 aG, aGC;
-attribute float aW;
+attribute float aW, aL; // aL: metres by which the shoreline lowers it, see lowered()
 varying float vW;
 uniform float uMorph[9];
-uniform float uSize, uFine;
+uniform float uSize, uFine, uLow;
 uniform sampler2D uCoast;
 uniform vec4 uCoastBox;
-#define vW_() (uFine > 1.5 ? aW * w : 0.0)
 varying vec3 vWorld;
 varying vec2 vLocal;
 varying vec2 vGrad;
@@ -37,18 +39,21 @@ void main() {
       w = min(w, mix(uMorph[j * 3 + i], 1.0, smoothstep(0.0, 0.25, d)));
     }
   }
-  float h = mix(aC, aH, w);
+  float c = aC, own = aH + aL * uLow;
   vGrad = mix(aGC, aG, w);
   vec4 wp = modelMatrix * vec4(position.x, 0.0, position.z, 1.0);
-  // The coarse heights smear cliffs out over the water. Where the survey says open sea, it lies flat.
+  // The coarse heights smear cliffs out over the water. Where the survey says open sea, it lies flat. The finer land and the patches of the
+  // scans bring that along in their heights, so that path, plants and houses ask for the same land that is drawn. Here it is only done for the
+  // land far away, which nothing stands on: lowered() below is the same sum.
   vec2 qc = (wp.xz - uCoastBox.xy) / uCoastBox.z;
-  if (uCoastBox.w > 0.0 && h > 0.0 && h < 60.0 && all(greaterThan(qc, vec2(0.03))) && all(lessThan(qc, vec2(0.97)))) {
-    float v = (textureLod(uCoast, qc, 0.0).r * 255.0 - 128.0) / 127.0;
-    float off = sign(v) * v * v * 400.0, open = uCoastBox.w * max(smoothstep(0.22, 0.34, textureLod(uCoast, qc, 6.0).r), smoothstep(14.0, 8.0, h));
-    // A little way inland it may only rise slowly, or the triangle to the next point would lift the water. Not where a scan gives the ground.
-    h = mix(h, min(h, max(0.0, -off - 6.0) + 200.0 * smoothstep(-45.0, -70.0, off)), open * (1.0 - vW_()));
-    vGrad *= 1.0 - open * smoothstep(-2.0, 6.0, off);
+  float about = mix(c, own, w);
+  if (uCoastBox.w > 0.0 && about < 60.0 && all(greaterThan(qc, vec2(0.03))) && all(lessThan(qc, vec2(0.97)))) {
+    float v = (textureLod(uCoast, qc, 0.0).r * 255.0 - 128.0) / 127.0, bay = smoothstep(0.22, 0.34, textureLod(uCoast, qc, 6.0).r);
+    float off = sign(v) * v * v * 400.0, sunk = ${SUNK};
+    if (uFine < 1.5) c = mix(c, min(c, max(0.0, -off - 6.0) + 200.0 * smoothstep(-45.0, -70.0, off)), sunk * max(bay, smoothstep(14.0, 8.0, c)));
+    vGrad *= 1.0 - sunk * max(bay, smoothstep(14.0, 8.0, about)) * smoothstep(-2.0, 6.0, off);
   }
+  float h = mix(c, own, w);
   vH = h;
   vW = uFine > 1.5 ? aW * w : 0.0;
   vD = aD;
@@ -63,12 +68,13 @@ precision highp float;
 ${GLSL}
 ${WATER}
 uniform float uSize, uFine;
-uniform int uMask;
+uniform int uMask, uSelf;
 uniform vec4 uCut[SLOTS];
 uniform sampler2D uPatch;
 uniform vec3 uPatchTint;
 uniform vec4 uPatchLook;
 uniform float uMelt;
+uniform vec3 uDisc;
 uniform vec2 uShift;
 uniform sampler2D uAreas;
 uniform vec4 uAreaBox;
@@ -136,14 +142,14 @@ vec3 ground(int id, vec2 p, float n2, float steep, float dist, float built, inou
     vec3 col = mix(vec3(0.255, 0.270, 0.165), vec3(0.350, 0.275, 0.300), smoothstep(0.42, 0.62, b));
     return mix(col, vec3(0.540, 0.445, 0.160), smoothstep(0.66, 0.80, a) * detail);
   }
-  if (id == 5 && steep < 0.5) { // beach: pale sand with ripples
+  if (id == 5 || id == 6) { // beach: pale sand with ripples, and rock where it is steep: broken grey layers
+    float bare = id == 6 ? 1.0 : smoothstep(0.40, 0.75, steep);
     float w = sin((p.x * 0.8 + p.y * 0.3 + n2 * 22.0) * 0.30);
-    return vec3(0.700, 0.630, 0.500) * (1.0 + 0.05 * w * fine);
-  }
-  if (id == 5 || id == 6) { // rock: broken grey layers
+    vec3 sand = vec3(0.700, 0.630, 0.500) * (1.0 + 0.05 * w * fine);
+    if (bare <= 0.0) return sand;
     vec4 c = cells(p, 64.0);
-    bump += c.xy * 0.8 * detail;
-    return mix(vec3(0.330, 0.325, 0.330), vec3(0.520, 0.490, 0.450), c.w) * (0.86 + 0.14 * sin(vH * 0.9 + n2 * 5.0));
+    bump += c.xy * 0.8 * detail * bare;
+    return mix(sand, mix(vec3(0.330, 0.325, 0.330), vec3(0.520, 0.490, 0.450), c.w) * (0.86 + 0.14 * sin(vH * 0.9 + n2 * 5.0)), bare);
   }
   if (id == 7) // wetland: reeds between dark water
     return mix(vec3(0.120, 0.200, 0.210), vec3(0.330, 0.345, 0.170), smoothstep(0.38, 0.55, vnoise(p / 32.0 + 3.0, 128.0)));
@@ -175,6 +181,12 @@ void main() {
   if (uFine < 1.5) for (int k = 0; k < SLOTS; k++) {
     vec2 a = abs(vWorld.xz - uCut[k].xy);
     if (uCut[k].w > 0.5 && max(a.x, a.y) < uCut[k].z) discard;
+  }
+  // Where the squares of two phone scans meet, each keeps what is nearer to it (nearest() below).
+  else if (uSelf >= 0) for (int k = 0; k < SLOTS; k++) {
+    if (k == uSelf || uCut[k].w < 0.5 || max(uCut[k].w, uCut[uSelf].w) < 1.5) continue;
+    vec2 a = abs(vWorld.xz - uCut[k].xy) / uCut[k].z, b = abs(vWorld.xz - uCut[uSelf].xy) / uCut[uSelf].z;
+    if (max(a.x, a.y) < min(1.0, max(b.x, b.y))) discard;
   }
   vec3 toFrag = vWorld - cameraPosition;
   float dist = length(toFrag);
@@ -281,9 +293,11 @@ void main() {
   // Atlantic and the rias.
   float shore = fwidth(vH) + 0.4;
   float isSea = 1.0 - smoothstep(0.25, 0.25 + 2.0 * shore, vH); // open water is exactly 0 m in part of the source;
-  isSea = max(isSea, max(area.b, wet * step(vH, 60.0)));
+  // The map of ground types knows water only by squares of 64 m, which reach up the banks.
+  isSea = max(isSea, max(area.b, wet * step(vH, 60.0) * (1.0 - smoothstep(0.10, 0.22, length(vGrad)))));
   vec2 qc = (vWorld.xz - uCoastBox.xy) / uCoastBox.z;
-  float surveyed = uCoastBox.w * (vH < 400.0 ? smoothstep(0.0, 0.03, min(min(qc.x, qc.y), min(1.0 - qc.x, 1.0 - qc.y))) : 0.0);
+  // First the land goes down, then the water comes: on land that is still high it would lie on a slope.
+  float surveyed = smoothstep(0.55, 1.0, uCoastBox.w) * (vH < 400.0 ? smoothstep(0.0, 0.03, min(min(qc.x, qc.y), min(1.0 - qc.x, 1.0 - qc.y))) : 0.0);
   vec3 sea = vec3(0.0);
   float inland = 0.0, force = 1.0, zone = 0.0;
   // Dry land needs none of this.
@@ -315,7 +329,8 @@ void main() {
     float sunny = max(uSun.y, 0.0) * smoothstep(-0.02, 0.05, uSun.y);
     vec3 lightHere = skyFill() + sunny * sunLight();
     // Where the coarse map had water on dry land: sand near the edge, else grass.
-    float was = max(1.0 - smoothstep(0.25, 0.25 + 2.0 * shore, vH), wet);
+    // The width of the shore is one number for a whole triangle, which would show in the colours of the coast.
+    float was = max(1.0 - smoothstep(0.25, 0.25 + 2.0 * mix(shore, 0.7, surveyed), vH), wet);
     float beach = (1.0 - smoothstep(14.0, 60.0, -off + (n1 - 0.5) * 50.0)) * (1.0 - smoothstep(5.0, 9.0, vH)) * (1.0 - smoothstep(0.10, 0.25, length(vGrad)));
     vec3 shoreland = mix(col, vec3(0.265, 0.315, 0.17) * uLook[1] * lightHere * (0.86 + 0.28 * n2 + 0.3 * tuft * foot), was * (1.0 - beach));
     vec3 sand = vec3(0.335, 0.31, 0.265) * (0.93 + 0.14 * vnoise(p / 5.0, 997.0) + 0.10 * tuft * foot) * lightHere;
@@ -333,7 +348,8 @@ void main() {
     }
     // Shallow water shows the sand; then lines of surf that run in, broken by noise.
     water = mix(water, sand, (1.0 - inland) * 0.6 * exp(-max(off, 0.0) / 5.0) * (1.0 - smoothstep(0.6, 0.8, water.r)));
-    float there = smoothstep(-px, px, off);
+    // Between two corners of the land the bank may begin before the surveyed edge. The open sea ends there, where it would climb it.
+    float there = smoothstep(-px, px, off) * (1.0 - smoothstep(0.22, 0.34, textureLod(uCoast, qc, 6.0).r) * smoothstep(1.0, 1.8, vH));
     col = mix(col, shoreland, surveyed);
     sea = mix(sea, water, surveyed);
     isSea = mix(isSea, there, surveyed);
@@ -353,9 +369,12 @@ void main() {
     // What the drone saw of far fields through mist is pale and without colour. The land knows better there.
     float faint = smoothstep(0.42, 0.60, dot(own.rgb, vec3(0.30, 0.55, 0.15))) * (1.0 - smoothstep(0.05, 0.16, max(own.r, max(own.g, own.b)) - min(own.r, min(own.g, own.b)))) * uMelt * (1.0 - smoothstep(0.90, 1.0, vW));
     w *= 1.0 - faint;
+    // The surroundings of a phone scan come and go in a circle that opens, see wide.ts.
+    float open = uDisc.z > 0.0 ? 1.0 - smoothstep(0.75, 1.1, distance(vLocal, uDisc.xy) / uDisc.z + (vnoise(p / 5.0, 997.0) - 0.5) * 0.2) : 1.0;
+    w *= open;
     vec3 c = own.rgb * uPatchTint * (0.90 + 0.20 * vnoise(p / 1.5, 997.0));
     // Further out only its tone lingers in the land, so that there is no line where the scan ends.
-    float bleed = smoothstep(0.0, 0.8, vW) * 0.35 * (1.0 - faint);
+    float bleed = smoothstep(0.0, 0.8, vW) * 0.35 * (1.0 - faint) * open;
     col = mix(col, own.rgb * uPatchTint * mix(1.0, dot(col, vec3(0.333)) / max(dot(own.rgb, vec3(0.333)), 0.05), 0.5), bleed * (1.0 - w) * (1.0 - isSea));
     col = mix(col, c, w * (1.0 - isSea));
   }
@@ -371,7 +390,7 @@ void main() {
   // Around a small capture the land takes on the colour of its ground, dab by dab, and is shaded where the two touch.
   for (int k = 0; k < SLOTS; k++) {
     float amt = uPlace[k].w;
-    if (amt < 0.001) continue;
+    if (amt < 0.001 || amt > 1.5) continue; // more: it brings its own ground, see splats.ts
     vec2 rel = vWorld.xz - uPlace[k].xy;
     float R = uPlace[k].z, q = length(rel) / R;
     if (q < 3.2) {
@@ -407,14 +426,25 @@ interface Patch {
   n: number
   step: number
   own: Float32Array
+  /** Heights of the land without it, and with it. */
+  from: Float32Array
+  to: Float32Array
   /** How far the land follows its ground. */
   weight: Float32Array
   /** Corners where the whole scan has ground, shown or not. */
   known: number[]
   form: number
+  /** The shoreline under its corners, for the square it was read from. */
+  sea?: { of: Uint8Array; off: Float32Array; open: Float32Array }
   /** By the sea: how high its origin lies above it, see water/waters.ts. */
   tide?: number
   up: number
+  /** Metres that the land lies below the ground of the scan. */
+  sink: number
+  /** The surroundings of a phone scan, see wide.ts. */
+  wide: boolean
+  /** How far the land follows its ground: on the walk, and for whoever looks closer. */
+  reach?: Float32Array[]
 }
 
 /** Land that belongs to no scan keeps its colours, see GRADED. */
@@ -424,6 +454,20 @@ const boxOf = (p: Patch): Box => [p.x - p.half, p.z - p.half, p.x + p.half, p.z 
 interface Fine extends Partial<Block> {
   bx: number
   bz: number
+  /** What the shoreline takes off its heights, how far that has come in, and for which shoreline it was worked out last. */
+  l?: Float32Array
+  /** The same before the banks were made flat for the water, see bank(): the scans take their height from that. */
+  l0?: Float32Array
+  /** The coarse heights under its corners. */
+  from?: Float32Array
+  /** How far it and the eight blocks around it have come in. */
+  near?: number[]
+  /** Not all of them are there. */
+  partly?: boolean
+  /** The coarse land under it with that shoreline, as far as somebody has asked. */
+  c?: { tide: string; to: Float32Array }
+  low: number
+  shore?: string
   state: 'empty' | 'loading' | 'ready'
   morph: number
   want: boolean
@@ -466,9 +510,33 @@ function calm(rgba: Uint8Array, n: number) {
 }
 
 /** Height inside one cell of a grid, on the two triangles it is drawn with: close to the ground nothing may float or sink. */
-const flat = (h: ArrayLike<number>, k: number, w: number, a: number, b: number) =>
-  a + b <= 1 ? h[k] + a * (h[k + 1] - h[k]) + b * (h[k + w] - h[k]) : h[k + w + 1] + (1 - a) * (h[k + w] - h[k + w + 1]) + (1 - b) * (h[k + 1] - h[k + w + 1])
+const facet = (h: (k: number) => number, k: number, w: number, a: number, b: number) => {
+  const [q, r] = [h(k + 1), h(k + w)]
+  if (a + b <= 1) { const o = h(k); return o + a * (q - o) + b * (r - o) }
+  const o = h(k + w + 1)
+  return o + (1 - a) * (r - o) + (1 - b) * (q - o)
+}
 const key = (x: number, z: number) => x + ',' + z
+/** Metres that the water runs up inland, and how much higher it may lie there than further out: higher, and it climbs the bank; lower, and the bank is
+ *  taken away up to the next corner of the land, with the houses that stand there. */
+const RUN = 2
+const LIFT = 1.2
+/** By the open sea more: there the shader ends the water where it would climb, see `there`. */
+const OPEN = 3
+/** Metres around the eye within which everything goes with land that moves, in every picture. */
+const AROUND = 200
+/** Not at the very edge of a square of the shoreline, as in the shader. */
+const within = (c: Square, x: number, z: number) => x > c.x + 0.03 * c.size && z > c.z + 0.03 * c.size && x < c.x + 0.97 * c.size && z < c.z + 0.97 * c.size
+/** Height h, `off` metres out at sea, after the shoreline took from it: the same sum as in the shader. */
+const sinks = (h: number, off: number, open: number) => h + (Math.min(h, Math.max(0, -off - 6) + 200 * (1 - smooth(-70, -45, off))) - h) * open
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1], [1, 1], [-1, -1]]
+/** A square of n by n values at a point of it, 0 to 1 both ways, evenly between them. */
+const read = (d: ArrayLike<number>, n: number, q: number, r: number) => {
+  const u = q * n - 0.5, v = r * n - 0.5
+  const i = Math.floor(u), j = Math.floor(v)
+  const f = u - i, g = v - j, k = j * n + i
+  return (d[k] * (1 - f) + d[k + 1] * f) * (1 - g) + (d[k + n] * (1 - f) + d[k + n + 1] * f) * g
+}
 /** A piece of land: x0, z0, x1, z1. */
 export type Box = [number, number, number, number]
 const meet = (a: Box, b: Box) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
@@ -513,7 +581,8 @@ export class Terrain {
   private drawn = false
   readonly tint = { value: new THREE.Vector3(1, 1, 1) }
   /** Called when the surface has changed, with where. */
-  onChange?: (where: Box[]) => void
+  /** moving: it goes on changing in the next pictures. */
+  onChange?: (where: Box[], moving?: boolean) => void
   private meta: TerrainMeta
   private credit: TerrainMeta
   /** Blocks are built one a frame. */
@@ -522,7 +591,7 @@ export class Terrain {
   constructor(meta: TerrainMeta) {
     this.credit = meta
     this.meta = { ...meta, fine: { ...meta.fine, n: meta.fine.n / SKIP, step: meta.fine.step * SKIP } }
-    for (const [bx, bz] of meta.fine.blocks) this.fine.set(key(bx, bz), { bx, bz, state: 'empty', morph: 0, want: false, far: false })
+    for (const [bx, bz] of meta.fine.blocks) this.fine.set(key(bx, bz), { bx, bz, state: 'empty', morph: 0, low: 0, want: false, far: false })
   }
 
   async loadCoarse() {
@@ -575,6 +644,124 @@ export class Terrain {
     const v = (c.data![j * c.n + i] - 128) / 127
     return Math.sign(v) * v * v * 400
   }
+  /** The same, evenly between the cells, as the shaders see it. Not at the very edge of the square. */
+  private out(c: Square, x: number, z: number) {
+    const v = (read(c.data!, c.n, (x - c.x) / c.size, (z - c.z) / c.size) - 128) / 127
+    return Math.sign(v) * v * v * 400
+  }
+  /** How high a corner may stand so that the water, which the waves carry a little inland, does not climb the slope from it
+   *  to the next corners. They are up to 45 m apart, and the edge of the water lies anywhere between them. */
+  private bank(x: number, z: number, h: number, own: number, step: number, lift: number) {
+    const c = this.square!
+    // No water within reach, or the corner is low enough for any.
+    if (own < -step * 1.42 || h <= lift) return h
+    let far = 1
+    for (let e = 0; e < 8; e++) {
+      const a = SIDES[e][0], b = SIDES[e][1]
+      // To the sides the next corner is nearer.
+      if (own < -step * Math.hypot(a, b)) continue
+      let was = own
+      for (let k = 1; k <= 4 && (k - 1) / 4 < far; k++) {
+        const now = this.out(c, x + (a * step * k) / 4, z + (b * step * k) / 4) + RUN
+        if (now > 0) { far = Math.min(far, (k - 1 + (was < 0 ? -was / (now - was) : 0)) / 4); break }
+        was = now
+      }
+    }
+    return far < 1 ? Math.min(h, lift / (1 - far)) : h
+  }
+  /** The mean of every 64 by 64 cells of the shoreline, as the shaders read it: it tells a bay from the open sea. */
+  private bays?: { of: Uint8Array; n: number; mean: Float32Array }
+  /** The shoreline that the patches follow now. */
+  private fitted?: string
+  /** Which shoreline the heights have to follow now, once it is here. */
+  private tide?: string
+  private ebb() {
+    this.tide = this.square?.data?.length && this.shaped >= 0 && this.coast.value !== this.none.value ? this.square.name + this.shaped : undefined
+  }
+  /** The coarse heights smear cliffs and quays out over the water. Where the survey says water, the land lies flat, and a little way
+   *  inland it may only rise slowly, or the triangle to the next point would lift the water. undefined: not surveyed here. */
+  private lowered(x: number, z: number, h: number): number | undefined {
+    const c = this.square
+    if (!c?.data?.length || !within(c, x, z)) return
+    if (h <= 0 || h >= 60) return h
+    const off = this.out(c, x, z)
+    return off < -70 ? h : sinks(h, off, this.near(x, z, h))
+  }
+  /** How open the sea is here, 0 to 1: by the open sea its shoreline counts for land of any height, in bays and along rivers only for low land. */
+  private sea(x: number, z: number) {
+    const c = this.square!, data = c.data!
+    if (this.bays?.of !== data) {
+      const n = c.n / 64
+      const mean = new Float32Array(n * n)
+      for (let j = 0, k = 0; j < c.n; j++) for (let i = 0; i < c.n; i++, k++) mean[(j >> 6) * n + (i >> 6)] += data[k] / 4096
+      this.bays = { of: data, n, mean }
+    }
+    return smooth(0.22, 0.34, read(this.bays!.mean, this.bays!.n, (x - c.x) / c.size, (z - c.z) / c.size) / 255)
+  }
+  private near = (x: number, z: number, h: number) => (h <= 8 ? 1 : Math.max(this.sea(x, z), 1 - smooth(8, 14, h)))
+  private liftAt = (x: number, z: number) => LIFT + (OPEN - LIFT) * smooth(0.8, 1, this.sea(x, z))
+  /** Brings the shoreline into the heights of a block. What another square has said about the rest of it stays. */
+  private wash(f: Fine) {
+    const c = this.square!
+    const L = this.meta.fine
+    f.shore = this.tide
+    const [x0, z0] = [f.bx * L.size, f.bz * L.size]
+    if (!meet([x0, z0, x0 + L.size, z0 + L.size], [c.x, c.z, c.x + c.size, c.z + c.size])) return false
+    const w = L.n + 1
+    const now = f.h!.slice()
+    const plain = now.slice()
+    /** How far out in the water a corner is, counting RUN. Only for land that a shoreline can concern. */
+    const out = new Float32Array(w * w).fill(-400)
+    const shores: number[] = []
+    for (let j = 0, k = 0; j < w; j++) for (let i = 0; i < w; i++, k++) {
+      const h = now[k]
+      const x = x0 + i * L.step, z = z0 + j * L.step
+      if (!within(c, x, z)) { if (f.l) plain[k] = h + f.l0![k], now[k] = h + f.l[k]; continue }
+      // The shader paints no surveyed water higher up.
+      if (h <= 0 || h >= 400) continue
+      const off = this.out(c, x, z)
+      if (off < -70) continue
+      out[k] = off + RUN
+      if (h < 60) {
+        const open = this.near(x, z, h)
+        plain[k] = now[k] = sinks(h, off, open)
+        if (open > 0.5) now[k] = this.bank(x, z, now[k], out[k], L.step, this.liftAt(x, z))
+      }
+      // Corners on the edge of the block have to come out as in the next one, which knows only its own heights.
+      if (i && j && i < L.n && j < L.n && out[k] > -L.step * 1.42) shores.push(k)
+    }
+    // Rivers and ponds lie higher than the sea. Their water falls no steeper than 1 in 11, or it would stand like a wall where the land was lowered
+    // to the sea and the river above it was not. Twice there and back carries that as far as it has to go.
+    const fall = 0.09 * L.step
+    /** A cliff of the open sea stays as it is. */
+    const joined = (k: number, n: number) => f.h![k] < 60 || was[n] > was[k] - 15
+    let was = now
+    for (let pass = 0; pass < 4; pass++) for (let q = 0; q < shores.length; q++) {
+      const k = shores[pass % 2 ? shores.length - 1 - q : q]
+      if (out[k] > 0) for (const [a, b] of SIDES) if (out[k + a + b * w] > 0 && joined(k, k + a + b * w)) now[k] = Math.min(now[k], now[k + a + b * w] + fall)
+    }
+    // Nor may a bank lift it.
+    was = now.slice()
+    for (const k of shores) if (out[k] <= 0) for (let e = 0, lift = this.liftAt(x0 + (k % w) * L.step, z0 + Math.floor(k / w) * L.step); e < 8; e++) {
+      const [a, b] = SIDES[e]
+      const n = k + a + b * w
+      if (now[k] <= was[n] + lift || !joined(k, n)) continue
+      if (out[n] > 0) now[k] = Math.min(now[k], was[n] + lift / (1 - out[k] / (out[k] - out[n])))
+      // A brook may run between two corners and touch neither.
+      else if (out[k] + out[n] > -L.step * 1.42 && this.out(c, x0 + ((k % w) + a / 2) * L.step, z0 + (Math.floor(k / w) + b / 2) * L.step) > -RUN) now[k] = was[n] + lift
+    }
+    let any = false
+    for (let k = 0; k < now.length; k++) {
+      const to = now[k] - f.h![k]
+      if (!f.l && !to) continue
+      if (!f.l) f.l0 = new Float32Array(w * w), f.mesh!.geometry.setAttribute('aL', new THREE.BufferAttribute((f.l = new Float32Array(w * w)), 1))
+      if (f.l[k] !== to) any = true
+      f.l[k] = to
+      f.l0![k] = plain[k] - f.h![k]
+    }
+    if (any) f.mesh!.geometry.getAttribute('aL').needsUpdate = true
+    return any
+  }
   /** Out at sea or in the water's edge, as far as that was surveyed. */
   wetAt(x: number, z: number) {
     const c = this.square
@@ -615,7 +802,7 @@ export class Terrain {
       t.needsUpdate = true
       this.coast.value = t
     }
-    box.set(c.x - ox, c.z - oz, c.size, Math.min(1, Math.max(0, box.w + (near === c ? dt : -dt) / 1.5)))
+    box.set(c.x - ox, c.z - oz, c.size, Math.min(1, Math.max(0, box.w + (near === c ? dt : -dt) / 2.2)))
   }
 
   /** Real ground types: their colour, for the distance, and the type itself, for the patterns. */
@@ -673,6 +860,14 @@ export class Terrain {
   settled(bx: number, bz: number) {
     return this.fine.get(key(bx, bz))?.morph === 1
   }
+  /** The same with its shoreline: something can be built on it. */
+  firm(bx: number, bz: number) {
+    const f = this.fine.get(key(bx, bz))
+    if (f?.morph !== 1 || (f.l && f.low < 1)) return false
+    const c = this.square
+    const { size } = this.meta.fine
+    return !c || (!!f.shore && f.shore === this.tide) || !meet([bx * size, bz * size, (bx + 1) * size, (bz + 1) * size], [c.x, c.z, c.x + c.size, c.z + c.size])
+  }
 
   private grid(n: number, stride: number) {
     const id = n + ':' + stride
@@ -692,6 +887,12 @@ export class Terrain {
     }
     return a
   }
+
+  /** Land that no water lowers: one row of zeros for all. */
+  private level(n: number) {
+    return this.zeros.get(n) ?? this.zeros.set(n, new THREE.BufferAttribute(new Float32Array(n), 1)).get(n)!
+  }
+  private zeros = new Map<number, THREE.BufferAttribute>()
 
   /** `skip`: the file has that many times more points each way than are kept. */
   private build(bx: number, bz: number, raw: Uint8Array, L: { size: number; n: number; step: number; distUnit: number }, skip: number, fine: boolean): Block {
@@ -745,12 +946,13 @@ export class Terrain {
     geo.setAttribute('aG', new THREE.BufferAttribute(g, 2))
     geo.setAttribute('aGC', new THREE.BufferAttribute(gc, 2))
     geo.setAttribute('aD', new THREE.BufferAttribute(dist, 1))
+    geo.setAttribute('aL', this.level(N))
     geo.setIndex(this.grid(L.n, fine ? 1 : SKIP))
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(L.size / 2, 500, L.size / 2), L.size * 0.75 + 2500)
     const mat = new THREE.ShaderMaterial({
       vertexShader: vert,
       fragmentShader: frag,
-      uniforms: { ...U, ...W, uAreas: this.areas, uAreaBox: this.areaBox, uCover: this.cover, uKind: this.kind, uCoverBox: this.coverBox, uCoverOn: this.coverOn, uCoast: this.coast, uCoastBox: this.coastBox, uMorph: { value: new Array(9).fill(0) }, uPatch: this.none, uPatchTint: this.tint, uPatchLook: PLAIN, uShift: { value: new THREE.Vector2() }, uSize: { value: L.size }, uFine: { value: fine ? 1 : 0 }, uMask: { value: 0 } },
+      uniforms: { ...U, ...W, uAreas: this.areas, uAreaBox: this.areaBox, uCover: this.cover, uKind: this.kind, uCoverBox: this.coverBox, uCoverOn: this.coverOn, uCoast: this.coast, uCoastBox: this.coastBox, uMorph: { value: new Array(9).fill(0) }, uPatch: this.none, uPatchTint: this.tint, uPatchLook: PLAIN, uShift: { value: new THREE.Vector2() }, uSize: { value: L.size }, uFine: { value: fine ? 1 : 0 }, uLow: { value: 0 }, uMask: { value: 0 }, uDisc: { value: new THREE.Vector3() } },
     })
     return { bx, bz, h, mesh: new THREE.Mesh(geo, mat) }
   }
@@ -777,10 +979,24 @@ export class Terrain {
     return [mix(b.h, 1, 0), mix(g, 2, 0), mix(g, 2, 1)]
   }
 
-  /** Height in metres of the surface as currently drawn. */
-  height(x: number, z: number) {
+  /** Whose ground is drawn at a point. */
+  private nearest(x: number, z: number) {
+    let best: Patch | undefined
+    let away = 1
     for (const p of this.patches.values()) {
       if (p.form <= 0 || Math.abs(x - p.x) >= p.half || Math.abs(z - p.z) >= p.half) continue
+      const d = Math.max(Math.abs(x - p.x), Math.abs(z - p.z)) / (p.half - 2 * p.step)
+      if (best && !((best.wide || p.wide) && d < away)) continue
+      best = p
+      away = d
+    }
+    return best
+  }
+
+  /** Height in metres of the surface as currently drawn. */
+  height(x: number, z: number) {
+    const p = this.nearest(x, z)
+    if (p) {
       const u = (x - p.x + p.half) / p.step
       const v = (z - p.z + p.half) / p.step
       const i = Math.floor(u)
@@ -789,21 +1005,35 @@ export class Terrain {
       const k = j * w + i
       const a = u - i
       const b = v - j
-      const mix = (g: ArrayLike<number>) => flat(g, k, w, a, b)
-      const base = mix(p.mesh.geometry.getAttribute('aC').array)
-      return Math.max(0, base + (mix(p.mesh.geometry.getAttribute('aH').array) - base) * p.form)
+      const { from, to } = p
+      return facet((q) => Math.max(0, from[q] + (to[q] - from[q]) * p.form), k, w, a, b)
     }
     return this.survey(x, z)
   }
 
-  /** The surveyed height alone, without captures. */
-  survey(x: number, z: number) {
-    const c = this.coarseAt(x, z)[0]
+  private odd = false
+  private rest = false
+  /** Time that the land has not moved for yet. */
+  private held = 0
+  private last?: Fine
+  /** Goes up when the land has got another shape, not at every step on the way there. */
+  version = 0
+  private changed(where: Box[], moving = false) {
+    if (!moving) this.version++
+    this.onChange?.(where, moving)
+  }
+  /** The height of the map alone as it is drawn, without captures. plain: before its banks were made flat for the water. */
+  survey(x: number, z: number, plain = false) {
     const L = this.meta.fine
     const bx = Math.floor(x / L.size)
     const bz = Math.floor(z / L.size)
-    const f = this.fine.get(key(bx, bz))
-    if (!f?.h || f.morph <= 0) return Math.max(0, c)
+    // Mostly the same block is asked for many times in a row.
+    const f = this.last?.bx === bx && this.last.bz === bz ? this.last : (this.last = this.fine.get(key(bx, bz)))
+    const far = () => {
+      const c = this.coarseAt(x, z)[0]
+      return c + ((this.lowered(x, z, c) ?? c) - c) * sunkBy(this.coastBox.value.w)
+    }
+    if (!f?.h || f.morph <= 0) return Math.max(0, far())
     const w = L.n + 1
     const u = (x - bx * L.size) / L.step
     const v = (z - bz * L.size) / L.step
@@ -812,14 +1042,74 @@ export class Terrain {
     const k = j * w + i
     const a = u - i
     const b = v - j
-    const h = flat(f.h, k, w, a, b)
-    return Math.max(0, c + (h - c) * f.morph)
+    // Every corner stays above the sea by itself, as in the shader.
+    const { h: own, low } = f
+    const l = plain ? f.l0 : f.l
+    if (f.partly) return facet((q) => {
+      const h = own[q] + (l ? l[q] * low : 0)
+      const share = this.share(f, (q % w) / L.n, Math.floor(q / w) / L.n)
+      if (share === 1) return Math.max(0, h)
+      const c = this.under(f, q)
+      return Math.max(0, c + (h - c) * share)
+    }, k, w, a, b)
+    // By far the most common case, so written out: facet() without a function for its corners.
+    const e = l ? low : 0, d = l ?? own
+    const q = Math.max(0, own[k + 1] + d[k + 1] * e), r = Math.max(0, own[k + w] + d[k + w] * e)
+    if (a + b <= 1) { const o = Math.max(0, own[k] + d[k] * e); return o + a * (q - o) + b * (r - o) }
+    const o = Math.max(0, own[k + w + 1] + d[k + w + 1] * e)
+    return o + (1 - a) * (r - o) + (1 - b) * (q - o)
+  }
+  /** The slope that light and paint see on the map around: that of the survey, evenly from corner to corner, whatever the water took. */
+  private lean(x: number, z: number, out: number[]) {
+    const L = this.meta.fine
+    const bx = Math.floor(x / L.size), bz = Math.floor(z / L.size)
+    const f = this.fine.get(key(bx, bz))
+    if (!f?.mesh || f.morph <= 0) { const c = this.coarseAt(x, z); out[0] = c[1], out[1] = c[2]; return }
+    const { aG, aGC } = f.mesh.geometry.attributes
+    const own = aG.array, from = aGC.array
+    const w = L.n + 1
+    const u = (x - bx * L.size) / L.step, v = (z - bz * L.size) / L.step
+    const i = Math.min(L.n - 1, Math.floor(u)), j = Math.min(L.n - 1, Math.floor(v))
+    const k = j * w + i, a = u - i, b = v - j
+    // The three corners of its triangle, and how much each counts.
+    const under = a + b <= 1
+    out[0] = out[1] = 0
+    for (let c = 0; c < 3; c++) {
+      const q = c === 0 ? (under ? k : k + w + 1) : c === 1 ? k + 1 : k + w
+      const m = c === 0 ? Math.abs(1 - a - b) : c === 1 ? (under ? a : 1 - b) : under ? b : 1 - a
+      const s = f.partly ? this.share(f, (q % w) / L.n, Math.floor(q / w) / L.n) : 1
+      for (let e = 0; e < 2; e++) out[e] += m * (from[q * 2 + e] * (1 - s) + own[q * 2 + e] * s)
+    }
+  }
+  /** How much of its own height a corner of a block has by now: `w` in the shader. */
+  private share(f: Fine, x: number, z: number) {
+    let w = f.near![4]
+    if (x > 0.25 && x < 0.75 && z > 0.25 && z < 0.75) return w
+    for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
+      const m = f.near![j * 3 + i]
+      if (m >= w) continue
+      const d = Math.max(i < 1 ? x : i > 1 ? 1 - x : 0, j < 1 ? z : j > 1 ? 1 - z : 0)
+      if (d < 0.25) w = Math.min(w, m + (1 - m) * smooth(0, 0.25, d))
+    }
+    return w
+  }
+  /** The coarse land under a corner of a block, from which it comes in. */
+  private under(f: Fine, k: number) {
+    const L = this.meta.fine
+    const c = f.from![k]
+    const { tide } = this
+    if (!tide) return c
+    if (f.c?.tide !== tide) f.c = { tide, to: new Float32Array((L.n + 1) ** 2).fill(NaN) }
+    const { to } = f.c
+    if (Number.isNaN(to[k])) to[k] = this.lowered(f.bx * L.size + (k % (L.n + 1)) * L.step, f.bz * L.size + Math.floor(k / (L.n + 1)) * L.step, c) ?? c
+    return c + (to[k] - c) * sunkBy(this.coastBox.value.w)
   }
 
   /** `next`: where a flight is going to land. The land there is made ready before the camera arrives. */
   update(dt: number, fx: number, fz: number, dist: number, ox: number, oz: number, next?: { x: number; z: number; dist: number }) {
     this.drawn = true
     this.shore(dt, fx, fz, dist, ox, oz)
+    this.ebb()
     if (this.coverBox.value.z > 0) this.coverOn.value = Math.min(1, this.coverOn.value + dt / 2)
     this.areaBox.value.x = this.areaAt[0] - ox
     this.areaBox.value.y = this.areaAt[1] - oz
@@ -830,7 +1120,27 @@ export class Terrain {
     const reach = range(dist)
     const landing = next ? range(next.dist) : 0
     const changed: Box[] = []
+    /** Land that is on its way to another height. Around the eye all that stands on it goes with it, further off it follows at half way and at the end. */
+    const moving: Box[] = []
+    const going = (f: Fine, before: number, now: number, end: boolean, over: number) => {
+      const box: Box = [f.bx * L.size - over, f.bz * L.size - over, (f.bx + 1) * L.size + over, (f.bz + 1) * L.size + over]
+      if (end || (before < 0.5) !== (now < 0.5)) changed.push(box)
+      else if (dist < 600 && meet(box, [fx - AROUND, fz - AROUND, fx + AROUND, fz + AROUND])) moving.push([Math.max(box[0], fx - AROUND), Math.max(box[1], fz - AROUND), Math.min(box[2], fx + AROUND), Math.min(box[3], fz + AROUND)])
+    }
+    // As with the patches, see setPatch().
+    this.held += dt
+    const go = PHONE && dist < 600 && (this.rest = !this.rest) ? 0 : this.held
+    this.held -= go
     const queue: [number, Fine][] = []
+    const { tide } = this
+    let wash: Fine | undefined
+    if (tide) {
+      let best = Infinity
+      for (const f of this.fine.values()) if (f.state === 'ready' && f.shore !== tide) {
+        const d = Math.hypot((f.bx + 0.5) * L.size - fx, (f.bz + 0.5) * L.size - fz)
+        if (d < best) best = d, wash = f
+      }
+    }
     for (const f of this.fine.values()) {
       const d = Math.hypot((f.bx + 0.5) * L.size - fx, (f.bz + 0.5) * L.size - fz)
       // Far away every second point is enough, and seen from low down the far land is a thin strip.
@@ -841,16 +1151,30 @@ export class Terrain {
       f.want = d < reach * slack || e < landing * slack
       if (f.want && f.state === 'empty') queue.push([Math.min(d, e), f])
       const to = f.want && f.state === 'ready' ? 1 : 0
-      if (f.morph !== to) {
+      if (go && f.morph !== to) {
         const before = f.morph
-        f.morph = to > f.morph ? Math.min(1, f.morph + dt / 1.1) : Math.max(0, f.morph - dt / 0.6)
-        if (f.morph === to || (before < 0.5) !== (f.morph < 0.5)) changed.push([f.bx * L.size, f.bz * L.size, (f.bx + 1) * L.size, (f.bz + 1) * L.size])
+        f.morph = to > f.morph ? Math.min(1, f.morph + go / 1.1) : Math.max(0, f.morph - go / 0.6)
+        // A quarter of its neighbours comes in with it, see share().
+        going(f, before, f.morph, f.morph === to, L.size / 4)
+      }
+      // One block in a picture, or the walk would halt for a moment: the nearest first.
+      if (f === wash) {
+        const had = !!f.l
+        // One that is only just coming in brings it along.
+        if (f.morph === 0) this.wash(f), (f.low = f.l ? 1 : 0)
+        else if (this.wash(f) && had) changed.push([f.bx * L.size, f.bz * L.size, (f.bx + 1) * L.size, (f.bz + 1) * L.size])
+      }
+      if (go && f.l && f.low < 1) {
+        const before = f.low
+        f.low = Math.min(1, f.low + go / 1.1)
+        going(f, before, f.low, f.low === 1, 0)
       }
       if (!f.want && f.state === 'ready' && f.morph === 0) {
         this.group.remove(f.mesh!)
         f.mesh!.geometry.dispose()
         f.mesh!.material.dispose()
-        f.mesh = f.h = undefined
+        f.mesh = f.h = f.l = f.l0 = f.from = f.c = f.near = f.shore = undefined
+        f.low = 0
         f.state = 'empty'
       }
     }
@@ -859,11 +1183,24 @@ export class Terrain {
       if (this.inFlight >= 4) break
       void this.loadFine(f)
     }
+    for (const f of this.fine.values()) if (f.mesh) {
+      const m = (f.near = f.mesh.material.uniforms.uMorph.value as number[])
+      for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) m[j * 3 + i] = this.fine.get(key(f.bx + i - 1, f.bz + j - 1))?.morph ?? 0
+      f.partly = m.some((v) => v < 1)
+    }
+    // The patches draw the shoreline finer than the map does.
+    if (tide !== this.fitted) {
+      this.fitted = tide
+      for (const p of this.patches.values()) changed.push(boxOf(p))
+    }
+    if (moving.length) {
+      for (const p of this.patches.values()) if (moving.some((b) => meet(b, boxOf(p)))) this.fit(p, true)
+      this.changed(moving, true)
+    }
     const masks = new Map<string, number>()
     for (const f of this.fine.values()) {
       if (f.state !== 'ready' || !f.mesh) continue
-      const m = f.mesh.material.uniforms.uMorph.value as number[]
-      for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) m[j * 3 + i] = this.fine.get(key(f.bx + i - 1, f.bz + j - 1))?.morph ?? 0
+      f.mesh.material.uniforms.uLow.value = f.low
       f.mesh.geometry.setIndex(this.grid(L.n, f.far ? 2 : 1))
       f.mesh.position.set(f.bx * L.size - ox, 0, f.bz * L.size - oz)
       const cx = Math.floor(f.bx / 4)
@@ -881,18 +1218,19 @@ export class Terrain {
       p.mesh.position.set(p.x - p.half - ox, 0, p.z - p.half - oz)
       p.mesh.material.uniforms.uMorph.value[4] = p.form
       p.mesh.visible = p.form > 0
-      if (slot < PLACE_SLOTS) U.uCut.value[slot++].set(p.x - ox, p.z - oz, p.half - 8, p.form > 0 ? 1 : 0)
+      p.mesh.material.uniforms.uSelf.value = slot < PLACE_SLOTS ? slot : -1
+      if (slot < PLACE_SLOTS) U.uCut.value[slot++].set(p.x - ox, p.z - oz, p.half - 2 * p.step, p.form > 0 ? (p.wide ? 2 : 1) : 0)
     }
     for (; slot < PLACE_SLOTS; slot++) U.uCut.value[slot].w = 0
     if (changed.length) {
       for (const p of this.patches.values()) if (changed.some((b) => meet(b, boxOf(p)))) this.fit(p)
-      this.onChange?.(changed)
+      this.changed(changed)
     }
   }
 
   /** Lays a detailed square around a metric capture. Returns how far its ground must be raised to
    *  sit on the survey (0 when position and elevation agree perfectly). */
-  addPatch(id: string, x: number, z: number, data: Uint8Array, cell: number, n: number, { tide, up = 0, whole = data, follow }: { tide?: number; /** Metres higher than measured, by hand. */ up?: number; /** The same patch with all of its cover, not only where the scan is shown: that decides its height. */ whole?: Uint8Array; /** The land takes its shape from all of the scan, for steep coasts where the survey is far too flat. */ follow?: boolean } = {}) {
+  addPatch(id: string, x: number, z: number, data: Uint8Array, cell: number, n: number, { tide, up = 0, whole = data, closer = whole, follow, sink = 0.5, wide = false }: { tide?: number; /** Metres higher than measured, by hand. */ up?: number; /** The same patch with all of its cover, not only where the scan is shown: that decides its height. */ whole?: Uint8Array; /** The same with the cover for whoever looks closer. */ closer?: Uint8Array; /** The land takes its shape from all of the scan, for steep coasts where the survey is far too flat. */ follow?: boolean; /** Metres that the land stays below the scan. */ sink?: number; /** The surroundings of a phone scan. */ wide?: boolean } = {}) {
     const w = n + 1
     const N = w * w
     const rgba = data.slice(0, n * n * 4)
@@ -920,13 +1258,13 @@ export class Terrain {
         dist[k] = 1e4
       }
     // Outside the capture the weight falls off over about 80 m.
-    const spread = (weight: Float32Array<ArrayBuffer>) => {
+    const spread = (weight: Float32Array<ArrayBuffer>, less = wide ? 0.09 : 0.05) => {
       for (let pass = 0; pass < 24; pass++) {
         const next = weight.slice()
         for (let j = 1; j < n; j++)
           for (let i = 1; i < n; i++) {
             const k = j * w + i
-            next[k] = Math.max(weight[k], Math.max(weight[k - 1], weight[k + 1], weight[k - w], weight[k + w]) - 0.05)
+            next[k] = Math.max(weight[k], Math.max(weight[k - 1], weight[k + 1], weight[k - w], weight[k + w]) - less)
           }
         weight = next
       }
@@ -936,10 +1274,13 @@ export class Terrain {
     }
     const known: number[] = []
     cover.forEach((v, k) => v > 0.97 && known.push(k))
-    weight = spread(weight)
+    const near = wide ? spread(weight) : undefined
+    // Its colour ends soon after its rim: grass and leaves of the scan make a plain paint.
+    weight = wide ? spread(weight, 0.18) : spread(weight)
     if (follow) cover = spread(cover)
+    const far = wide ? spread(cover.map((_, k) => read(k % w, Math.floor(k / w), (q) => closer[q * 4 + 3] / 255)) as Float32Array<ArrayBuffer>) : cover
     /** Its shape may reach further than its colour. Not where few photos looked: there its ground is full of spikes. */
-    const shape = follow ? this.even(own, w).map((sure, k) => Math.max(sure * cover[k], weight[k])) : weight
+    const shape = follow ? this.even(own, w).map((sure, k) => Math.max(sure * cover[k], weight[k])) : near ?? weight
     calm(rgba, n)
     const tex = new THREE.DataTexture(rgba, n, n, THREE.RGBAFormat)
     tex.magFilter = tex.minFilter = THREE.LinearFilter
@@ -950,14 +1291,15 @@ export class Terrain {
     for (const k of ['aG', 'aGC']) geo.setAttribute(k, new THREE.BufferAttribute(new Float32Array(N * 2), 2))
     geo.setAttribute('aD', new THREE.BufferAttribute(dist, 1))
     geo.setAttribute('aW', new THREE.BufferAttribute(weight, 1))
+    geo.setAttribute('aL', this.level(N))
     geo.setIndex(this.grid(n, 1))
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(half, 500, half), half * 1.5 + 1500)
     const mat = new THREE.ShaderMaterial({
       vertexShader: vert,
       fragmentShader: frag,
-      uniforms: { ...U, ...W, uAreas: this.areas, uAreaBox: this.areaBox, uCover: this.cover, uKind: this.kind, uCoverBox: this.coverBox, uCoverOn: this.coverOn, uCoast: this.coast, uCoastBox: this.coastBox, uPatch: { value: tex }, uPatchTint: this.tint, uPatchLook: { value: new THREE.Vector4(1, 0, 1, 1) }, uShift: { value: new THREE.Vector2((((x - half) % 4096) + 4096) % 4096, (((z - half) % 4096) + 4096) % 4096) }, uMorph: { value: new Array(9).fill(0) }, uSize: { value: half * 2 }, uMelt: { value: 1 }, uFine: { value: 2 }, uMask: { value: 0 } },
+      uniforms: { ...U, ...W, uAreas: this.areas, uAreaBox: this.areaBox, uCover: this.cover, uKind: this.kind, uCoverBox: this.coverBox, uCoverOn: this.coverOn, uCoast: this.coast, uCoastBox: this.coastBox, uPatch: { value: tex }, uPatchTint: this.tint, uPatchLook: { value: new THREE.Vector4(1, 0, 1, 1) }, uShift: { value: new THREE.Vector2((((x - half) % 4096) + 4096) % 4096, (((z - half) % 4096) + 4096) % 4096) }, uMorph: { value: new Array(9).fill(0) }, uSize: { value: half * 2 }, uMelt: { value: wide ? 0 : 1 }, uFine: { value: 2 }, uLow: { value: 0 }, uMask: { value: 0 }, uSelf: { value: -1 }, uDisc: { value: new THREE.Vector3() } },
     })
-    const p: Patch = { mesh: new THREE.Mesh(geo, mat), x, z, half, n, step: cell, own, weight: shape, known, form: 0, tide, up }
+    const p: Patch = { mesh: new THREE.Mesh(geo, mat), x, z, half, n, step: cell, own, from: geo.getAttribute('aC').array as Float32Array, to: geo.getAttribute('aH').array as Float32Array, weight: shape, known, form: 0, tide, up, sink, wide, ...(near && { reach: [near, far] }) }
     this.patches.set(id, p)
     this.group.add(p.mesh)
     this.fit(p)
@@ -989,15 +1331,31 @@ export class Terrain {
     const p = this.patches.get(id)
     return p ? (p as Patch & { base: number }).base : undefined
   }
+  /** A phone scan with its surroundings opens for whoever looks closer, or closes again. */
+  open(id: string, on: boolean) {
+    const p = this.patches.get(id)
+    const next = p?.reach?.[+on]
+    if (!p || !next || p.weight === next) return
+    p.weight = next
+    this.shape(p)
+    this.changed([boxOf(p)])
+  }
+  /** How far round a point the ground of a phone scan shows its colours now. */
+  spread(id: string, x: number, z: number, r: number) {
+    const p = this.patches.get(id)
+    p?.mesh.material.uniforms.uDisc.value.set(x - p.x + p.half, z - p.z + p.half, r)
+  }
   /** look: the colour settings of the scan, which count for the ground it lends as well. */
   setPatch(id: string, form: number, look?: Grade) {
     const p = this.patches.get(id)
     if (!p) return
     if (look) p.mesh.material.uniforms.uPatchLook.value.set(...look)
     if (p.form === form) return
-    const before = p.form
+    // While it comes and goes everything on it moves with it. That takes 2 ms, so on phones land and all move in every other picture.
+    const moving = form > 0 && form < 1 && p.form > 0
+    if (moving && PHONE && (this.odd = !this.odd)) return
     p.form = form
-    if (form === 0 || form === 1 || before === 0) this.onChange?.([boxOf(p)])
+    this.changed([boxOf(p)], moving)
   }
   removePatch(id: string) {
     const p = this.patches.get(id)
@@ -1007,7 +1365,7 @@ export class Terrain {
     p.mesh.geometry.dispose()
     p.mesh.material.uniforms.uPatch.value.dispose()
     p.mesh.material.dispose()
-    this.onChange?.([boxOf(p)])
+    this.changed([boxOf(p)])
   }
 
   private routeDistance(x: number, z: number) {
@@ -1019,39 +1377,70 @@ export class Terrain {
     return f.mesh.geometry.getAttribute('aD').array[j * (L.n + 1) + i]
   }
 
-  private fit(p: Patch) {
+  /** quick: only its height, while the land moves. */
+  private fit(p: Patch, quick = false) {
     const g = p.mesh.geometry
     const at = (k: string) => g.getAttribute(k) as THREE.BufferAttribute
     const w = p.n + 1
     const land = at('aC').array as Float32Array
     for (let k = 0; k < land.length; k++) land[k] = this.survey(p.x - p.half + (k % w) * p.step, p.z - p.half + Math.floor(k / w) * p.step)
     // Over all of the scan: the middle of a small circle is far too low on a steep cape, where the survey is too flat.
-    const off = p.known.map((k) => land[k] - p.own[k])
+    const off = p.tide !== undefined ? [] : (quick ? p.known.filter((_, q) => q % 8 === 0) : p.known).map((k) => this.survey(p.x - p.half + (k % w) * p.step, p.z - p.half + Math.floor(k / w) * p.step, true) - p.own[k])
     const dist = at('aD').array as Float32Array
-    for (let k = 0; k < dist.length; k++) dist[k] = this.routeDistance(p.x - p.half + (k % w) * p.step, p.z - p.half + Math.floor(k / w) * p.step)
-    at('aD').needsUpdate = true
+    if (!quick) for (let k = 0; k < dist.length; k++) dist[k] = this.routeDistance(p.x - p.half + (k % w) * p.step, p.z - p.half + Math.floor(k / w) * p.step)
+    at('aD').needsUpdate = !quick
     off.sort((a, b) => a - b)
-    const base = (p.tide ?? off[off.length >> 1] ?? this.survey(p.x, p.z)) + p.up
+    const base = (p.tide ?? off[off.length >> 1] ?? this.survey(p.x, p.z, true)) + p.up
     ;(p as Patch & { base: number }).base = base
+    this.shape(p, quick)
+  }
+  /** Brings the land to the ground of the scan, as far out as its weight says. quick: as above. */
+  private shape(p: Patch, quick = false) {
+    const g = p.mesh.geometry
+    const at = (k: string) => g.getAttribute(k) as THREE.BufferAttribute
+    const w = p.n + 1
+    const land = at('aC').array as Float32Array
+    const { base } = p as Patch & { base: number }
     const h = at('aH').array as Float32Array
+    // The slope that light and paint see is that of the land before the water took from it, as on the map around: or its square would show.
+    const plain = new Float32Array(h.length)
+    const c = this.square?.data?.length ? this.square : undefined
+    if (p.sea?.of !== c?.data) {
+      p.sea = c && { of: c.data!, off: new Float32Array(h.length).fill(-400), open: new Float32Array(h.length) }
+      if (c) for (let k = 0; k < h.length; k++) {
+        const x = p.x - p.half + (k % w) * p.step, z = p.z - p.half + Math.floor(k / w) * p.step
+        if (within(c, x, z)) p.sea!.off[k] = this.out(c, x, z), p.sea!.open[k] = this.sea(x, z)
+      }
+    }
+    const { sea } = p
+    const own = at('aW').array
     for (let k = 0; k < h.length; k++) {
       const t = Math.min(1, p.weight[k])
       const e = t * t * (3 - 2 * t)
-      // Under the capture the land stays a hand's breadth lower, so its own ground is what shows.
-      h[k] = land[k] + (base + p.own[k] - 0.5 * e - land[k]) * e
+      // Under the capture the land stays a little lower, so its own ground is what shows.
+      const on = land[k] + (base + p.own[k] - p.sink * e - land[k]) * e
+      // Here the shoreline is drawn finer than the map has it, but not at the edge, where the two meet, and not where a scan gives the ground.
+      const i = k % w, j = Math.floor(k / w)
+      const free = (1 - Math.min(1, own[k])) * Math.min(1, Math.max(0, Math.min(i, j, p.n - i, p.n - j) - 3) / 10)
+      plain[k] = on
+      h[k] = free > 0 && sea && sea.off[k] > -70 && on > 0 && on < 60 ? on + (sinks(on, sea.off[k], Math.max(sea.open[k], 1 - smooth(8, 14, on))) - on) * free : on
     }
-    for (const [src, dst] of [[land, at('aGC').array], [h, at('aG').array]] as [Float32Array, Float32Array][])
-      for (let j = 0; j < w; j++)
-        for (let i = 0; i < w; i++) {
-          const k = j * w + i
-          const l = i ? k - 1 : k
-          const r = i < p.n ? k + 1 : k
-          const u = j ? k - w : k
-          const d = j < p.n ? k + w : k
-          dst[k * 2] = (src[r] - src[l]) / ((r - l) * p.step)
-          dst[k * 2 + 1] = (src[d] - src[u]) / (((d - u) / w) * p.step)
-        }
-    for (const k of ['aC', 'aH', 'aG', 'aGC']) at(k).needsUpdate = true
+    if (!quick) {
+      const was = at('aGC').array, now = at('aG').array, slope = [0, 0]
+      for (let k = 0; k < h.length; k++) {
+        const i = k % w, j = Math.floor(k / w)
+        const l = i ? k - 1 : k, r = i < p.n ? k + 1 : k, u = j ? k - w : k, d = j < p.n ? k + w : k
+        this.lean(p.x - p.half + i * p.step, p.z - p.half + j * p.step, slope)
+        const a = slope[0], b = slope[1]
+        // Only as far as the ground of the scan has a say does its own slope count: the triangles of the map would show as faces of rock.
+        const t = Math.min(1, p.weight[k]), rest = 1 - t * t * (3 - 2 * t)
+        was[k * 2] = a
+        was[k * 2 + 1] = b
+        now[k * 2] = (plain[r] - plain[l] + (land[l] - land[r]) * rest) / ((r - l) * p.step) + a * rest
+        now[k * 2 + 1] = (plain[d] - plain[u] + (land[u] - land[d]) * rest) / (((d - u) / w) * p.step) + b * rest
+      }
+    }
+    for (const k of quick ? ['aC', 'aH'] : ['aC', 'aH', 'aG', 'aGC']) at(k).needsUpdate = true
   }
 
   private async loadFine(f: Fine) {
@@ -1062,13 +1451,15 @@ export class Terrain {
       await (this.turn = this.turn.then(() => new Promise<void>((r) => requestAnimationFrame(() => r()))))
       const b = this.build(f.bx, f.bz, raw, this.meta.fine, SKIP, true)
       f.h = b.h
+      f.from = b.mesh.geometry.getAttribute('aC').array as Float32Array
       f.mesh = b.mesh
+      if (this.tide) this.wash(f), (f.low = f.l ? 1 : 0)
       f.state = 'ready'
       this.group.add(b.mesh)
     } catch (e) {
       console.warn('terrain block missing', f.bx, f.bz, e)
       // Until then, or for good, the coarse surface simply stays.
-      if (final(e)) this.fine.delete(key(f.bx, f.bz))
+      if (final(e)) this.fine.delete(key(f.bx, f.bz)), (this.last = undefined)
       else void later(15000).then(() => (f.state = 'empty'))
     } finally {
       this.inFlight--

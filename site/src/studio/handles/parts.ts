@@ -1,0 +1,168 @@
+import * as THREE from 'three'
+import type { Vec3 } from '../../journey'
+import type { Setup } from '../../world/setup'
+import { spun, unspun } from '../../world/shift'
+import type { Entry } from '../api'
+import type { Part } from './history'
+import { type Ctx, circle, metres, round, wind } from './look'
+import { type Me, type Name, type Sphere, type Track, NAMES, fogOf, looks, meOf, points, said, sphereOf, trackOf } from './simple'
+import type { Tip } from './ready'
+import { onScreen } from './look'
+import { site } from '../frame'
+
+// The five things one sets for a scan. What each says in words, whose it is, and how a change of it is written down.
+// How they look in the scene and are taken hold of is in partKinds.ts, the panel in Five.tsx.
+
+export { NAMES, type Name }
+export const isPart = (k?: string): k is Name => NAMES.includes(k as Name)
+export const ABOUT: Record<Name, { name: string; line: string }> = {
+  sphere: { name: 'Sphere', line: 'What is shown, and what one explores.' },
+  path: { name: 'Path', line: 'The way of the camera while scrolling.' },
+  me: { name: 'Where I was', line: 'Where you stood while recording.' },
+  water: { name: 'Water', line: 'Clear water over the blurred one.' },
+  fog: { name: 'Fog', line: 'How soft the far side gets.' },
+}
+
+// ---- whose it is
+export type State = 'yours' | 'auto' | 'unsure'
+export const STATES: Record<State, string> = { yours: 'Yours', auto: 'Automatic', unsure: 'Not sure' }
+/** own: what was chosen here. base: the place without it. Needs no scan on screen, so the board can ask for all of them. */
+export function stateOf(name: Name, own?: Entry, base?: Entry): { state: State; why: string } {
+  if (said(own?.scene, name)) return { state: 'yours', why: 'You set this.' }
+  const looked = own?.scene?.checked?.includes(name)
+  const auto = (why: string) => ({ state: 'auto' as const, why: looked ? 'Worked out, and you found it right.' : why })
+  const doubt = (why: string) => (looked ? auto('') : { state: 'unsure' as const, why })
+  if (name === 'water') return auto('From the pictures.')
+  if (name === 'fog') return auto('Worked out.')
+  if (name === 'me') {
+    const m = meOf(base?.scene)
+    return !m ? doubt('Nobody knows yet.') : m.from === 'guess' || m.sure < 0.5 ? doubt('Only a guess.') : auto(m.from === 'recording' ? 'From the recording.' : 'Seen in the pictures.')
+  }
+  return said(base?.scene, name) ? auto('Worked out from the scan.') : doubt('Only worked out from its size.')
+}
+export const doubts = (own?: Entry, base?: Entry) => NAMES.filter((n) => stateOf(n, own, base).state === 'unsure')
+
+// ---- what it is now
+// The parts are kept as the scan was measured. Here they are always where it lies now, turned and as large as Dan made it (scene.shift).
+type Shift = Setup['shift']
+const lies = (t: Track, s: Shift): Track => {
+  if (!s?.turn && !s?.size) return t
+  const to = (p: Vec3) => spun(p, s.turn, s.size)
+  return { ...t, in: to(t.in), out: to(t.out), ...(t.via && { via: t.via.map(to) }), ...(t.look && { look: Array.isArray(t.look[0]) ? (t.look as Vec3[]).map(to) : to(t.look as Vec3) }) }
+}
+const usual = (c: Ctx): Sphere => {
+  const { outer, middle: [x, z] } = circle(c, { ...c.b, scene: { ...c.b.scene, shift: c.e.scene?.shift, clean: undefined, sphere: undefined } })
+  const s = c.e.scene?.shift
+  return { c: unspun([x, c.high(x, z), z], s).map((v) => round(v)) as Vec3, r: round(outer / (s?.size ?? 1), 1) }
+}
+/** e: what is in force, or c.b for what was worked out. */
+export function sphere(c: Ctx, e = c.e): Sphere {
+  const q = sphereOf(e.scene, usual(c))
+  const s = c.e.scene?.shift
+  return s?.turn || s?.size ? { c: spun(q.c, s.turn, s.size), r: q.r * (s.size ?? 1) } : q
+}
+/** The same object for the same settings, so that the curve is worked out once. */
+const tracks = new WeakMap<Setup, { t: Track; shift: Shift }>()
+let plain: { key: string; t: Track } | undefined
+export function track(c: Ctx, e = c.e): Track {
+  const s = e.scene
+  const had = s && tracks.get(s)
+  if (had && had.shift === c.e.scene?.shift) return had.t
+  const own = trackOf(s, c.b.scene?.path?.in ? c.b.scene.path as Track : undefined, c.b.scene?.sphere?.c)
+  if (own && s) { const { shift } = c.e.scene ?? {}; const t = lies(own, shift); tracks.set(s, { t, shift }); return t }
+  // Nobody said anything: the way the walk makes by itself.
+  const { track: q } = onScreen(false, () => site.stage!.rig.stopFor(e === c.e ? c.p : { ...c.p, view: e.view, scene: e.scene }))
+  const at = [0, 0.5, 1].map((k) => q.at(k))
+  const t: Track = { in: cm(at[0].eye), via: [cm(at[1].eye)], out: cm(at[2].eye), look: cm(at[1].look) }
+  const key = JSON.stringify([c.id, t])
+  if (plain?.key !== key) plain = { key, t }
+  return plain.t
+}
+export function me(c: Ctx, e = c.e): Me | undefined {
+  const m = meOf(e.scene)
+  const s = c.e.scene?.shift
+  return m && (s?.turn || s?.size) ? { ...m, at: spun(m.at, s.turn, s.size) } : m
+}
+export const fog = (e: Entry) => fogOf(e.scene)
+
+// ---- in words
+export const sureOf = (v: number) => (v >= 0.9 ? 'sure' : v >= 0.5 ? 'about here' : 'only a guess')
+export function reads(name: Name, c: Ctx, e = c.e): string {
+  if (name === 'sphere') { const { c: m, r } = sphere(c, e); const off = Math.hypot(m[0], m[2]); return `${metres(r)} from its middle${off > Math.max(0.5, r * 0.05) ? `, which lies ${metres(off)} ${wind(m[0], m[2])}` : ''}` }
+  if (name === 'path') { const n = track(c, e).via?.length ?? 0; return `In, ${n ? `${n} dot${n > 1 ? 's' : ''} between` : 'straight'}, out` }
+  if (name === 'me') { const m = me(c, e); return m ? `${metres(Math.hypot(m.at[0], m.at[2]))} ${wind(m.at[0], m.at[2])} of the middle, ${sureOf(m.sure)}` : 'Not known yet' }
+  const f = fog(e)
+  return name === 'fog' ? (f ? `${Math.round(f * 100)}%` : 'None') : ''
+}
+
+// ---- how it is written down
+function cm(p: Vec3 | THREE.Vector3): Vec3 { return (Array.isArray(p) ? p : p.toArray()).map((v) => round(Math.max(-5000, Math.min(5000, v)))) as Vec3 }
+/** Where it lies now, as it is kept. */
+const back = (c: Ctx, p: Vec3 | THREE.Vector3) => cm(unspun(Array.isArray(p) ? p : p.toArray(), c.e.scene?.shift))
+export const setSphere = (c: Ctx, to: Partial<Sphere>): Part => { const s = { ...sphere(c), ...to }; return { scene: { sphere: { c: back(c, s.c), r: round(Math.min(2000, Math.max(c.drone ? 3 : 0.5, s.r)) / (c.e.scene?.shift?.size ?? 1)) } } } }
+/** An old camera path, which plays after the place was pressed, stays beside it. */
+function setPath(c: Ctx, t: Track): Part {
+  const { seconds, loop, keys } = c.own.scene?.path ?? {}
+  const { look } = t
+  const kept: Track = { ...t, in: back(c, t.in), out: back(c, t.out), via: t.via?.map((p) => back(c, p)), ...(look && { look: Array.isArray(look[0]) ? (look as Vec3[]).map((p) => back(c, p)) : back(c, look as Vec3) }) }
+  return { scene: { path: { ...(keys && { seconds, loop, keys }), ...kept, via: kept.via ?? [] } } } as Part
+}
+const same = (l: Vec3[]) => l.every((p) => p.every((v, i) => Math.abs(v - l[0][i]) < 0.02))
+/** The path with these points and spots looked at. */
+const made = (t: Track, pts: Vec3[], at: Vec3[]): Track => ({ ...t, in: cm(pts[0]), via: pts.slice(1, -1).map(cm), out: cm(pts[pts.length - 1]), look: same(at) ? cm(at[0]) : at.map(cm) })
+const seen = (c: Ctx, t: Track) => looks(t, sphere(c).c)
+export const pointsOf = (c: Ctx) => points(track(c))
+/** Does every dot look at a spot of its own? */
+export const apart = (c: Ctx) => Array.isArray(track(c).look?.[0])
+export const lookAt = (c: Ctx, i: number): Vec3 => { const l = seen(c, track(c)); return l[Math.min(i, l.length - 1)] }
+export const movePoint = (c: Ctx, i: number, p: THREE.Vector3) => { const t = track(c); return setPath(c, made(t, points(t).map((q, k) => (k === i ? cm(p) : q)), seen(c, t))) }
+/** Moves the spot that is looked at: that of all dots, or of this one where each has its own. */
+export const moveLook = (c: Ctx, i: number, p: THREE.Vector3) => { const t = track(c); const own = apart(c); return setPath(c, made(t, points(t), seen(c, t).map((q, k) => (!own || k === i ? cm(p) : q)))) }
+/** One spot for all, that of this dot. */
+export const oneLook = (c: Ctx, i: number) => { const t = track(c); return setPath(c, made(t, points(t), points(t).map(() => lookAt(c, i)))) }
+/** What is on screen becomes this dot. The spot all look at stays, if this one looks there anyway. */
+export function pointFrom(c: Ctx, i: number, eye: THREE.Vector3, look: THREE.Vector3): Part {
+  const t = track(c)
+  const l = seen(c, t)
+  const was = new THREE.Vector3(...l[Math.min(i, l.length - 1)])
+  const keeps = !apart(c) && was.sub(eye).angleTo(look.clone().sub(eye)) < 0.06
+  return setPath(c, made(t, points(t).map((q, k) => (k === i ? cm(eye) : q)), l.map((q, k) => (k === i && !keeps ? cm(look) : q))))
+}
+export const MOST = 3
+/** A new dot after the i-th. */
+export function addPoint(c: Ctx, i: number, p: THREE.Vector3): Part {
+  const t = track(c)
+  const [a, l] = [points(t), seen(c, t)]
+  const between = l[i].map((v, k) => (v + l[i + 1][k]) / 2) as Vec3
+  return setPath(c, made(t, [...a.slice(0, i + 1), cm(p), ...a.slice(i + 1)], [...l.slice(0, i + 1), between, ...l.slice(i + 1)]))
+}
+export const dropPoint = (c: Ctx, i: number) => { const t = track(c); return setPath(c, made(t, points(t).filter((_, k) => k !== i), seen(c, t).filter((_, k) => k !== i))) }
+export function setMe(c: Ctx, at?: THREE.Vector3, sure = me(c)?.sure ?? 1): Part {
+  const m = me(c)
+  if (!at && !m) return {}
+  return { scene: { me: { at: back(c, at ?? m!.at), sure, from: sure < 0.5 ? 'guess' : 'seen' } } }
+}
+/** From the slider. An old value of one's own gives way to it. */
+export const setFog = (v: number): Part => ({ scene: { fog: round(v) } })
+
+/** Back to what was worked out. What was saved in the old words goes too, or it would come back. */
+export const reset = (name: Name): Part => ({
+  scene: name === 'sphere' ? { sphere: null, clean: { reach: null, middle: null } }
+    : name === 'path' ? { path: null, move: null, walk: null }
+    : name === 'me' ? { me: null, dan: null }
+    : name === 'fog' ? { fog: null, look: { haze: null } }
+    : { water: null },
+})
+/** Which suggestion of the night belongs here, said as one of these parts. */
+const FROM: Record<Name, string> = { sphere: 'circle', path: 'arrive', me: 'dan', water: 'waters', fog: 'fog' }
+export function offer(name: Name, c: Ctx, tips: Tip[]): { part: Part; from: string } | undefined {
+  const tip = tips.find((t) => t.key === FROM[name] && t.part)
+  const s = tip?.part?.scene as Setup | undefined
+  if (!tip || !s) return
+  const from = tip.from
+  if (name === 'sphere') { return { part: setSphere(c, sphere(c, { ...c.b, scene: s })), from } }
+  if (name === 'path') { const t = trackOf(s, c.b.scene?.path?.in ? c.b.scene.path as Track : undefined, c.b.scene?.sphere?.c); return t && { part: setPath(c, lies(t, c.e.scene?.shift)), from } }
+  if (name === 'me') return s.dan && { part: setMe(c, new THREE.Vector3(...s.dan.at), tip.sure === 'guess' ? 0.3 : 0.7), from }
+  if (name === 'fog') return s.look?.haze === undefined ? undefined : { part: setFog(s.look.haze), from }
+  return { part: { scene: { water: s.water } } as Part, from }
+}
