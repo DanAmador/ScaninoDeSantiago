@@ -41,7 +41,7 @@ Made by `node tests/handles-table.mjs` from `site/src/studio/handles/table.ts`. 
 | How it is shown | Flow | `scene.water` | measured | an arrow; drag its tip |
 | How it is shown | Waves | `scene.water` | by the kind of water | the water itself |
 | How it is shown | Clearness | `scene.water` | by the kind of water | the water itself |
-| The five | Sphere | `scene.sphere`, `scene.clean.reach`, `scene.clean.middle` | as large as the scan is good, round its middle | a soft ball with its ring on the ground; drag its middle, its height or its edge. "Only inside the sphere" / "Everything" (key B) shows what it keeps, in every picture; "Cut to this sphere" makes the worked-out one yours |
+| The five | Sphere | `scene.sphere`, `scene.clean.reach`, `scene.clean.middle` | as large as the scan is good, round its middle | a soft ball with its ring on the ground; drag its middle or its edge |
 | The five | Path | `scene.path`, `scene.move`, `scene.walk` | past the scan, looking at the middle of the sphere | a line with a dot for In, up to eight between, and Out, and a lettered diamond for each thing they look at, with a thin line from every dot to its own; drag them, press the line for a new dot, press a letter beside a dot to have it look there |
 | The five | Where I was | `scene.me`, `scene.dan` | not known | a pin, with a wider ring the less sure it is; drag it |
 | The five | Water | `scene.water` | the water that was measured (data/water.json) | the outline of each water; drag it, its height or its edge |

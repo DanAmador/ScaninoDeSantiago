@@ -17,6 +17,8 @@ import argparse, gzip, json, os, re, struct, subprocess, sys, tempfile
 import numpy as np
 from scipy.spatial import cKDTree
 
+from build_journey import called
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(os.environ.get("CAMINO_FOOTAGE", os.path.join(os.path.expanduser("~"), "Videos", "Camino")), "_work")
 RESULTS = os.environ.get("CAMINO_PHONES") or os.path.join(WORK, "phone-train", "results")
@@ -217,7 +219,8 @@ def check(seen, place, out, draw=drawn):
 def luma_file(place):
     """Luma's own file, also after the journey names a new one: they are called as the place (build_journey.py)."""
     name = re.sub(r"\s+", "_", re.sub(r'[/\\?%*:|"<>]', "", place["name"])) + ".spz"; known = [os.path.basename(a["url"]) for a in place.get("assets", []) if a["type"] == "splat"]
-    f = next((f for f in (os.path.join(ROOT, "public", "splats", x) for x in [name, *known] if x != place["id"] + ".spz") if os.path.isfile(f)), None)
+    there = os.path.join(ROOT, "public", "splats"); known += [x for x in (os.listdir(there) if os.path.isdir(there) else []) if called(os.path.splitext(x)[0]) == place["id"]]  # the name may be spelled better since
+    f = next((f for f in (os.path.join(there, x) for x in [name, *known] if x != place["id"] + ".spz") if os.path.isfile(f)), None)
     if not f: raise Refused(f"Luma's scan {name} is not in public/splats. Nothing was written.")
     return f
 

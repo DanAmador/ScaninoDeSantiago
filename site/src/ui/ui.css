@@ -71,11 +71,19 @@ footer { left: max(34px, env(safe-area-inset-left)); right: max(34px, env(safe-a
 /* After a tap the colour would stay. */
 @media (hover: none) { .bar button:hover, .zoom button:hover { color: inherit; } }
 
-@media (max-width: 700px) {
+@media (max-width: 480px), (max-width: 700px) and (min-height: 481px) {
   header, .now, section.place { left: 20px; }
   header { top: calc(env(safe-area-inset-top) + 20px); }
   .overview header { top: calc(env(safe-area-inset-top) + 5vh); }
   .opening { top: auto; bottom: calc(env(safe-area-inset-bottom) + 212px); left: 20px; }
+  .ended { inset: calc(env(safe-area-inset-top) + 5vh) 20px calc(env(safe-area-inset-bottom) + 200px); }
+  .ended h2 { font-size: 46px; }
+  /* In a column, for the route runs down the right side. */
+  .ended dl { display: grid; gap: 2px; }
+  .ended dl > div { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: baseline; gap: 10px; }
+  .ended dd { min-width: 78px; font-size: 26px; }
+  .ended .acts { display: grid; justify-items: start; gap: 0; }
+  .ended .primary { padding: 12px 18px; font-size: 17px; }
   footer { left: 20px; right: 20px; bottom: calc(env(safe-area-inset-bottom) + 6px); }
   /* The profile takes the full width; everything to press sits below it, under the thumb. */
   .timeline { order: -1; flex: 1 0 100%; margin-bottom: 4px; }
@@ -123,10 +131,22 @@ footer { left: max(34px, env(safe-area-inset-left)); right: max(34px, env(safe-a
   .ui::after { height: 84px; }
   .now, section.place { bottom: calc(env(safe-area-inset-bottom) + 92px); }
   .now h2, section.place h2 { font-size: 26px; }
+  /* There is room for one of them: the name of the scan comes when the arrival has been told. */
+  .ui:has(.title.arrival) :is(.now, section.place) { visibility: hidden; animation: none; }
   footer { bottom: calc(env(safe-area-inset-bottom) + 8px); }
   .overview header { top: 20px; }
   .overview header h1 { font-size: 40px; }
   .opening { top: 118px; bottom: auto; grid-auto-flow: column; }
+  .ended { inset: 20px max(34px, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 84px) max(34px, env(safe-area-inset-left)); }
+  /* The numbers of the whole walk stand where the day would. */
+  .ui.ending:has(.ended) .today { display: none; }
+  .ended h2 { font-size: 40px; }
+  .ended h2 + p { margin: 0; }
+  .ended dl > div { display: flex; align-items: baseline; gap: 8px; }
+  .ended dd { font-size: 20px; }
+  .ended .closing { margin-top: 4px; font-size: 16px; }
+  .ended .contact { margin-top: 2px; }
+  .ended .acts { margin-top: 4px; }
   .zoom input { display: none; }
   .days { scroll-padding-top: 64px; }
   .days > .head { flex-wrap: nowrap; }
@@ -136,10 +156,10 @@ footer { left: max(34px, env(safe-area-inset-left)); right: max(34px, env(safe-a
   .days .close { order: 1; }
 }
 /* Against a bright sky the amber would vanish. Upright screens have the darker sea behind it. */
-@media (min-width: 701px) { .ui.sky .watch { color: #7a2c0a; text-shadow: 0 0 12px #eef3f2b0, 0 0 3px #eef3f280; } }
+@media (min-width: 701px), (min-width: 481px) and (max-height: 480px) { .ui.sky.overview .watch { color: #7a2c0a; text-shadow: 0 0 12px #eef3f2b0, 0 0 3px #eef3f280; } }
 
 /* On wide screens the route runs below the button: keep words off it. */
-@media (min-width: 701px) {
+@media (min-width: 701px), (min-width: 481px) and (max-height: 480px) {
   /* Pale stone behind pale letters: the shade is as high as the words, whatever they are. */
   section.place::before { content: ''; position: absolute; z-index: -1; inset: -110px -190px -150px -60px; pointer-events: none; background: radial-gradient(ellipse 100% 62% at 0% 62%, #121829cc 12%, #1218299c 48%, #1218294a 74%, transparent); }
   .ui.inside::before { opacity: 0.5; }

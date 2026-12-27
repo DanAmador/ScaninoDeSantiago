@@ -14,7 +14,7 @@ import { REACH, seen } from './seats'
 import { gaps, pieceOf } from './shapes'
 import { trimmed } from './shown'
 import { things } from './track'
-import { smooth } from './way'
+import { lerp, smooth } from './way'
 import { waters } from './water/waters'
 import { type Shown, disc, narrowed, rimmed, shownOf } from './wide'
 
@@ -110,6 +110,9 @@ export function several(p: PlaceNode, piece: { x: number; z: number; edge: numbe
   // All in one spot, only higher and lower: that is one thing.
   return Number.isFinite(next) ? { at, room: Math.min(2, Math.max(0.4, 0.25 * next)) } : undefined
 }
+
+/** How far a room is there, from how far off the eye is: it opens as the camera comes in. */
+export const entered = (p: PlaceNode, full: number, dist: number, x: number, z: number) => 1 - smooth(Math.log(1.18), Math.log(1.65), Math.log(Math.hypot(dist, 1.5 * beyond(p, x, z)) / full))
 
 /** Metres from a spot on the map to the nearest one that the path of a scan looks at. */
 export function beyond(p: PlaceNode, x: number, z: number) {
@@ -731,6 +734,11 @@ export class Splats {
     return f
   }
 
+  /** Begins with a scan before anything is drawn. If the walk begins elsewhere after all, update() lets it go. */
+  async early(id: string) {
+    const p = this.places.find((q) => q.id === id)
+    if (p?.splat && !this.live.has(id)) await this.load(p)
+  }
   private async load(p: PlaceNode) {
     const foot = this.foot(p)
     const patch = this.info[p.splat!.url]?.patch
@@ -1083,7 +1091,7 @@ export class Splats {
 
     // Where a phone scan stands in a drone scan only one of them is drawn, see handed(). It waits until the other one is here.
     const share = new Map<string, number>()
-    const inside = (l: Live) => 1 - smooth(Math.log(1.18), Math.log(1.65), Math.log(Math.hypot(v.dist, 1.5 * beyond(l.place, v.fx, v.fz)) / v.full(l.place)))
+    const inside = (l: Live) => entered(l.place, v.full(l.place), v.dist, v.fx, v.fz)
     const gone = new Map<string, number>()
     for (const l of this.live.values()) {
       const { place: p } = l
@@ -1132,8 +1140,10 @@ export class Splats {
       l.idle = wanted ? 0 : l.idle + dt
       const target = l.ready && wanted ? 1 : 0
       const { seconds, style } = l.place.scene?.come ?? {}
+      const walled = l.shut || l.place.scene?.setting === 'indoor'
       const rate = target > l.form ? 1 / 2.4 : 1 / 1.6
-      l.fx.move.value = REDUCED_MOTION || style === 'fade' ? 0 : 1
+      // A room fades in: its walls and beams would rise right past the eye, a smear over all of the picture.
+      l.fx.move.value = REDUCED_MOTION || style === 'fade' || walled ? 0 : 1
       l.form = target > l.form ? Math.min(target, l.form + dt * rate) : Math.max(target, l.form - dt * rate)
       if (!wanted && l.form === 0 && l.idle > (l.ready ? 1.5 : 0.8)) {
         this.drop(l)
@@ -1162,7 +1172,8 @@ export class Splats {
       if (wide) this.terrain.open(l.place.id, l.grown > 0.5)
       // Only the scan one stands at is shown with its surroundings: those of its neighbours would stand in the picture.
       const want_ = this.walked && isActive ? this.walked.open : wide && (isActive || v.opens === l.place.id) ? v.open : 0
-      l.open = REDUCED_MOTION ? want_ : l.open + Math.min(dt / 0.5, Math.max(-dt / 0.5, want_ - l.open))
+      // A room closes as fast as the camera leaves: it would fly through what is still there of the ceiling and the walls.
+      l.open = REDUCED_MOTION || (walled && mode === 'path' && want_ < l.open) ? want_ : l.open + Math.min(dt / 0.5, Math.max(-dt / 0.5, want_ - l.open))
       if (wide) {
         const to = disc(wide, l.piece.edge, l.open, l.grown > 0.5)
         l.fx.grow.value = to / l.piece.edge
@@ -1188,8 +1199,11 @@ export class Splats {
       l.fx.top.value = wide ? wide.over : top
       l.fx.floor.value = floor
       l.fx.sift.value = sift
-      l.fx.nearCut.value = this.front ? (front / l.foot.scale) * close : 0
-      if (wide) l.fx.wide.value.set(l.fx.wide.value.x, smooth(0, 1, l.grown), wide.low + (wide.top - wide.low) * smooth(0, 1, l.grown), this.front ? wide.aside * smooth(0, 0.6, close) : 0)
+      // Into a room one comes through its wall, and out again: what lies behind the way along it stays away as long as the eye is out there. The thing itself stays.
+      const full = v.full(l.place)
+      const wall = walled && mode === 'path' && aside < 3 * full ? Math.max(0, Math.min(1.6 * (v.dist - full), (v.dist - 0.75 * full) / 1.2)) : 0
+      l.fx.nearCut.value = Math.max(this.front ? front * close : 0, wall) / l.foot.scale
+      if (wide) l.fx.wide.value.set(l.fx.wide.value.x, smooth(0, 1, l.grown), lerp(lerp(wide.alone, wide.low, smooth(0, 0.6, l.open)), wide.top, smooth(0, 1, l.grown)), this.front ? wide.aside * smooth(0, 0.6, close) : 0)
       if (isActive && scene?.setting === 'indoor') U.uGround.value.copy(l.ground).multiplyScalar(0.82)
       // Beside a scan the light of its photograph falls on the land as well.
       const met = close * smooth(0.1, 0.7, t)
@@ -1230,7 +1244,7 @@ export class Splats {
       l.fx.dusk.value = 1 - 0.85 * close
       landColour(l.fx.land.value, this.terrain.toneAt(mid.x, mid.z), l.ground, l.fx.tint.value)
       this.lay(l, v.dist)
-      if (close > 0 && l.mesh) {
+      if ((close > 0 || wall > 0) && l.mesh) {
         l.group.updateWorldMatrix(true, true)
         l.mesh.worldToLocal(l.fx.eye.value.copy(v.eye))
         this.aim(l, this.walked?.look ?? { x: v.fx - v.ox, z: v.fz - v.oz }, { x: v.ox, z: v.oz })

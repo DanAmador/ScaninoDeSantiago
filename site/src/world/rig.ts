@@ -8,11 +8,12 @@ import { Glance } from './glance'
 import { over } from './over'
 import { plays } from './hidden'
 import { seatOf } from './seats'
-import { PITCH } from './setup'
+import { PITCH, wayOf } from './setup'
 import { shapeOf, sphereOf } from './shapes'
 import { carried } from './shift'
-import { type Footing, walk } from './splats'
-import { type Mark, type Moment, PACE, type Pose, type Stop, Way, clamp, haste, lens, lerp, mix, most, opened, smooth, stir, turn } from './way'
+import { type Footing, entered, shut, walk } from './splats'
+import type { Sight } from './towns'
+import { EASE, type Mark, type Moment, PACE, type Pose, type Stop, Way, clamp, haste, lens, lerp, mix, most, opened, smooth, stir, turn } from './way'
 
 export { type Pose, mix }
 interface Flight {
@@ -43,12 +44,19 @@ export const STROLL = 5
 const PAUSE = 0.25
 /** Scrolling that "Walk on" does by itself. */
 const AWAY = 1500
+/** Scrolling after the end of the path, over which the camera rises to the whole route. */
+const LIFT = 6000
 /** The closer view of the studio, outdoors: how near it starts, as a share of the distance on the walk. */
 const CLOSER = 0.7
 /** Scrolling between two spots at which the houses in the way are looked for. */
 const CELL = 160
 /** Radians that the camera tips at most for one of scrolling, to pass over a house. */
 const EVEN = 0.0012
+/** So many CELLs before and after where the walk is, houses are out of the way of the camera already: it takes them a third of a second to go, and a
+ *  hand that scrolls wildly gets no further in that. */
+const CLEAR = 16
+/** From further off than this it flies over all of them. */
+const OVER = 400
 const MIN = 14
 const MAX = 420000
 /** Seconds a flight takes. */
@@ -93,10 +101,11 @@ export class Rig {
   private ground: (x: number, z: number) => number = () => 0
   /** Height of a house at a point, for passing over it. */
   roof: (x: number, z: number) => number = () => -1e4
-  /** Houses that hide the scan step aside: told where the eye is, what it looks at, and how much that matters. */
-  part: (eye?: THREE.Vector3Like, at?: THREE.Vector3Like, wide?: number) => void = () => {}
+  /** Houses that hide the scan step aside: told where the eye is, what it looks at, how much that matters, and where it is about to be. */
+  part: (eye?: THREE.Vector3Like, at?: THREE.Vector3Like, wide?: number, way?: Sight[]) => void = () => {}
   /** Height of the land, and how much steeper the walk has to look down, for every CELL of scrolling. */
   private cells = new Map<number, [number, number]>()
+  private sight = new Map<number, Sight | false>()
   private turnOf = 0
   /** What is left of a change that nobody made by scrolling: land or houses that came late, another screen, other settings. It
    *  dies away, and then the picture is again exactly the one of this spot of the walk. */
@@ -161,6 +170,7 @@ export class Rig {
     way.still = REDUCED_MOTION
     way.rise = (p) => this.base(p)
     this.cells.clear()
+    this.sight.clear()
     return way
   }
   // Where Dan is to be found in the scan itself, the figure does not sit down in their place.
@@ -170,6 +180,7 @@ export class Rig {
     const old = this.way
     this.way = this.plan()
     const same = (u: number) => {
+      if (u > old.end) return this.way.end + u - old.end
       const mark = old.mark(u)
       // A scan that has left the walk: stay on that piece of the path.
       const { s } = old.look(u)
@@ -261,8 +272,9 @@ export class Rig {
       : { x: mid(x) + 12000, z: mid(z) + 5000, dist: clamp(208000 * (1.75 / this.aspect), 185000, 330000), az: -1.18, pitch: 0.56, lift: 0 }
   }
 
+  /** The path ends a little sooner: the last scrolling lifts the camera to the whole route. */
   get end() {
-    return this.way.end
+    return this.way.end + LIFT
   }
   /** The walk: along the path, down to each scan and up again. */
   along = (u: number): Pose => this.picture(u).pose
@@ -271,8 +283,22 @@ export class Rig {
     const m = this.way.look(u)
     const { pose } = m
     pose.lift += (m.land && m.land * this.curve(u, (k) => this.cell(k)[0])) - this.ground(pose.x, pose.z)
-    pose.pitch += this.steep(u)
-    return m
+    pose.pitch += this.steep(Math.min(u, this.way.end))
+    return this.rise(m, u)
+  }
+  /** Behind the last scan, still on the path, the camera begins to rise. */
+  private get brink() {
+    return Math.max(this.stops[this.stops.length - 1]?.u1 ?? 0, this.way.end - EASE)
+  }
+  private rise(m: Moment, u: number): Moment {
+    const from = this.brink
+    if (u <= from) return m
+    const up = smooth(from, this.end, u)
+    const high = (p: Pose) => ({ ...p, lift: this.ground(p.x, p.z) + p.lift })
+    const pose = mix(high(m.pose), high(this.overview()), up)
+    pose.lift -= this.ground(pose.x, pose.z)
+    const less = 1 - smooth(0, 0.1, up)
+    return { ...m, pose, up, near: m.near * less, close: m.close * less }
   }
   /** What the walk has to know of the land here: how high it lies, and how much steeper the camera looks down because of it and
    *  of the houses. The nearer the scan, the less because of houses: there the few in between step aside. */
@@ -292,6 +318,21 @@ export class Rig {
   private least(dist: number, free: number) {
     const low = Math.max(0.2, dist * 0.035)
     return lerp(Math.max(low, Math.min(1.9, 0.26 * dist)), low, free)
+  }
+  /** Where the eye is on the walk around here, wherever houses could be in its way, the nearest first. */
+  private *sights(): Generator<Sight> {
+    const k0 = Math.round(this.u / CELL)
+    for (let j = 0; j <= 2 * CLEAR; j++) {
+      const k = k0 + (j % 2 ? 1 : -1) * Math.ceil(j / 2)
+      if (k * CELL < 0 || k * CELL > this.end) continue
+      let v = this.sight.get(k)
+      if (!v) {
+        const { pose: p } = this.picture(k * CELL)
+        const [y, c] = [this.ground(p.x, p.z) + p.lift, Math.cos(p.pitch) * p.dist]
+        this.sight.set(k, (v = p.dist < OVER && { eye: { x: p.x + Math.sin(p.az) * c, y: y + Math.sin(p.pitch) * p.dist, z: p.z + Math.cos(p.az) * c }, at: { x: p.x, y, z: p.z } }))
+      }
+      if (v) yield v
+    }
   }
   private cell(k: number) {
     let v = this.cells.get(k)
@@ -390,8 +431,22 @@ export class Rig {
   }
   begin() {
     if (!get().ready) return set({ waiting: 'walk' })
+    if (this.over) this.renew()
     set({ mode: 'path' })
     this.fly(() => this.along(this.u), undefined, PHONE ? 0.7 : 1)
+  }
+  /** At the end, in the air. Whoever has been there starts at the beginning. */
+  private get over() {
+    return (this.now.up ?? 0) > 0.5
+  }
+  private renew() {
+    this.u = this.uGoal = this.way.of(0)
+    this.now = this.picture(this.u)
+    this.s = this.now.s
+  }
+  /** From the last scan up to the whole route, as the last scrolling does. */
+  finish() {
+    this.go(this.end)
   }
   /** Everything for the first stretch is there. Whoever pressed start before that sets off now. */
   steady() {
@@ -417,7 +472,7 @@ export class Rig {
   }
   /** Where the camera will come down, or would if the walk began now: so that the land there is ready by then. */
   landing(): Pose | undefined {
-    return get().mode === 'overview' ? this.along(this.u) : this.flight?.to()
+    return get().mode === 'overview' ? this.along(this.over ? this.way.of(0) : this.u) : this.flight?.to()
   }
   /** Stands at u at once. */
   private put() {
@@ -533,7 +588,8 @@ export class Rig {
     if (REDUCED_MOTION) {
       // No gliding: one push, one scan.
       const p = fresh ? this.neighbour(dir as 1 | -1) : undefined
-      return p && this.visit(p)
+      if (p) return this.visit(p)
+      return fresh && dir > 0 && this.u < this.end ? this.finish() : undefined
     }
     const ahead = lerp(AHEAD[0], AHEAD[1], this.now.near)
     // Turning round counts at once.
@@ -573,6 +629,7 @@ export class Rig {
       if (wait || this.held < (v ? 10 : 2)) return
       const next = this.neighbour(1)
       if (next) this.visit(next)
+      else this.finish()
       this.held = 0
       return set({ playing: !!next })
     }
@@ -767,7 +824,11 @@ export class Rig {
     // One spot a frame is looked at again: houses and land may have come since.
     const k0 = Math.floor(this.u / CELL) - 4 + (this.turnOf = (this.turnOf + 1) % 10)
     if (mode === 'path' && this.cells.has(k0)) this.cells.set(k0, this.survey(k0))
-    if (this.cells.size > 4000) this.cells.clear()
+    this.sight.delete(Math.round(this.u / CELL) - CLEAR + (this.clock * 60 % (2 * CLEAR + 1) | 0))
+    if (this.cells.size > 4000) {
+      this.cells.clear()
+      this.sight.clear()
+    }
     // Whatever differs from the last picture without anybody having scrolled is made up for gently.
     if (walking && !REDUCED_MOTION) this.differ(this.picture(this.u))
     const s0 = this.s
@@ -879,12 +940,12 @@ export class Rig {
     const cy = most(y + Math.sin(p.pitch) * p.dist, ground(cx, cz) * ex + over, 0.5 * over)
     camera.position.set(cx - origin.x, cy, cz - origin.z)
     const by = mode === 'path' ? now.near : 1
-    const aim = p.dist < 400 && mode !== 'free' && (mode === 'place' || by > (p.dist < 60 ? 0.1 : 0.45) || !now.land || this.flight)
-    this.part(aim ? { x: cx, y: cy, z: cz } : undefined, { x: p.x, y: y + 0.3, z: p.z }, p.dist)
+    const aim = p.dist < OVER && mode !== 'free' && (mode === 'place' || by > (p.dist < 60 ? 0.1 : 0.45) || !now.land || this.flight)
+    this.part(aim ? { x: cx, y: cy, z: cz } : undefined, { x: p.x, y: y + 0.3, z: p.z }, p.dist, mode === 'path' ? [...this.sights()] : undefined)
     camera.up.set(0, 1, 0)
     // On the way the horizon is in the picture; at a scan it is in the middle.
     const at = this.near
-    if (mode !== 'place') this.tilt = clamp(this.tilt + (mode === 'path' ? dt : -dt) / (REDUCED_MOTION ? 1e-3 : 1), 0, 1)
+    if (mode !== 'place') this.tilt = clamp(this.tilt + (mode === 'path' ? dt : -dt) / (REDUCED_MOTION ? 1e-3 : 1), 0, mode === 'path' ? 1 - (now.up ?? 0) : 1)
     camera.lookAt(p.x - origin.x, y + p.dist * 0.05 * (1 - Math.max(at, smooth(0, 1, this.low))) * smooth(0, 1, this.tilt), p.z - origin.z)
     // On upright screens the words fill the lower half, so the subject moves up, and the view widens.
     const tall = camera.aspect < 0.8
@@ -900,7 +961,23 @@ export class Rig {
     camera.far = Math.max(90000, p.dist * 3.2)
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
+    const unseen = !!place && mode === 'path' && !this.shows(place, p, camera, origin)
+    if (unseen !== !!get().unseen) set({ unseen })
     return ex
+  }
+
+  /** Is anything of a scan in the picture? Going from one to the next the camera turns away from it long before it is far. */
+  private shows(p: PlaceNode, { x, z, dist }: Pose, camera: THREE.PerspectiveCamera, origin: { x: number; z: number }) {
+    if (shut(p) && entered(p, this.full(p), dist, x, z) < 0.3) return false
+    // On the way along it the camera looks at one thing of it after the other.
+    if (this.now.stop?.p === p) return true
+    const { c, r } = this.sphere(p)
+    const half = Math.tan((camera.fov * Math.PI) / 360)
+    const size = Math.min(r, (this.stopOf(p)?.shape.across ?? r) / 2)
+    return [c, ...(wayOf(p.scene)?.looks ?? [])].some((q) => {
+      const at = new THREE.Vector3(p.x + q[0] - origin.x, this.base(p) + q[1], p.z + q[2] - origin.z).applyMatrix4(camera.matrixWorldInverse)
+      return -at.z > -size && Math.abs(at.x) < half * camera.aspect * -at.z + size && Math.abs(at.y) < half * -at.z + size
+    })
   }
 
   /** All of the subject is sharp, and a fifth of the way before and behind it. From further away than a house is high nothing gets soft:

@@ -71,6 +71,8 @@ export interface Shown {
   /** Metres above the ground: on the walk, and closer. A room shown as its subject alone keeps the lower one of stand.top there. */
   low: number
   top: number
+  /** The subject of a room without its ceiling: as low as this while only the subject is shown, see open. */
+  alone: number
   /** What stands around the subject. */
   over: number
   even: number
@@ -111,9 +113,10 @@ export function shownOf(p: PlaceNode, info?: SplatInfo): Shown | undefined {
   const [walk, near] = [all(r), all(close)]
   const high = Math.max(TOP, 1.5 * tall)
   const indoor = p.scene?.setting === 'indoor'
+  const low = (end?.[1] ?? (chosen === undefined && !wide.r ? top ?? wide.top ?? high : wide.top ?? top ?? high)) * size
   return {
     r, close, core, most: Math.max(...walk), mean: walk.reduce((a, b) => a + b) / 64, far: Math.max(...near), broad: near.reduce((a, b) => a + b) / 64,
-    soft: p.scene?.clean?.soft ?? wide.soft ?? 0.3, top: (end?.[1] ?? wide.top ?? top ?? high) * size, low: (end?.[1] ?? (chosen === undefined && !wide.r ? top ?? wide.top ?? high : wide.top ?? top ?? high)) * size, over: (wide.over ?? wide.top ?? high) * size,
+    soft: p.scene?.clean?.soft ?? wide.soft ?? 0.3, top: (end?.[1] ?? wide.top ?? top ?? high) * size, low, alone: indoor && !end ? Math.min(low, (top ?? (tall ? 1.3 * tall : high)) * size) : low, over: (wide.over ?? wide.top ?? high) * size,
     even: wide.even ?? 0.5, aside: wide.aside ?? 1, blur: wide.blur ?? (indoor ? [3, 6] : [0.6, 1.4]), sky: wide.sky ?? (indoor ? 0 : 0.8), wood: wide.wood ?? 0.5,
   }
 }

@@ -11,6 +11,8 @@ import parts
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # What each flight filmed: found from GPS, gimbal direction and OpenStreetMap, then checked against the pictures.
 NAMES = json.load(open(os.path.join(ROOT, "pipeline", "drone_names.json"), encoding="utf8"))
+# Slips of spelling in the titles that were typed into Luma, by place id. Ids, links and files keep the old spelling.
+SPELLED = json.load(open(os.path.join(ROOT, "pipeline", "phone_names.json"), encoding="utf8"))
 # Real size of every phone scan and how it was filmed; and from which side it is seen on the walk, where that was chosen.
 LOWEST, HIGHEST, STEEPER = .04, 1.35, math.radians(15)  # as PITCH in site/src/world/setup.ts; and how much steeper than the phone one may look down
 # The page on 5230 runs from another folder and names the one of the studio (start_page.py).
@@ -54,6 +56,11 @@ def epoch(s):
 def slug(s):
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+
+
+def called(title):
+    """The place id of a phone scan. Luma's list is matched by this: names may be spelled better since."""
+    return f"luma-{slug(title.strip())}"
 
 
 def merge(base, extra):
@@ -214,7 +221,7 @@ def build(tracks, luma, srts, overrides, results=(), anchors=None, scenes=None, 
         away, stage = locate(pos)
         title = x["title"].strip()
         places.append({
-            "id": f"luma-{slug(title)}", "name": title, "stage": f"stage-{stage:02d}",
+            "id": f"luma-{slug(title)}", "name": SPELLED.get(f"luma-{slug(title)}", title), "stage": f"stage-{stage:02d}",
             "date": x["date"], "dateCertain": x.get("dateCertain", True), "position": pos, "positionCertain": certain,
             "routeDistance": round(away), "display": "splat",
             "assets": [{"type": "splat", "source": "luma", "url": again(f"luma-{slug(title)}") or
@@ -405,6 +412,7 @@ def main():
     a.add_argument("--out", default=os.path.join(ROOT, "site", "public", "data", "journey.json"))
     a.add_argument("--parts", action="store_true", help="only the five simple parts (simple.json, and what was saved in the studio) go into the journey.json that is there")
     a.add_argument("--stands", action="store_true", help="only how the phone scans stand (stands.json, sizes.json) goes into the journey.json that is there; the rest of it stays")
+    a.add_argument("--names", action="store_true", help="only the names of the places (drone_names.json, phone_names.json) go into the journey.json that is there")
     a = a.parse_args()
     load = lambda p: json.load(open(p, encoding="utf8"))
     if a.parts:
@@ -414,6 +422,13 @@ def main():
             if p["assets"]: parts.lay(p, carry(q, (q.get("seat") or {}).get("offset"), p.get("transform", {}).get("offset")))
         with open(a.out, "w", encoding="utf8") as f: json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
         return print(sum("sphere" in p.get("scene", {}) for p in data["places"]), "places with their simple parts")
+    if a.names:
+        data = load(a.out)
+        for p in data["places"]:
+            new = {**NAMES, **SPELLED}.get(p["id"], p["name"])
+            if new != p["name"]: print(f'{p["id"]}: {p["name"]} -> {new}'); p["name"] = new
+        with open(a.out, "w", encoding="utf8") as f: json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        return
     over = os.path.join(ROOT, "pipeline", "overrides.json")
     scenes = SAVED
     anchors = os.path.join(ROOT, "pipeline", "anchors.json")  # made by anchor_scans.py

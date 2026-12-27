@@ -15,6 +15,8 @@ interface State {
   time: number
   lat: number
   active?: string
+  /** That scan has left the picture, or has not come into it yet: its name waits. */
+  unseen?: boolean
   loading: Record<string, number>
   failed: Record<string, boolean>
   /** Dark ink for what stands against the sky. The land stays dark enough for pale ink all day. */
@@ -23,7 +25,9 @@ interface State {
   zoom: number
   stagesOpen: boolean
   /** The day being announced. A new object for every showing. */
-  title?: { stage: number; /** When somebody went to this day: it is shown for its time, whatever stands there. */ asked?: number; /** The day begins beside a scan: smaller and sooner gone. */ brief?: boolean }
+  title?: { stage: number; /** When somebody went to this day: it is shown for its time, whatever stands there. */ asked?: number; /** The day begins beside a scan: smaller and sooner gone. */ brief?: boolean; /** The walk has come to the city it leads to. */ arrival?: boolean }
+  /** After the last scan: 1 while the camera rises, 2 once the whole route is in the picture. */
+  ending: 0 | 1 | 2
   /** A short message that goes away by itself. */
   notice?: string
   /** Dan was found here just now. A new object every time. */
@@ -56,6 +60,7 @@ export const useStore = create<State>(() => ({
   townCredit: '',
   zoom: 0,
   stagesOpen: false,
+  ending: 0,
   ready: false,
   progress: 0,
 }))

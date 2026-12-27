@@ -52,7 +52,7 @@ const NOTES = /^(comments|first-opinions|opinions|grades|scenes|waiting|picks|sp
 /** Everything the site is made of. A file that is not in this list was not meant to be here. */
 const FILES = [
   /^(index\.html|404\.html|share\.jpg|\.nojekyll|robots\.txt|CNAME|favicon\.(ico|svg|png))$/, /^assets\/[\w.-]+\.(js|css|woff2?|wasm)$/, /^splats\/[^/]+\.(rad|spz)$/i,
-  /^data\/(coast|journey|landcover|names|palette|splat-info|terrain|towns|water)\.json$/, /^data\/(landcover\.bin|opening-(tall|wide)\.webp)$/, /^data\/(coast|patches|terrain|towns|water)\/[\w-]+\.bin$/, /^data\/(stills|water)\/[\w-]+\.webp$/,
+  /^data\/(coast|journey|landcover|names|palette|splat-info|terrain|towns|water|words)\.json$/, /^data\/(landcover\.bin|opening-(tall|wide)\.webp)$/, /^data\/(coast|patches|terrain|towns|water)\/[\w-]+\.bin$/, /^data\/(stills|water)\/[\w-]+\.webp$/,
 ]
 
 const all = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? all(path.join(d, f.name)) : [path.join(d, f.name)]))

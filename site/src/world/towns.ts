@@ -66,8 +66,14 @@ const DECK = 2
 const TRIM = 3
 /** Width in metres of the shade that a building lays on the ground around it. */
 const SHADE = 3.2
+/** Metres that the walls of a flat roof rise above it, at the most. */
+const EDGE = 0.9
 /** Houses that can step aside at once. */
-const ASIDE = 48
+const ASIDE = 96
+/** Metres that a house leaves free on every side of the way of the camera. */
+const BESIDE = 4
+/** Where the eye is, and what it looks at. */
+export interface Sight { eye: THREE.Vector3Like; at: THREE.Vector3Like }
 
 const grow = /* glsl */ `
 ${GLSL}
@@ -410,8 +416,9 @@ export class Towns {
     return ([x, z]: P2) => this.terrain.height(X + x, Z + z)
   }
   /** Some houses are needed out of the way: those on the ground of a phone scan, and those between the eye and what it
-   *  looks at. A large church stays, but not in a room that was scanned: its wall would stand in the arches. */
-  part(grounds: { x: number; z: number; r: number; on: number; spots?: Spots; open?: number; room?: boolean }[], eye?: THREE.Vector3Like, at?: THREE.Vector3Like, wide = 0) {
+   *  looks at. A large church stays, but not in a room that was scanned: its wall would stand in the arches.
+   *  way: where the camera is about to be, the nearest first. What it would fly through, or close by before its lens, goes before it is there. */
+  part(grounds: { x: number; z: number; r: number; on: number; spots?: Spots; open?: number; room?: boolean }[], eye?: THREE.Vector3Like, at?: THREE.Vector3Like, wide = 0, way: Sight[] = []) {
     for (const g of this.gone.values()) g.want = 0
     const give = (h: House, on: number) => {
       const g = this.gone.get(h)
@@ -422,6 +429,16 @@ export class Towns {
       for (const [h, top] of this.crowd.get(this.spot(x, z)) ?? []) {
         if (top + (h.up ?? 0) < y || (h.stays && !hidden)) continue
         give(h, on)
+      }
+    }
+    // These first: if there are ever too many, those far ahead stay.
+    for (const { eye: e, at: a } of way) {
+      const [dx, dz] = [a.x - e.x, a.z - e.z]
+      const l = Math.hypot(dx, dz) || 1
+      for (let d = -BESIDE; d < Math.min(0.5 * l, 60); d += 4) {
+        const half = BESIDE + 0.35 * Math.max(0, d)
+        const y = e.y + ((a.y - e.y) * d) / l - 1.5 - 0.1 * Math.max(0, d)
+        for (let off = -half; off <= half + 0.01; off += (2 * half) / Math.ceil(half / 2)) ask(e.x + (dx * d - dz * off) / l, e.z + (dz * d + dx * off) / l, y, 1, true)
       }
     }
     for (const { x, z, r, on, spots, open = 0, room } of grounds) {
@@ -789,7 +806,7 @@ export class Towns {
         wide = out > 14 ? Math.min(31, Math.round((out - 2) / 4)) : 0
         if (wide && (kind === 1 || kind === 2)) at[2] += 32768
       } else if (stand && !base) stand.parts.push(...outer)
-      if (near) this.occupy(outer, mid, X, Z, survey(mid) + eaves + rise, (house = flags & 2 && house ? house : { x: X + at[0] / 8 - m.pad, z: Z + at[1] / 8 - m.pad, stays: at[2] > 32767 }))
+      if (near) this.occupy(outer, mid, X, Z, (at[2] % 32768) / 8 + eaves + rise + (roof ? 0 : EDGE), (house = flags & 2 && house ? house : { x: X + at[0] / 8 - m.pad, z: Z + at[1] / 8 - m.pad, stays: at[2] > 32767 }))
       if (stand) stand.house ??= house
       const own = [at[0], at[1], at[2], Math.min(2047, Math.round(eaves * 8)) + 2048 * wide]
       top = Math.max(top, (at[2] % 32768) / 8 + eaves + rise)
@@ -827,7 +844,7 @@ export class Towns {
         for (const t of THREE.ShapeUtils.triangulateShape(V[0], V.slice(1))) index.push(start + t[0], start + t[1], start + t[2])
       }
       const pitched = faces.length > 0
-      const parapet = roof === 0 && eaves > 4 ? (kind === 3 ? 0.9 : 0.7) : 0
+      const parapet = roof === 0 && eaves > 4 ? (kind === 3 ? EDGE : 0.7) : 0
       const wallTop = eaves + parapet
       const foot = base || deep
       let e = 0

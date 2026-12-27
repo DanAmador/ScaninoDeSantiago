@@ -116,6 +116,15 @@ vec4 cells(vec2 p, float size) {
   }
   return vec4(best.xy, sqrt(second) - sqrt(best.z), best.w); // z is 0 on the border between two cells
 }
+// The same without cells or edges, for ground seen from close by: how high it is, -0.5 to 0.5, and how it slopes. Every size of it is turned
+// another way, so that no rows show. The turns are whole numbers: that way it repeats every 4096 m like the others.
+vec3 turf(vec2 p, mat2 turn, float k) {
+  vec2 q = turn * p * k, i = floor(q), f = q - i;
+  float period = 4096.0 * k;
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0), du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+  float a = L(vec2(0,0)), b = L(vec2(1,0)), c = L(vec2(0,1)), d = L(vec2(1,1)), e = a - b - c + d;
+  return vec3(a - 0.5 + (b - a) * u.x + (c - a) * u.y + e * u.x * u.y, (du * (vec2(b, c) - a + e * u.yx)) * turn);
+}
 // One simple look per ground type. bump tilts the surface so that the real sun shapes it.
 // built says how much of the surroundings of a town cell is town as well: 0 in a hamlet, 1 in a city.
 vec3 ground(int id, vec2 p, float n2, float steep, float dist, float built, inout vec2 bump) {
@@ -152,9 +161,10 @@ vec3 ground(int id, vec2 p, float n2, float steep, float dist, float built, inou
     float w = sin((p.x * 0.8 + p.y * 0.3 + n2 * 22.0) * 0.30);
     vec3 sand = vec3(0.700, 0.630, 0.500) * (1.0 + 0.05 * w * fine);
     if (bare <= 0.0) return sand;
-    vec4 c = cells(p, 64.0);
-    bump += c.xy * 0.8 * detail * bare;
-    return mix(sand, mix(vec3(0.330, 0.325, 0.330), vec3(0.520, 0.490, 0.450), c.w) * (0.86 + 0.14 * sin(vH * 0.9 + n2 * 5.0)), bare);
+    vec4 c = cells(p + (vec2(n2, vnoise(p / 16.0 + 7.0, 256.0)) - 0.5) * 30.0, 64.0);
+    float whole = smoothstep(0.0, 0.35, c.z); // one bank of it runs into the next
+    bump += c.xy * 0.8 * detail * bare * whole;
+    return mix(sand, mix(vec3(0.330, 0.325, 0.330), vec3(0.520, 0.490, 0.450), mix(0.4, c.w, whole)) * (0.86 + 0.14 * sin(vH * 0.9 + n2 * 5.0)), bare);
   }
   if (id == 7) // wetland: reeds between dark water
     return mix(vec3(0.120, 0.200, 0.210), vec3(0.330, 0.345, 0.170), smoothstep(0.38, 0.55, vnoise(p / 32.0 + 3.0, 128.0)));
@@ -299,18 +309,26 @@ void main() {
   land *= 1.0 + 0.45 * smoothstep(60000.0, 200000.0, uDist);
   land *= 0.84 + 0.22 * n1 + (0.10 * (n2 - 0.5) + 0.16 * (vnoise(p / 8.0, 512.0) - 0.5) * (1.0 - smoothstep(600.0, 4000.0, dist))) * close;
   land = mix(land, land * vec3(0.72, 0.84, 0.80), smoothstep(0.12, 0.45, length(vGrad)) * uDay * (1.0 - 0.6 * covered));
-  float tuft = 0.0, foot = 1.0 - smoothstep(25.0, 170.0, dist);
+  // Close to the ground it is mottled, clumps in patches and tufts in clumps, each as long as it is some pixels wide.
+  vec3 rx = dFdx(vWorld), rz = dFdy(vWorld);
+  vec2 wx = rx.xz, wz = rz.xz;
+  float px1 = sqrt(length(wx) * length(wz));
+  float tuft = 0.0, foot = 1.0 - smoothstep(0.08, 0.5, px1);
   if (foot > 0.0) {
-    // Close to the ground the paint breaks into dabs about as large as those of the scans.
     float stony = smoothstep(-0.03, 0.05, land.r - land.g);
-    vec2 w = p + (vec2(vnoise(p / 0.8, 5120.0), vnoise(p / 0.8 + 37.0, 5120.0)) - 0.5) * 0.5;
-    vec4 a = cells(w, 1.0), b = cells(w * vec2(1.0, 1.7) + 5.0, 0.25);
-    float fine = 1.0 - smoothstep(8.0, 45.0, dist);
-    float dab = (a.w - 0.5) * 0.9 + (vnoise(p / 2.0 + 13.0, 2048.0) - 0.5) * 0.7, small = (b.w - 0.5) * fine;
-    land *= 1.0 + foot * mix(0.34, 0.15, stony) * dab + mix(0.36, 0.17, stony) * small;
-    // Greens lean to yellow and to blue, dab by dab.
-    land *= mix(vec3(1.0), vec3(1.0 + 0.16 * dab, 1.0, 1.0 - 0.20 * dab), foot * (1.0 - stony));
-    n = normalize(n + vec3(a.x, 0.0, a.y) * 0.34 * foot * mix(1.0, 0.45, stony) + vec3(b.x, 0.0, b.y) * 0.8 * fine * mix(1.0, 0.4, stony));
+    float clump = 1.0 - smoothstep(0.12, 0.45, px1), blade = 1.0 - smoothstep(0.05, 0.19, px1), grain = 1.0 - smoothstep(0.02, 0.075, px1), hair = 1.0 - smoothstep(0.006, 0.02, px1);
+    // The finer ones are bent by the larger ones, or they would show as squares.
+    vec3 a = turf(p, mat2(2, -1, 1, 2), 0.125) * foot, b = vec3(0.0), c = b, d = b, e = b; // patches of 3.6 m
+    if (clump > 0.0) b = turf(p, mat2(3, -4, 4, 3), 0.15625) * clump; // 1.3 m
+    if (blade > 0.0) c = turf(p + vec2(b.x, a.x) * 0.6, mat2(1, 2, -2, 1), 1.0) * blade; // 45 cm
+    if (grain > 0.0) d = turf(p + vec2(c.x, b.x) * 0.16, mat2(5, -12, 12, 5), 0.5) * grain; // 15 cm
+    if (hair > 0.0) e = turf(p + vec2(d.x, c.x) * 0.05, mat2(8, -15, 15, 8), 1.5) * hair; // 4 cm
+    float dab = a.x * 0.9 + b.x * 0.9, small = c.x * 0.8 + d.x * 1.1 + e.x;
+    land *= 1.0 + mix(0.26, 0.18, stony) * dab + mix(0.36, 0.20, stony) * small;
+    // Greens lean to yellow and to blue, patch by patch.
+    land *= mix(vec3(1.0), vec3(1.0 + 0.15 * dab, 1.0, 1.0 - 0.18 * dab), 1.0 - stony);
+    vec2 s = a.yz * 0.10 + b.yz * 0.03 + c.yz * 0.11 + d.yz * 0.025 + e.yz * 0.006;
+    n = normalize(n - vec3(s.x, 0.0, s.y) * mix(1.0, 0.6, stony));
     tuft = dab;
   }
   float sun = max(dot(n, uSun), 0.0) * smoothstep(-0.02, 0.05, uSun.y);
@@ -329,7 +347,6 @@ void main() {
   vec3 sea = vec3(0.0);
   float inland = 0.0, force = 1.0, zone = 0.0;
   // Dry land needs none of this.
-  vec2 wx = dFdx(vWorld.xz), wz = dFdy(vWorld.xz);
   if (isSea > 0.0 || surveyed > 0.0) {
     // Rivers and lakes are calmer than the open sea, and so is a bay with much land around it.
     inland = smoothstep(1.5, 5.0, vH);
@@ -346,6 +363,10 @@ void main() {
     sea = mix(sea, air, 0.94 * smoothstep(30000.0, 180000.0, dist));
   }
   if (surveyed > 0.0) {
+    // In a bay with land around it only low land goes down for the water, see near(). What still stands there on a slope is its bank.
+    float bay = textureLod(uCoast, qc, 6.0).r;
+    vec3 lie = cross(rx, rz);
+    float bank = smoothstep(0.20, 0.24, bay) * smoothstep(0.12, 0.26, max(length(lie.xz) / max(abs(lie.y), 1e-6), length(vGrad)));
     // The surveyed water's edge: metres out to sea (+) or inland (-).
     float v = (textureLod(uCoast, qc, 0.0).r * 255.0 - 128.0) / 127.0;
     // Beside a scan its edge is known to the metre.
@@ -377,7 +398,7 @@ void main() {
     // Shallow water shows the sand; then lines of surf that run in, broken by noise.
     water = mix(water, sand, (1.0 - inland) * 0.6 * exp(-max(off, 0.0) / 5.0) * (1.0 - smoothstep(0.6, 0.8, water.r)));
     // Between two corners of the land the bank may begin before the surveyed edge. The open sea ends there, where it would climb it.
-    float there = smoothstep(-px, px, off) * (1.0 - smoothstep(0.22, 0.34, textureLod(uCoast, qc, 6.0).r) * smoothstep(1.0, 1.8, vH));
+    float there = smoothstep(-px, px, off) * (1.0 - max(smoothstep(0.22, 0.34, bay), bank) * smoothstep(1.0, 1.8, vH));
     col = mix(col, shoreland, surveyed);
     sea = mix(sea, water, surveyed);
     isSea = mix(isSea, there, surveyed);

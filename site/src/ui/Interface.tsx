@@ -7,12 +7,13 @@ import { get, set, useStore } from '../store'
 import { foundAt, plays, tally } from '../world/hidden'
 import { api, rigRef } from '../world/Scene'
 import { Days } from './Days'
+import { Arrival, End } from './End'
 import { Strip, Today } from './Today'
 import { closeDays, followAddress, openDays, say, share } from './address'
 import { chapter, clock, day, nearby } from './words'
 
 export function Interface({ world }: { world: World }) {
-  const { mode, playing, stage, km, time, lat, active, loading, failed, zoom, brightSky, townCredit, stagesOpen, title, notice, missed, ready, progress, waiting, offline, lost, met } = useStore()
+  const { mode, playing, stage, km, time, lat, active, loading, failed, zoom, brightSky, townCredit, stagesOpen, title, notice, missed, ready, progress, waiting, offline, lost, met, ending, unseen } = useStore()
   const { route, journey } = world
   const rig = () => rigRef.current
   /** The world takes a moment to stand; an early click waits for it. */
@@ -45,11 +46,12 @@ export function Interface({ world }: { world: World }) {
   const step = (d: 1 | -1) => {
     const p = rig()?.neighbour(d)
     if (p) rig()?.visit(p)
+    else if (d > 0) rig()?.finish()
   }
 
   return (
-    <div className={`ui ${mode} ${inside ? 'inside' : ''} ${brightSky && !inside ? 'sky' : ''} ${playing ? 'playing' : ''} ${ready ? '' : 'early'} ${mode === 'place' && !__STUDIO__ ? 'exploring' : ''}`}>
-      <p className='sr' role='status'>{notice ?? (inside ? `${place.name}, ${day(place.when, placeTz)}` : title && mode === 'path' ? `Day ${title.stage + 1}, ${chapter(world, title.stage)}` : '')}</p>
+    <div className={`ui ${mode} ${inside ? 'inside' : ''} ${brightSky && !inside ? 'sky' : ''} ${playing ? 'playing' : ''} ${ending ? 'ending' : ''} ${ready ? '' : 'early'} ${mode === 'place' && !__STUDIO__ ? 'exploring' : ''}`}>
+      <p className='sr' role='status'>{notice ?? (title?.arrival ? `${world.words.arrival!.title}, ${world.words.arrival!.place}` : inside ? `${place.name}, ${day(place.when, placeTz)}` : title && mode === 'path' ? `Day ${title.stage + 1}, ${chapter(world, title.stage)}` : '')}</p>
       <header>
         <h1>{journey.title}</h1>
         <p>{new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(new Date(route.stages[0].start))}</p>
@@ -77,7 +79,7 @@ export function Interface({ world }: { world: World }) {
       )}
 
       {inside && (
-        <section key={place.id} className='place'>
+        <section key={place.id} className={unseen ? 'place unseen' : 'place'}>
           <h2>{place.name}</h2>
           <p>
             {place.date ? `${otherDay(place, (route.stages.find((q) => q.id === place.stage) ?? st).start, placeTz)}${day(place.date, placeTz)}, ${clock(Date.parse(place.date), placeTz)}` : ''}
@@ -111,7 +113,8 @@ export function Interface({ world }: { world: World }) {
         </section>
       )}
 
-      {!inside && mode !== 'overview' && (
+      {ending === 2 && <End world={world} />}
+      {!inside && mode !== 'overview' && !ending && (
         <section className='now'>
           <h2>{nearby(world, here.stage, here.index)}</h2>
           <p>{clock(time || Date.parse(st.start), tz)}</p>
@@ -124,7 +127,7 @@ export function Interface({ world }: { world: World }) {
           ]} />
         </section>
       )}
-      {(!inside || title?.asked) && mode === 'path' && title && <Title key={`${title.stage} ${title.asked}`} world={world} stage={title.stage} brief={title.brief} />}
+      {(!inside || title?.asked) && mode === 'path' && title && (title.arrival ? <Arrival key={title.asked} world={world} /> : <Title key={`${title.stage} ${title.asked}`} world={world} stage={title.stage} brief={title.brief} />)}
 
       {notice && <p className='notice-line' aria-hidden>{notice}</p>}
 
@@ -149,7 +152,7 @@ export function Interface({ world }: { world: World }) {
       )}
 
       <footer>
-        {(mode === 'place' || (!inside && !(mode === 'path' && known))) && <p className='hint'>{hint(mode)}</p>}
+        {(mode === 'place' || (!inside && !ending && !(mode === 'path' && known))) && <p className='hint'>{hint(mode)}</p>}
         {mode !== 'overview' && <Today world={world} />}
         <div className='bar'>
           <button className='play' onClick={() => rig()?.togglePlay()} aria-label={playing ? 'Pause' : 'Walk by itself'}>

@@ -6,6 +6,7 @@ import { type PlaceNode, type World, locate } from '../journey'
 import { later } from '../net'
 import { remember, resumeAt, watch } from '../recover'
 import { get, set } from '../store'
+import { arrivalOf } from '../ui/words'
 import { focused } from './focus'
 import { Finder } from './finder'
 import { Light } from './light'
@@ -34,7 +35,7 @@ const exaggeration = (d: number) => {
 
 const WHITE = new THREE.Vector3(1, 1, 1)
 export const rigRef: { current?: Rig } = {}
-export type Stage = { terrain: Terrain; towns: Towns; ribbon: PathRibbon; markers: Markers; splats: Splats; rig: Rig; scenery: Scenery; finder: Finder; sky: THREE.Mesh; light: Light; origin: { x: number; z: number } }
+export type Stage = { terrain: Terrain; towns: Towns; ribbon: PathRibbon; markers: Markers; splats: Splats; rig: Rig; scenery: Scenery; finder: Finder; sky: THREE.Mesh; light: Light; origin: { x: number; z: number }; goal?: ReturnType<typeof arrivalOf> }
 /** For the studio: called in every frame once the camera is placed, before anything is drawn from it. */
 export const onView: { current?: (w: Stage, camera: THREE.PerspectiveCamera, dt: number, gl: THREE.WebGLRenderer) => void } = {}
 /** For the end of some work, but not for ever, and hardly at all once start has been pressed. */
@@ -42,6 +43,13 @@ const bide = async (work: Promise<unknown>) => {
   let over = false
   void work.finally(() => (over = true))
   for (let ms = 0; !over && ms < (get().waiting ? 1500 : 8000); ms += 50) await new Promise((r) => setTimeout(r, 50))
+}
+
+/** Land and houses around the walk, and where it is going to land. Behind the still picture nobody sees them rise, so there they stand at once. */
+function lay({ terrain, towns, rig, origin }: Stage, dt = 3) {
+  const at = [rig.pose.x, rig.pose.z, rig.pose.dist, origin.x, origin.z, rig.landing()] as const
+  terrain.update(dt, ...at)
+  towns.update(dt, ...at)
 }
 
 export function Scene({ world, labels }: { world: World; labels: React.RefObject<HTMLDivElement | null> }) {
@@ -60,12 +68,12 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     rig.formed = (p) => splats.formOf(p.id)
     rig.base = (p) => splats.base(p)
     rig.roof = towns.top
-    rig.part = (eye, at, wide) => towns.part(splats.grounds, eye, at, wide)
+    rig.part = (...sight) => towns.part(splats.grounds, ...sight)
     const scenery = new Scenery(world, terrain, towns, splats, gl)
     const sky = makeSky()
     const origin = { x: 0, z: 0 }
     const finder = new Finder(splats, { height: (x, z) => terrain.height(x, z), roof: towns.roof }, origin)
-    return { terrain, towns, ribbon, markers, splats, rig, scenery, finder, sky, light: new Light(), origin }
+    return { terrain, towns, ribbon, markers, splats, rig, scenery, finder, sky, light: new Light(), origin, goal: arrivalOf(world) }
   }, [world, gl])
 
   useEffect(() => {
@@ -86,35 +94,50 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     // Everything heavy happens behind the still picture of the opening.
     const prepare = async () => {
       set({ progress: 0.1 })
+      /** Each part that is done counts for about as much of the bar as it takes of the time. */
+      const done = (share: number) => () => !over && !begun.current && set({ progress: get().progress + share })
       const all = new THREE.Group().add(w.sky, w.terrain.group, w.towns.group, w.ribbon.group, w.markers.group, w.splats.group, ...w.scenery.samples())
       const samples = [...w.terrain.samples(), ...w.towns.samples()]
       all.add(...samples)
-      const shaders = gl.compileAsync(all, camera).catch(() => {})
       void w.terrain.loadCoast().catch((e) => console.warn('no shoreline', e))
-      const cover = w.terrain.loadCover().catch((e) => console.warn('no ground types', e))
-      while (!over)
+      const cover = w.terrain.loadCover().catch((e) => console.warn('no ground types', e)).finally(done(0.05))
+      const land = w.terrain.loadCoarse().then(done(0.1))
+      // Preparing the shaders takes seconds on a phone, in which line and processor would be idle. So the land and the houses of the first stretch
+      // are built meanwhile, and its scan is made ready: after what every stretch needs, or a slow line would bring that later.
+      const build = () => {
+        if (over || begun.current) return
+        lay(w)
+        requestAnimationFrame(build)
+      }
+      void bide(Promise.allSettled([land, cover])).then(() => {
+        if (over) return
+        // Towns are extra and may be missing.
+        w.towns.load().then((c) => c && set({ townCredit: c }), (e) => console.warn('no towns', e)).finally(() => (done(0.05)(), (begun.towns = true)))
+        const scan = get().active ?? w.rig.ahead()
+        if (scan) void w.splats.early(scan).then(done(0.05))
+        drape()
+        build()
+      })
+      const shaders = gl.compileAsync(all, camera).catch(() => {}).finally(done(0.25))
+      for (let again = false; !over; again = true)
         try {
-          await w.terrain.loadCoarse()
+          await (again ? w.terrain.loadCoarse() : land)
           break
         } catch (e) {
           console.warn('no land', e)
           set({ offline: true })
           await later(5000)
         }
-      set({ offline: false, progress: 0.35 })
+      set({ offline: false })
       await bide(shaders)
       if (over) return
-      set({ progress: 0.5 })
       await bide(cover)
       if (over) return
       all.remove(...samples)
-      drape()
       scene.add(...all.children)
       begun.current = performance.now()
       setReady(true)
       set({ progress: 0.6 })
-      // Towns are extra and may be missing.
-      w.towns.load().then((c) => c && set({ townCredit: c }), (e) => console.warn('no towns', e)).finally(() => (begun.towns = true))
     }
     void prepare()
     const unwatch = watch(gl.domElement)
@@ -378,6 +401,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
         e.preventDefault()
         const p = w.rig.neighbour(e.key === 'PageDown' ? 1 : -1)
         if (p) w.rig.visit(p)
+        else if (e.key === 'PageDown') w.rig.finish()
       } else if (e.key === '+' || e.key === '=') glances() ? w.rig.glance.turn(0, 0, 0.75, true) : w.rig.zoom(0.75)
       else if (e.key === '-') glances() ? w.rig.glance.turn(0, 0, 1.33, true) : w.rig.zoom(1.33)
       else if (e.key === ' ' && !on.closest?.('button, summary, a')) {
@@ -443,9 +467,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     U.uView.value.set(size.width / 2, size.height / 2)
     ribbon.px.value = PHONE ? 8 : 10
     markers.dpr.value = gl.getPixelRatio()
-    const next = rig.landing()
-    terrain.update(dt, rig.pose.x, rig.pose.z, rig.pose.dist, origin.x, origin.z, next)
-    w.towns.update(dt, rig.pose.x, rig.pose.z, rig.pose.dist, origin.x, origin.z, next)
+    lay(w, get().ready ? dt : undefined)
     ribbon.update(origin.x, origin.z, rig.pose.dist, rig.pose.x, rig.pose.z)
     world.places.forEach((p, i) => {
       markers.fade[i] = 1 - ss(0.3, 0.8, splats.formOf(p.id))
@@ -471,20 +493,28 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     const brightSky = !steep && e > (st.brightSky ? 4 : 6)
     const stage = rig.stage
     if (st.brightSky !== brightSky || st.km !== km || st.stage !== stage || st.zoom !== zoom) set({ brightSky, s: rig.s, km, stage, time: here.time, lat: here.lat, zoom })
+    const up = st.mode === 'path' ? rig.now.up ?? 0 : 0
+    const ending = up > 0.85 && !rig.flying ? 2 : up > 0.02 ? 1 : 0
+    if (st.ending !== ending) set({ ending })
+    // The walk comes to the city it leads to. Going back out of it nobody arrives.
+    const { goal } = w
+    const [a, b] = [before, (before = rig.s)]
+    const arrived = !!goal && st.mode === 'path' && a < goal.s && b >= goal.s && b - a < STRIDE
     // A new day is announced once, near its start and away from the scans.
     if (rig.begun) {
       announced = rig.begun.stage
       set({ title: { ...rig.begun, asked: performance.now() } })
       rig.begun = undefined
-    } else if (st.mode === 'overview') announced = -1
-    else if (st.mode === 'path' && !visit && !act && here.stage !== announced) {
+    } else if (arrived) set({ title: { stage: goal!.stage, asked: performance.now(), arrival: true } })
+    else if (st.mode === 'overview') announced = -1
+    else if (st.mode === 'path' && !visit && !act && here.stage !== announced && !st.title?.arrival) {
       const into = rig.s - world.route.stageStart(here.stage)
       if (into > 9000) announced = here.stage
       else if (rig.clearance > 1000 && rig.now.near < 0.02 && !rig.flying) set({ title: { stage: (announced = here.stage) } })
     }
     // What was set just now is not yet in st.
     const { title } = get()
-    if (title?.asked !== undefined ? performance.now() - title.asked > (title.brief ? 2500 : 5500) || st.mode !== 'path' : title && title === st.title && (act || rig.now.near > 0.12 || st.mode !== 'path' || title.stage !== here.stage)) set({ title: undefined })
+    if (title?.asked !== undefined ? performance.now() - title.asked > shows(title) || st.mode !== 'path' || (title.arrival && act && rig.s < goal!.s) : title && title === st.title && (act || rig.now.near > 0.12 || st.mode !== 'path' || title.stage !== here.stage)) set({ title: undefined })
     layoutLabels(world, labels.current, rig)
   })
   return null
@@ -494,6 +524,12 @@ export const api: { screen: (p: PlaceNode, lift?: number) => { x: number; y: num
 let hovered: string | undefined
 /** The last day whose title was shown. */
 let announced = -1
+/** Where the walk was in the frame before. */
+let before = 0
+/** Metres of path in one step, up to which the walk has come by there: also from one scan to the next, but not to another day. */
+const STRIDE = 6000
+/** Milliseconds a title stays, as in style.css. */
+const shows = (t: { brief?: boolean; arrival?: boolean }) => (t.arrival ? 4500 : t.brief ? 2500 : 5500)
 
 const begun = { current: 0, towns: false, calm: 0 }
 /** Before the walk can start: is the first stretch in place, and has the picture come to rest? */
@@ -537,7 +573,7 @@ function layoutLabels(world: World, root: HTMLDivElement | null, rig: Rig) {
     const el = kids[n++]
     const { loading } = get()
     const pct = loading[s.p.id]
-    const note = !s.p.assets.length ? 'from the air, not ready yet' : pct !== undefined && pct < 1 && s.d < 1500 && s.p.id !== ahead ? 'gathering…' : s.p.id === ahead && s.p.s - rig.s > 300 ? `in ${((s.p.s - rig.s) / 1000).toFixed(1)} km` : ''
+    const note = !s.p.assets.length ? (__STUDIO__ ? 'from the air, not ready yet' : '') : pct !== undefined && pct < 1 && s.d < 1500 && s.p.id !== ahead ? 'gathering…' : s.p.id === ahead && s.p.s - rig.s > 300 ? `in ${((s.p.s - rig.s) / 1000).toFixed(1)} km` : ''
     if (el.dataset.id !== s.p.id || el.dataset.note !== note) {
       el.dataset.id = s.p.id
       el.dataset.note = note

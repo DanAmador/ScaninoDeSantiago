@@ -288,7 +288,17 @@ export interface Names {
   to: string | null
   along: [number, string][]
 }
+/** data/words.json, written by hand: what is said beside the numbers. All of it may be missing or empty, then nothing is shown. */
+export interface Words {
+  /** Shown where the path first comes to this town (as names.json spells it). */
+  arrival?: { place: string; title: string }
+  /** At the end of the walk, under the numbers. */
+  closing?: string
+  /** Under that: an address to write to, or any other link. */
+  contact?: { text: string; link: string }
+}
 export interface World {
+  words: Words
   names: Record<string, Names>
   journey: Journey
   terrain: TerrainMeta
@@ -323,11 +333,12 @@ export function locate(world: World, hash: string, s?: number): Spot | undefined
 }
 
 export async function loadWorld(): Promise<World> {
-  const [journey, terrain, info, names] = await Promise.all([
+  const [journey, terrain, info, names, words] = await Promise.all([
     json<Journey>('journey.json'),
     json<TerrainMeta>('terrain.json'),
     json<Record<string, SplatInfo>>('splat-info.json').catch(() => ({})),
     json<Record<string, Names>>('names.json').catch(() => ({})),
+    json<Words>('words.json').catch(() => ({})),
   ])
   const path = journey.paths.find((p) => p.type === 'guided') ?? journey.paths[0]
   const byStage = new Map(journey.stages.map((s) => [s.id, s]))
@@ -346,5 +357,5 @@ export async function loadWorld(): Promise<World> {
     return node
   })
   const byId = new Map(places.map((p) => [p.id, p]))
-  return { journey, terrain, route, places, byId, stops: path.stops.flatMap((id) => byId.get(id) ?? []), info, names }
+  return { journey, terrain, route, places, byId, stops: path.stops.flatMap((id) => byId.get(id) ?? []), info, names, words }
 }

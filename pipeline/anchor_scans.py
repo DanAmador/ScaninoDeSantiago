@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 
 import match_map, rescue, scan_map
+from build_journey import called
 from gimbal_gauge import cameras, lean, metres
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -340,7 +341,7 @@ def main():
     near = lambda c, r: [shapes[i] for i in np.flatnonzero(np.hypot(*(corner - c).T) < r)]
     raw = json.loads((ROOT / "public/rawRequest.json").read_text(encoding="utf8"))
     raw = raw["response"] if isinstance(raw, dict) else raw
-    by = {(x["title"].strip(), x["date"]): x for x in raw}
+    by = {(called(x["title"]), x["date"]): x for x in raw}
     lines = {s["id"]: np.array([xz(c) for c in s["coordinates"]]) for s in J["stages"]}
 
     def heading(place, c):
@@ -364,7 +365,7 @@ def main():
     for p in J["places"]:
         if p["id"].startswith("luma") and (not a.only or a.only == p["id"]):
             c = xz(p["position"])
-            jobs.append((luma, (p, by[p["name"], p["date"]], info[p["assets"][0]["url"]], heading(p, c), streets(c), str(cache))))
+            jobs.append((luma, (p, by[p["id"], p["date"]], info[p["assets"][0]["url"]], heading(p, c), streets(c), str(cache))))
     if not a.only: out["places"] = {}
     with ProcessPoolExecutor(a.jobs) as pool:
         futures = [(j[1][0]["name"], pool.submit(*j)) for j in jobs]

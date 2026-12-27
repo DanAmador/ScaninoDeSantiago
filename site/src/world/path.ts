@@ -156,7 +156,10 @@ function dense(line: { x: number[]; z: number[]; s: number[] }, near: { x: numbe
     const j = Math.min(last, i + 1)
     const long = Math.hypot(x[j] - x[i], z[j] - z[i])
     let gap = Infinity
+    // Further off than this it stays as it is, and nearly all of it is.
+    const reach = long + FINE[FINE.length - 1][0]
     for (const p of near) {
+      if (Math.abs(p.x - x[i]) > reach || Math.abs(p.z - z[i]) > reach) continue
       const t = Math.min(1, Math.max(0, ((p.x - x[i]) * (x[j] - x[i]) + (p.z - z[i]) * (z[j] - z[i])) / (long * long || 1)))
       gap = Math.min(gap, Math.hypot(x[i] + (x[j] - x[i]) * t - p.x, z[i] + (z[j] - z[i]) * t - p.z))
     }
@@ -232,15 +235,18 @@ export class PathRibbon {
       const idx: number[] = []
       for (let i = 0; i < n; i++) {
         const R = at[i + 1] - at[i]
+        const a = Math.max(0, i - 1)
+        const b = Math.min(n - 1, i + 1)
+        // Close corners say the direction across it; two points of the line itself would make a kink in every bend.
+        const [ax, az, bx, bz] = line.nx ? [line.x[i] - line.nz![i], line.z[i] + line.nx[i], line.x[i] + line.nz![i], line.z[i] - line.nx[i]] : [line.x[a], line.z[a], line.x[b], line.z[b]]
         for (let e = 0; e < R; e++) {
           const q = at[i] + e
-          const a = Math.max(0, i - 1)
-          const b = Math.min(n - 1, i + 1)
-          pos.set([line.x[i] - cx, 0, line.z[i] - cz], q * 3)
-          // Close corners say the direction across it; two points of the line itself would make a kink in every bend.
-          const [ax, az, bx, bz] = line.nx ? [line.x[i] - line.nz![i], line.z[i] + line.nx[i], line.x[i] + line.nz![i], line.z[i] - line.nx[i]] : [line.x[a], line.z[a], line.x[b], line.z[b]]
-          prev.set([ax - cx, az - cz], q * 2)
-          next.set([bx - cx, bz - cz], q * 2)
+          pos[q * 3] = line.x[i] - cx
+          pos[q * 3 + 2] = line.z[i] - cz
+          prev[q * 2] = ax - cx
+          prev[q * 2 + 1] = az - cz
+          next[q * 2] = bx - cx
+          next[q * 2 + 1] = bz - cz
           side[q] = (e / (R - 1)) * 2 - 1
           s[q] = line.s[i]
         }

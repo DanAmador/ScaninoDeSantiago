@@ -23,8 +23,11 @@ h1, h2 { font-family: var(--serif); font-weight: 400; line-height: 1.12; text-wr
 .ui button, .ui input, .ui nav, .ui details { pointer-events: auto; }
 .ui::after { content: ''; position: absolute; inset: auto 0 0; height: 130px; z-index: -1; background: linear-gradient(transparent, #121829b0); transition: opacity 1s; }
 .ui, .labels { transition: color 0.8s; color: var(--ink); }
-.ui.sky header, .ui.sky .credit { --ink: #16242f; --soft: #16242fe6; --amber: #a43c10; }
-.ui.sky header, .ui.sky .credit { color: var(--ink); text-shadow: 0 0 12px #eef3f2b0, 0 0 3px #eef3f280; }
+/* Over the whole route there is only pale haze behind these. On the walk it may be sky, sand or a dark wood: there they stay pale, on a shade. */
+.ui.sky.overview header, .ui.sky:is(.overview, .ending) .credit, .ui.sky .ended > :first-child { --ink: #16242f; --soft: #16242fe6; --amber: #a43c10; }
+.ui.sky.overview header, .ui.sky:is(.overview, .ending) .credit, .ui.sky .ended > :first-child { color: var(--ink); text-shadow: 0 0 12px #eef3f2b0, 0 0 3px #eef3f280; }
+.ui:not(.overview, .ending) :is(header, .credit) { --soft: #f4e8d6e6; }
+.ui:not(.overview) header::before { content: ''; position: fixed; z-index: -1; inset: 0 0 auto; height: 170px; pointer-events: none; background: linear-gradient(#121829c2, #121829a3 38%, #12182942 70%, transparent); }
 .ui.inside .credit { display: none; }
 
 /* Scans can be bright: a shade in the corner keeps their names readable. */
@@ -40,7 +43,7 @@ header p { color: var(--soft); }
 .overview header h1 { font-size: clamp(42px, 6.4vw, 88px); letter-spacing: -0.015em; }
 .overview header p { font-size: 21px; margin-top: 6px; }
 .overview header .about { max-width: 30em; margin-right: 6vw; }
-.ui.inside header { opacity: 0; }
+.ui.inside header, .ui.ending header { opacity: 0; }
 
 .opening { position: absolute; left: 6vw; top: calc(9vh + clamp(42px, 6.4vw, 88px) + 64px); }
 .by { display: flex; gap: 18px; margin-top: 14px; font-size: 15px; }
@@ -65,11 +68,27 @@ header p { color: var(--soft); }
 .rest h1 { font-size: 40px; }
 .rest p { max-width: 26em; }
 
+/* The end of the walk: its name where the opening had it, the numbers and the ways on over the sea below. */
+.ended { position: absolute; inset: 9vh 6vw 176px; display: grid; align-content: space-between; justify-items: start; animation: rise 1.2s both; }
+.ended h2 { font-size: clamp(42px, 6.4vw, 88px); letter-spacing: -0.015em; }
+.ended h2 + p { color: var(--soft); font-size: 21px; margin-top: 6px; }
+.ended dl { display: flex; gap: 6px 34px; }
+.ended dt { color: var(--soft); font-size: 15px; line-height: 1.2; }
+.ended dd { margin: 0; font: 400 30px/1.2 var(--serif); }
+.ended .closing { max-width: 30em; margin-top: 14px; font: 400 21px/1.35 var(--serif); }
+.ended .contact { margin-top: 8px; }
+.ended a { color: var(--amber); pointer-events: auto; text-underline-offset: 3px; }
+.ui .ended .watch { color: var(--amber); text-shadow: inherit; }
+.ended > :last-child { --soft: #f4e8d6e6; position: relative; }
+.ended > :last-child::before { content: ''; position: absolute; z-index: -1; inset: -60px -70px -60px -120px; pointer-events: none; background: radial-gradient(closest-side, #1218299e 30%, #12182966 62%, transparent); }
+.ended .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; margin-top: 16px; }
+
 .now { position: absolute; left: 34px; bottom: 128px; }
 .now h2 { font-size: 36px; }
 .now p { color: var(--soft); font-variant-numeric: tabular-nums; }
 
-section.place { position: absolute; left: 34px; bottom: 118px; max-width: 420px; animation: rise 1.2s 0.6s both; }
+section.place { position: absolute; left: 34px; bottom: 118px; max-width: 420px; animation: rise 1.2s 0.6s backwards; }
+section.place.unseen { opacity: 0; visibility: hidden; animation: none; transition: opacity 0.35s, visibility 0s 0.35s; }
 section.place h2 { font-size: 40px; }
 section.place p { color: var(--soft); }
 section.place button { margin: 10px 0 0 -8px; color: var(--amber); }
@@ -128,12 +147,15 @@ section.place .soft { margin-top: 8px; font-size: 15px; }
 .title p { font-size: 19px; }
 /* A day that begins beside a scan: the scan has the picture. On a dark ground of its own, for it may lie over anything. */
 .title.brief { animation-duration: 2.5s; top: 10vh; width: max-content; max-width: calc(100% - 40px); padding: 8px 26px 10px; border-radius: 18px; background: #161d30c7; text-shadow: none; }
-.ui.sky .title.brief { color: var(--ink); text-shadow: none; }
 .title.brief h2 { font-size: clamp(24px, 2.6vw, 36px); }
 .title.brief p { font-size: 16px; }
-.ui.sky .title { color: #16242f; text-shadow: 0 0 18px #eef3f2, 0 0 4px #eef3f2a0; }
-/* The last line reaches down over the land, so it is always light, like the names of places. */
-.title p:last-child, .ui.sky .title p:last-child { color: #f4e8d6; font-weight: 500; text-shadow: 0 0 12px #101628, 0 0 5px #101628, 0 1px 3px #101628; }
+/* Sky, sand, wood or night may lie behind it: a soft shade, and no edge to be seen. */
+.title:not(.brief) { text-shadow: 0 0 14px #101628cc, 0 1px 4px #101628b3; }
+.title:not(.brief)::before { content: ''; position: absolute; z-index: -1; inset: -90px -14%; background: radial-gradient(closest-side, #121829bf 30%, #1218298c 62%, transparent); }
+/* Behind it a scan begins: the scan has the picture soon. */
+.title.arrival { animation-duration: 4.5s; }
+.title.arrival h2 { font-size: clamp(44px, 6.4vw, 88px); letter-spacing: -0.015em; }
+.title.arrival p { font-size: 21px; }
 @keyframes title { 0%, 6% { opacity: 0; } 20%, 72% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
 .timeline u { position: absolute; top: 0; bottom: 0; background: #f4e8d61c; border-radius: 3px; }
 
@@ -149,7 +171,7 @@ section.place .soft { margin-top: 8px; font-size: 15px; }
 .labels small:empty { display: none; }
 .notice, .plain { padding: 40px; }
 
-@media (max-width: 700px) {
+@media (max-width: 480px), (max-width: 700px) and (min-height: 481px) {
   header, .now, section.place { left: 20px; }
   footer { left: 20px; right: 20px; }
   .overview header, .opening { left: 24px; }
@@ -165,6 +187,7 @@ section.place .soft { margin-top: 8px; font-size: 15px; }
   .zoom { right: 8px; top: 42%; }
   .zoom input { display: none; }
   .title { top: 17vh; }
+  .title:not(.brief)::before { inset: -70px -5vw; }
   .title.brief { top: 13vh; }
   .facts { gap: 2px 18px; }
   .facts dd { font-size: 16px; }

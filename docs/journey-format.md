@@ -18,8 +18,29 @@ Beside it, in `site/public/data`, both optional:
 
 - `palette.json` (from `pipeline/bake_palette.py`) holds, per place, how the map's colours change to match the scans, and how misty it was. Without it the map keeps its plain colours.
 - `stills/<place id>.webp` is a picture of each scan, 400 x 300, for the days page.
+- `words.json` holds the few sentences of the site that are not numbers, see below. Written by hand, no program changes it.
+
+Names of drone scans are in `pipeline/drone_names.json`. Phone scans have the title that was typed into Luma; only slips of spelling are put right, in `pipeline/phone_names.json`, by place id. The id, and with it the link and the files, keeps the old spelling. `python pipeline/build_journey.py --names` puts both into the `journey.json` that is there and touches nothing else (`--out <file>` for another one).
 
 Place ids and stage ids are used in links (`#id`), so they should not change once published.
+
+## Your own words (`site/public/data/words.json`)
+
+```json
+{
+  "arrival": { "place": "Santiago de Compostela", "title": "You have arrived" },
+  "closing": "",
+  "contact": { "text": "", "link": "" }
+}
+```
+
+- `closing`: a sentence or two for the end of the walk, under the kilometres, days and places. As long as it is empty nothing is shown there.
+- `contact`: the words of a link and where it leads, for example `{ "text": "Write to me", "link": "mailto:name@example.com" }`. The link has to begin with `https://`, `http://` or `mailto:`. It is shown only when both are filled in.
+- `arrival`: the title shown where the path first comes to `place`, spelled as in `names.json`, with the date and the kilometres walked by the end of that day. It shows for 4.5 seconds, and only to whoever walks forwards. An empty `title` takes it away.
+
+Keep the quotation marks and commas as they are. The site has to be built and published again afterwards. Everything in this file can be read by everybody.
+
+The end of the walk: after the last scan the last scrolling lifts the camera to the whole route (`rise` in `site/src/world/rig.ts`, words in `site/src/ui/End.tsx`), and scrolling back walks back.
 
 ## Fixing scans to the map
 
@@ -57,7 +78,7 @@ of; `stand.wide` is how far the scan is shown. Without `wide` nothing changes. I
 | `r` | none; with only `close` the subject alone, good for rooms | Metres from the subject shown on the walk. One number, or a list of any length for directions evenly round: the first to the south, then turning east, as `azimuth` counts. At most 41 m (14 m where the ground was measured finer: rooms and small things; 55 m round very large ones), never less than `core` |
 | `close` | 1.5 x `r` | The same for "Look closer" |
 | `soft` | 0.3 | Share of the radius over which the rim breaks up |
-| `top` | `stand.top`, or 12, or 1.5 times the height of a tall subject | Metres above the ground from which on nothing is shown |
+| `top` | `stand.top`, or 12, or 1.5 times the height of a tall subject | Metres above the ground from which on nothing is shown. In a room (`setting: indoor`) this holds while all of it is seen: as the camera leaves, the ceiling goes first, down to `stand.top`, or 1.3 times `stand.tall` |
 | `over` | `top`, or 12, or 1.5 times the height of a tall subject | The same for what stands around the subject, if that is another height |
 | `core` | `stand.edge` | Metres up to which the ground of the subject always stays, a number or a list as in `r`. Smaller, it takes away a blur that stands inside of `edge`: then `r` (and `close`) may be as small there. The camera keeps to `edge` all the same |
 | `even` | 0.5 | 0 to 1: how far light and colour of the surroundings are brought to those of the subject's own ground. For scans in shade that came out blue |

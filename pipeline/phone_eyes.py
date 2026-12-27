@@ -10,6 +10,8 @@ each in the axes of the scan. Nothing says where or when that was. An empty list
 """
 import json, math, os, re
 
+from build_journey import called
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(os.environ.get("CAMINO_FOOTAGE", os.path.join(os.path.expanduser("~"), "Videos", "Camino")), "_work")
 POSES = os.path.join(WORK, "luma-raw", "all")
@@ -23,11 +25,11 @@ def recorded(places):
     listed = os.path.join(ROOT, "public", "rawRequest.json")
     if not os.path.isdir(POSES) or not os.path.exists(listed): return {}
     of = {}
-    for r in json.load(open(listed, encoding="utf8"))["response"]: of.setdefault((r["title"].strip(), r["date"]), []).append(r["uuid"])
+    for r in json.load(open(listed, encoding="utf8"))["response"]: of.setdefault((called(r["title"]), r["date"]), []).append(r["uuid"])
     out = {}
     for p in places:
         if p.get("transformCertain") is not False: continue
-        files = [f for u in of.get((p["name"], p["date"]), []) if os.path.exists(f := os.path.join(POSES, u, "sfm_poses.json"))]
+        files = [f for u in of.get((p["id"], p["date"]), []) if os.path.exists(f := os.path.join(POSES, u, "sfm_poses.json"))]
         if len(files) != 1: continue
         out[p["id"]] = [[round(m[r][c], 4) for c in (3, 2) for r in (0, 1, 2)] for m in json.load(open(files[0], encoding="utf8"))["c2w"]]
     return out

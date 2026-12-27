@@ -78,7 +78,7 @@ export function Days({ world }: { world: World }) {
                   ))}
                 </ul>
               )}
-              {later.length > 0 && <p>Still to come: {later.map((p) => p.name).join(' · ')}</p>}
+              {__STUDIO__ && later.length > 0 && <p>Still to come: {later.map((p) => p.name).join(' · ')}</p>}
             </div>
           </li>
         ))}

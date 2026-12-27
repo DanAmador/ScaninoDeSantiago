@@ -29,6 +29,7 @@ import walk_land as L
 import walk_view as W
 import orbit as O
 import parts as P
+from build_journey import called
 from walk_land import clamp, load, toward, turn, wrap
 
 VERSION = 5
@@ -134,9 +135,9 @@ class Phone:
 
 
 def raws():
-    """{(name, date): folder of Luma's files}. Only the names are taken from that private list."""
+    """{(place id, date): folder of Luma's files}. Only the titles are taken from that private list."""
     out = {}
-    for r in load(os.path.join(WORK, "studio", "public", "rawRequest.json"))["response"] + load(os.path.join(ROOT, "pipeline", "own_scans.json")): out.setdefault((r["title"].strip(), r["date"]), []).append(r["uuid"])
+    for r in load(os.path.join(WORK, "studio", "public", "rawRequest.json"))["response"] + load(os.path.join(ROOT, "pipeline", "own_scans.json")): out.setdefault((called(r["title"]), r["date"]), []).append(r["uuid"])
     return out
 
 
@@ -169,7 +170,7 @@ NEVER = {
 RAW = {}
 def poses(p):
     if not RAW: RAW.update(raws())
-    f = [q for u in RAW.get((p["name"], p["date"]), []) if os.path.exists(q := os.path.join(WORK, "luma-raw", "all", u, "sfm_poses.json"))]
+    f = [q for u in RAW.get((p["id"], p["date"]), []) if os.path.exists(q := os.path.join(WORK, "luma-raw", "all", u, "sfm_poses.json"))]
     if len(f) != 1: raise ValueError("Luma's camera positions are missing or not clear")
     return f[0]
 

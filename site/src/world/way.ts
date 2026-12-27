@@ -64,8 +64,9 @@ export interface Stop {
   /** From its first step to its last on the walk. */
   u0: number
   u1: number
-  /** Scrolling from one to the other. */
+  /** Scrolling from one to the other, and the most of it in a second. */
   long: number
+  most: number
   /** The way of the camera along the scan: chosen (scene.path), or made from the view the walk comes down to. */
   track: Track
   chosen: boolean
@@ -109,6 +110,8 @@ export interface Moment {
   close: number
   /** The lift of the pose is a true height, to which this share of the height of the land has to be added (rig.ts knows it). */
   land: number
+  /** After the last scan: how far the camera has risen to the whole route, 0 to 1 (rig.ts). */
+  up?: number
 }
 
 /** The camera over the path, far from any scan: from how far it looks, how far ahead of the walker (as a share of that), and how it is
@@ -130,6 +133,8 @@ const WEAVE = 20000
  *  the picture may turn by twice that, and slide or come nearer by RUSH: there everything streams towards one spot. */
 const DIZZY = [0.78, 1.08]
 const RUSH = 4.5
+/** Seconds that a scan stands at the least, also where hardly anything turns there and one would be through at once. Not where somebody chose how long. */
+const STAND = 3.2
 /** Scrolling in a second while the walk goes along a scan by itself: some 22 seconds for nearly all the way round, 15 degrees in each. */
 export const PACE = 520
 /** Share of the height of the picture that a scan fills. */
@@ -139,7 +144,7 @@ export const DRIFT = 0.15
 /** Metres of path between two known directions. */
 const TURN = 250
 /** Scrolling over which the walk comes to rest on the path while the way along the scan takes over. */
-const EASE = 900
+export const EASE = 900
 /** Share of the way along a scan that it goes on beyond its ends. */
 const BEYOND = 0.1
 
@@ -297,7 +302,7 @@ interface Leg {
   u1: number
   /** Two scans so close together, or one over the other, that the camera goes from one to the other without climbing out. */
   short: boolean
-  /** Matching metres of path and of scrolling, and how much of the one goes with the other. */
+  /** Matching metres of path (on a short one the share of the way) and of scrolling, and how much of the one goes with the other. */
   ss: number[]
   us: number[]
   vs: number[]
@@ -312,6 +317,11 @@ const speed = (dist: number, high: number) => Math.min(2.1 * (dist / high) ** 0.
 const QUICK = 0.0019
 /** And at most, wherever it is. */
 const HOP = 0.002
+/** Scrolling that even the shortest way from scan to scan takes, besides what passes in the picture. */
+const LEAP = 1500
+/** How far a way from scan to scan arches, so that its top is `up` higher (in logarithms) than its higher end. `apart`: how much the two ends
+ *  differ. Counted from the middle between them it would hardly climb where one end is low, and creep over the ground to it. */
+const arch = (up: number, apart: number) => ((apart + 2 * up + Math.sqrt((apart + 2 * up) ** 2 - apart ** 2)) / 4) * smooth(0, 0.35, up)
 const eyeOf = (p: Pose) => {
   const c = p.dist * Math.cos(p.pitch)
   return [p.x + Math.sin(p.az) * c, p.z + Math.cos(p.az) * c, p.dist * Math.sin(p.pitch)]
@@ -327,7 +337,8 @@ export const stir = (a: Pose, b: Pose) => {
 export const haste = (m: Moment, passes = 0, turns = 0, eager = 0) => {
   const calm = lerp(DIZZY[0], DIZZY[1], eager)
   const free = lerp(clamp((2.6 * m.pose.dist) / speed(m.pose.dist, CRUISE.wide.high), 1800, 9000), lerp(2600, 3200, eager), m.near)
-  return Math.min(free, lerp(RUSH, calm, smooth(0.9, 1, m.near)) / Math.max(passes, 1e-6), lerp(2 * calm, calm, smooth(0.6, 1, m.near)) / Math.max(turns, 1e-6))
+  const stand = lerp(free, m.by?.most ?? free, smooth(0.9, 1, m.near))
+  return Math.min(free, stand, lerp(RUSH, calm, smooth(0.9, 1, m.near)) / Math.max(passes, 1e-6), lerp(2 * calm, calm, smooth(0.6, 1, m.near)) / Math.max(turns, 1e-6))
 }
 /** From rest to full speed over r: how far one has come at x, with speed 1 afterwards. */
 const start = (x: number, r: number) => {
@@ -341,6 +352,14 @@ const beyond = (v: number, lo: number, hi: number) => {
   const over = v > hi ? v - hi : v < lo ? v - lo : 0
   return over && (over * Math.abs(over)) / (Math.abs(over) + soft)
 }
+
+/** Evenly, over a row of steps. */
+const EVEN = 5
+const even = (row: number[]) => row.map((_, i) => {
+  let [sum, n] = [0, 0]
+  for (let k = -EVEN; k <= EVEN; k++) if (row[i + k] !== undefined) [sum, n] = [sum + (EVEN + 1 - Math.abs(k)) * row[i + k], n + EVEN + 1 - Math.abs(k)]
+  return sum / n
+})
 
 const search = (a: number[], v: number) => {
   let [lo, hi] = [0, a.length - 1]
@@ -397,13 +416,15 @@ export class Way {
       const apart = a && b ? Math.hypot(a.out.pose.x - b.in.pose.x, a.out.pose.z - b.in.pose.z) : 0
       leg.short = !!a && !!b && (gap < 3 * (a.out.pose.dist + b.in.pose.dist) || apart > 1.6 * gap)
       if (a && b && leg.short) {
-        const [p, q] = [a.out.pose, b.in.pose]
-        leg.u1 = u + 1300 + 1300 * Math.log1p(apart / Math.min(p.dist, q.dist)) + 700 * Math.max(Math.abs(turn(p.az, q.az)), Math.abs(Math.log(p.dist / q.dist)))
-        // Longer still, where one could not follow it with the eyes otherwise.
-        const n = 40
-        const row = Array.from({ length: n + 1 }, (_, i) => this.across(leg, lerp(leg.u0, leg.u1, i / n)).pose)
-        const most = Math.max(...row.slice(1).map((c, i) => stir(row[i], c))) * n / (leg.u1 - u)
-        if (most > HOP) leg.u1 = u + ((leg.u1 - u) * most) / HOP
+        // Each piece takes as long as what passes in the picture there. By its quickest moment alone all of it would drag on.
+        const n = 80
+        leg.ss = Array.from({ length: n + 1 }, (_, i) => i / n)
+        const row = leg.ss.map((e) => this.across(leg, e).pose)
+        const cost = even(row.map((_, i) => {
+          const [a, b] = [Math.max(0, i - 1), Math.min(n, i + 1)]
+          return LEAP + (stir(row[a], row[b]) * n) / (b - a) / HOP
+        }))
+        this.pace(leg, cost.map((c) => 1 / c))
       } else if (gap > 0) {
         for (let s = leg.s0; ; ) {
           leg.ss.push(s)
@@ -419,27 +440,14 @@ export class Way {
           const most = stir(own[a], own[b]) / (leg.ss[b] - leg.ss[a]) / QUICK
           return Math.log(1 / v + 0.5 * (Math.hypot(1, (most - 1 / v) * v) + (most - 1 / v) * v - 1) / v)
         })
-        // Evenly, over a row of steps.
-        const W = 5
-        const even = (row: number[]) => row.map((_, i) => {
-          let [sum, n] = [0, 0]
-          for (let k = -W; k <= W; k++) if (row[i + k] !== undefined) [sum, n] = [sum + (W + 1 - Math.abs(k)) * row[i + k], n + W + 1 - Math.abs(k)]
-          return sum / n
-        })
-        leg.vs = even(slow).map((v) => Math.exp(-v))
+        const vs = even(slow).map((v) => Math.exp(-v))
         // A short, sharp turn is lost in that: there it goes slower still, with the steps around it.
         const over = own.map((_, i) => {
           const [a, b] = [Math.max(0, i - 1), Math.min(own.length - 1, i + 1)]
-          return Math.log(Math.max(1, (stir(own[a], own[b]) / (leg.ss[b] - leg.ss[a])) * leg.vs[i] / HOP))
+          return Math.log(Math.max(1, (stir(own[a], own[b]) / (leg.ss[b] - leg.ss[a])) * vs[i] / HOP))
         })
-        const more = even(over.map((_, i) => Math.max(...over.slice(Math.max(0, i - W), i + W + 1))))
-        leg.vs = leg.vs.map((v, i) => v * Math.exp(-more[i]))
-        let x = 0
-        leg.us = leg.ss.map((s, i) => (x += i ? ((s - leg.ss[i - 1]) * (1 / leg.vs[i] + 1 / leg.vs[i - 1])) / 2 : 0))
-        // It sets off from a scan and comes to one without a jolt.
-        leg.r0 = a ? Math.min(EASE, 0.4 * x) : 0
-        leg.r1 = b ? Math.min(EASE, 0.4 * x) : 0
-        leg.u1 = u + x + (leg.r0 + leg.r1) / 2
+        const more = even(over.map((_, i) => Math.max(...over.slice(Math.max(0, i - EVEN), i + EVEN + 1))))
+        this.pace(leg, vs.map((v, i) => v * Math.exp(-more[i])))
       }
       this.legs.push(leg)
       u = leg.u1
@@ -451,7 +459,18 @@ export class Way {
     this.end = u
   }
 
-  /** Metres of path, x of scrolling into a leg. */
+  /** How fast each step of a leg passes says how long it is. */
+  private pace(leg: Leg, vs: number[]) {
+    let x = 0
+    leg.vs = vs
+    leg.us = leg.ss.map((s, i) => (x += i ? ((s - leg.ss[i - 1]) * (1 / vs[i] + 1 / vs[i - 1])) / 2 : 0))
+    // It sets off from a scan and comes to one without a jolt, and to the end of the path, where the camera rises (rig.ts).
+    leg.r0 = leg.a ? Math.min(EASE, 0.4 * x) : 0
+    leg.r1 = Math.min(EASE, 0.4 * x)
+    leg.u1 = leg.u0 + x + (leg.r0 + leg.r1) / 2
+  }
+
+  /** Metres of path, x of scrolling into a leg. On a short one the share of the way. */
   private far(l: Leg, x: number) {
     const all = l.us[l.us.length - 1]
     const long = l.u1 - l.u0
@@ -524,8 +543,9 @@ export class Way {
     // As the walk treats several things, or one that lies off the middle: seen from further away on the way in and out.
     const outside = (t: number) => { const { look } = track.at(t); return chosen && (!!track.rests || !look.some((v, k) => k !== 1 && Math.abs(v - track.at(1 - t).look[k]) > 0.02)) && Math.hypot(look[0] - shape.focus[0], look[2] - shape.focus[2]) > shape.edge }
     const early: [boolean, boolean] = [outside(0), outside(1)]
+    const all = clamp(long, STAY.least / 2, metres || seconds ? 4 * STAY.most : track.rests || early[0] ? WEAVE : STAY.most)
     return {
-      p, shape, seat, early, s: p.s, u0: 0, u1: 0, long: clamp(long, STAY.least / 2, metres || seconds ? 4 * STAY.most : track.rests || early[0] ? WEAVE : STAY.most), track, chosen, best,
+      p, shape, seat, early, s: p.s, u0: 0, u1: 0, long: all, most: metres || seconds ? Infinity : all / STAND, track, chosen, best,
       pose: chosen ? this.pose(v, track.rests ? best : 0.5) : { x, z, dist, az, pitch: shape.pitch, lift: shape.focus[1] }, full: track.far, in: edge(0), out: edge(1),
       spot, on, off: Math.hypot(spot.x - on[0], spot.z - on[1]),
     }
@@ -619,7 +639,7 @@ export class Way {
       return { pose: this.at(v, t), s: v.s, stop: v, t, by: v, near: 1, close: 1, land: 0 }
     }
     const l = this.legs[i < 0 ? this.legs.length - 1 : i]
-    if (l.short) return this.across(l, u)
+    if (l.short) return this.across(l, this.far(l, u - l.u0), u - l.u0, l.u1 - u)
     return this.between(l, this.far(l, u - l.u0), u - l.u0, l.u1 - u)
   }
 
@@ -657,24 +677,34 @@ export class Way {
     return { pose, s, t: 0, by: best?.near ? best.v : undefined, near: best?.near ?? 0, close: Math.min(1, close), land }
   }
 
-  /** From one scan straight to the next. */
-  private across(l: Leg, u: number): Moment {
+  /** From one scan straight to the next. e: share of the way. `on`, `off` as above. */
+  private across(l: Leg, e: number, on = 0, off = 0): Moment {
     const [v, w] = [l.a!, l.b!]
-    const e = smooth(l.u0, l.u1, u)
-    const [a, b] = [this.at(v, 1 + this.past(v, u - l.u0)), this.at(w, -this.past(w, l.u1 - u))]
+    const [a, b] = [this.at(v, 1 + this.past(v, on)), this.at(w, -this.past(w, off))]
     const [p, q] = [v.out.pose, w.in.pose]
     // Where one lies over the other there is nothing to climb over.
     const far = Math.hypot(p.x - q.x, p.z - q.z)
     const top = Math.max(p.dist, q.dist)
-    const hop = Math.max(0.7 * smooth(0.1, 0.8, far / top), Math.log(Math.max(1e-3, (0.9 * far) / top)))
+    const [from, to] = [Math.log(p.dist), Math.log(q.dist)]
+    const up = Math.max(0.7 * smooth(0.1, 0.8, far / top), Math.log(Math.max(1e-3, (0.9 * far) / top)))
+    const hop = arch(up, Math.abs(from - to))
     const pose = mix(a, b, e, 4 * e * (1 - e) * hop + 1e-9)
+    // The higher it is, the further it goes for the same picture: it crosses over up there, and comes down where it wants to be.
+    const high = (k: number) => Math.exp(lerp(from, to, k) + 4 * k * (1 - k) * hop - Math.log(top))
+    const crossed = (k: number) => { let sum = 0; for (let i = 0; i <= 24; i++) sum += (i % 24 ? (i % 2 ? 4 : 2) : 1) * high((k * i) / 24); return sum * k }
+    const along = crossed(e) / crossed(1)
+    pose.x = lerp(a.x, b.x, along)
+    pose.z = lerp(a.z, b.z, along)
+    pose.lift = lerp(a.lift, b.lift, along)
     // The way round is chosen once, also where the two look in opposite directions.
-    const from = p.az + turn(p.az, a.az)
-    pose.az = lerp(from, p.az + turn(p.az, q.az) + turn(q.az, b.az), e)
+    const az = p.az + turn(p.az, a.az)
+    pose.az = lerp(az, p.az + turn(p.az, q.az) + turn(q.az, b.az), e)
     pose.pitch += 0.2 * Math.sin(Math.PI * e) ** 2 * smooth(0.05, 0.5, hop)
     this.frame(pose, v.out, 1 - smooth(0.3, 0.6, e))
     this.frame(pose, w.in, smooth(0.4, 0.7, e))
-    return { pose, s: lerp(l.s0, l.s1, e), t: 0, by: e < 0.5 ? v : w, near: Math.abs(2 * e - 1), close: lerp(this.close(v, pose.dist), this.close(w, pose.dist), e), land: 0 }
+    // As on a long way: how far off the camera is already, in the air or beside it.
+    const near = (end: Pose) => 1 - smooth(0, Math.log(14), Math.log(Math.hypot(pose.dist, pose.x - end.x, pose.z - end.z) / end.dist))
+    return { pose, s: lerp(l.s0, l.s1, e), t: 0, by: e < 0.5 ? v : w, near: Math.abs(2 * e - 1) * near(e < 0.5 ? p : q), close: lerp(this.close(v, pose.dist), this.close(w, pose.dist), e), land: 0 }
   }
 
   // ---- the drawn Dan, for whoever switches the figure on again (FIGURE in config.ts)
@@ -696,7 +726,7 @@ export class Way {
     const i = this.stops.findIndex((q) => u <= q.u1)
     if (!v) {
       const l = this.legs[i < 0 ? this.legs.length - 1 : i]
-      return { ...this.stride(l, s, l.short ? smooth(l.u0, l.u1, u) : 0), turned: 0, seated: 0, drone: 0, away: by?.shape.alone ? smooth(0.2, 0.6, near) : 0 }
+      return { ...this.stride(l, s, l.short ? this.far(l, u - l.u0) : 0), turned: 0, seated: 0, drone: 0, away: by?.shape.alone ? smooth(0.2, 0.6, near) : 0 }
     }
     const later = t > 0.5
     const way = this.stride(this.legs[later ? i + 1 : i], v.s, later ? 0 : 1).yaw
@@ -714,11 +744,11 @@ export class Way {
     const l = this.legs.find((q) => s <= q.s1) ?? this.legs[this.legs.length - 1]
     // The first scan may stand where the route begins: there is no way to it.
     if (l.s1 <= l.s0) return l.u0
-    if (l.short) return lerp(l.u0, l.u1, clamp((s - l.s0) / (l.s1 - l.s0 || 1), 0, 1))
+    const to = l.short ? (s - l.s0) / (l.s1 - l.s0 || 1) : s
     let [lo, hi] = [0, l.u1 - l.u0]
     for (let k = 0; k < 40; k++) {
       const m = (lo + hi) / 2
-      if (this.far(l, m) < s) lo = m
+      if (this.far(l, m) < to) lo = m
       else hi = m
     }
     return l.u0 + hi

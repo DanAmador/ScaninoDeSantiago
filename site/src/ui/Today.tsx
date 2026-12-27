@@ -73,7 +73,7 @@ export function Strip({ world, width }: { world: World; width: number }) {
     setOver(undefined)
   }
   return (
-    <div className='strip'
+    <div className='profile'
       onPointerDown={(e) => {
         if (e.button || hand.current || !get().ready) return
         e.currentTarget.setPointerCapture(e.pointerId)

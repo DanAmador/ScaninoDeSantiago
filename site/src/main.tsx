@@ -9,9 +9,9 @@ import './count'
 import { Canvas } from '@react-three/fiber'
 import { Component, type ReactNode, Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { PHONE, PIXELS } from './config'
+import { DATA_BASE, PHONE, PIXELS } from './config'
 import { loadWorld, locate } from './journey'
-import { final, later } from './net'
+import { early, final, later } from './net'
 import { REST, drawable, fall, resumeAt } from './recover'
 import { set, useStore } from './store'
 import { Interface } from './ui/Interface'
@@ -24,6 +24,8 @@ const ABOUT = document.querySelector<HTMLMetaElement>('meta[name="description"]'
 const studio = __STUDIO__ ? import('./studio') : undefined
 const Studio = __STUDIO__ ? lazy(() => studio!) : undefined
 const webgl2 = drawable()
+// The whole land and its colours are the same for every address: they are on their way before the page has worked out where it begins.
+if (webgl2 && !REST) for (const f of ['terrain/coarse.bin', 'landcover.json', 'landcover.bin']) early(DATA_BASE + f)
 
 /** Something in the picture broke, or the browser refused one after all. Without this the whole page would be empty. */
 class Guard extends Component<{ children: ReactNode }, { broken: boolean }> {
