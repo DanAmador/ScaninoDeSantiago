@@ -11,7 +11,7 @@ export const DATA_BASE = new URL(import.meta.env.BASE_URL + 'data/', document.ba
 export const SPLAT_BASE = new URL((import.meta.env.VITE_SPLAT_BASE ?? import.meta.env.BASE_URL + 'splats').replace(/\/*$/, '/'), document.baseURI).href
 
 /** Names contain accents and brackets, so they are encoded. */
-export const splatUrl = (name: string) => (/^https?:/.test(name) ? name : SPLAT_BASE + encodeURIComponent(name.replace(/^.*\//, '')))
+export const splatUrl = (name: string) => (/^(https?|blob):/.test(name) ? name : SPLAT_BASE + encodeURIComponent(name.replace(/^.*\//, '')))
 
 export const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches
 export const PHONE = matchMedia('(max-width: 700px), (pointer: coarse)').matches

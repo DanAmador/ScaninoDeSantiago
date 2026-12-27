@@ -8,6 +8,7 @@ import { lookFrom, seen } from './camera'
 import { axes, ground, here as place, live, ndc, reach, site, stood } from './frame'
 import { deep, fit, frame, fromOld, nearest as closest, pose, seat, sheet, spread, straight, toOld } from './geo'
 import { first, now, tell } from './state'
+import { put } from './handles/store'
 import { ONLINE, show, showWay } from './world'
 
 // The real photos, standing where the drone took them.
@@ -396,6 +397,9 @@ export async function openComment(c: Comment) {
   if (now().id !== id || !p) return
   const i = c.photo ? now().shots.findIndex((s) => s.name === c.photo!.name) : -1
   if (i >= 0) return enter(i)
+  // About a part: that one is opened, with all of its handles in sight.
+  if (c.part) return void (tell({ part: 'look', partOf: id, up: true }), put({ want: c.part }))
+  if (!c.view) return
   const at = seat(stood(p))
   lookFrom(fromOld(c.view.from, row.transform, at).toArray(), fromOld(c.view.to, row.transform, at).toArray())
 }

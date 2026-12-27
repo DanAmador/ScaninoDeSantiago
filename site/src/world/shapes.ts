@@ -1,6 +1,6 @@
 import type { PlaceNode, SplatInfo, Vec3 } from '../journey'
 import { REACH } from './seats'
-import { roundOf } from './setup'
+import { ballOf, roundOf } from './setup'
 import { spun } from './shift'
 import { type Shape, clamp } from './way'
 
@@ -83,8 +83,11 @@ export function shapeOf(p: PlaceNode, info?: SplatInfo, upright = false): Shape 
 
 /** The part of a scan that is left standing in the map: middle on the ground and radius, in metres. */
 export function pieceOf(p: PlaceNode, info?: SplatInfo) {
+  // A phone scan keeps its own measures under the ball of its sphere, which cuts it by itself: its ground stays the same.
+  const { reach: _r, middle: _m, ...clean } = p.scene?.clean ?? {}
+  const q = ballOf(p.scene) && !metric(p) ? { ...p, scene: { ...p.scene, clean } } : p
   // Chosen views move the camera, not what stands there.
-  const { edge, focus } = standing(p, info)
+  const { edge, focus } = standing(q, info)
   return { edge, x: focus[0], z: focus[2] }
 }
 

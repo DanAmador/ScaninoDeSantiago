@@ -30,6 +30,8 @@
 .studio .hands .grip.held { cursor: grabbing; background: #fff; }
 .studio .hands .press { background: #161a29; color: #fff; border-color: #fff; cursor: pointer; }
 .studio .hands .press:hover { background: #343a54; color: #fff; }
+/* A bare dot does not say what it does. */
+.hands .press[aria-label^='+'] .what { opacity: 1; }
 .hands svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 
 .hands .seat { z-index: 6; display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 18px; background: #fff; color: #1b1f30; font-size: 15px; box-shadow: 0 0 0 3px #1b1f3090; }
@@ -174,12 +176,50 @@
 .studio .hands .form.picked { outline: 3px solid #fff; outline-offset: 2px; z-index: 6; }
 .studio .hands .form.diamond.picked { outline: 0; }
 .studio .hands .form.diamond.picked::before { outline: 3px solid #fff; outline-offset: 2px; }
+.studio .hands .near { width: 34px; height: 34px; margin: -17px; box-shadow: 0 1px 5px #0008; }
+.studio .hands .quiet { width: 28px; height: 28px; margin: -14px; border: 1.5px solid #ffffffb0; background: #161a29b8; color: #fff; box-shadow: none; z-index: 4; }
+.studio .hands :is(.near, .quiet)::after { content: ''; position: absolute; inset: -6px; }
+.hands .near svg { width: 17px; height: 17px; }
+.hands .quiet svg { width: 15px; height: 15px; }
+.studio .hands .quiet:hover { background: #343a54; color: #fff; }
+.studio .hands .quiet.square { border-radius: 7px; }
+.studio .hands .near.in { border-radius: 17px 4px 4px 17px; }
+.studio .hands .near.diamond { width: 30px; height: 30px; margin: -15px; }
+.studio .hands .near.diamond::before { inset: 3px; }
+.studio .hands .quiet.diamond { border: 0; background: none; }
+.studio .hands .quiet:is(.diamond, .pin)::before { border: 1.5px solid #ffffffb0; background: #161a29b8; box-shadow: none; }
+.studio .hands .quiet.diamond::before { inset: 3px; }
+.studio .hands .quiet.pin { border: 0; background: none; width: 30px; height: 30px; margin: -37px -15px 0; }
+.studio .hands .near .what { top: 35px; }
+.studio .hands .quiet .what { top: 29px; }
+.studio .hands .quiet .what { padding: 1px 7px; font-size: 13px; font-weight: 400; background: #161a29b0; }
+.studio .hands .quiet.pin .what { top: -24px; }
+/* Its word stands where it covers nothing else, see words() in stage.ts. */
+.studio .hands .grip[data-side='above'] .what { top: auto; bottom: calc(100% + 2px); }
+.studio .hands .grip[data-side='below'] .what { top: calc(100% + 2px); }
+.studio .hands .grip:is([data-side='right'], [data-side='left']) .what { top: 50%; bottom: auto; left: calc(100% + 3px); translate: 0 -50%; }
+.studio .hands .grip[data-side='left'] .what { left: auto; right: calc(100% + 3px); }
+/* It had to stand beside its spot: a thin line leads there. */
+.studio .hands .grip.led::after { inset: auto; left: 50%; top: 50%; width: var(--far); height: 5px; margin-top: -2.5px; transform-origin: 0 50%; rotate: var(--turn); z-index: -2; pointer-events: none; filter: drop-shadow(0 0 1px #10121c); background: radial-gradient(circle at calc(100% - 2.5px) 50%, #fff 2.2px, #0000 2.7px), linear-gradient(90deg, #0000 16px, #fff 0) 0 50% / 100% 1.5px no-repeat; }
+.studio .hands .pin.led::after { top: calc(100% + 7px); }
+/* Its spot is outside of the picture: it stands at the rim, says what it is and where it lies, and a press leads there. */
+.studio .hands .quiet.out { cursor: pointer; margin: -14px; }
+.studio .hands .quiet.pin.out { margin: -15px; }
+.hands .out .what { opacity: 1; }
+.studio .hands .quiet.out .what { display: flex; align-items: center; gap: 5px; background: #161a29e0; }
+.hands .out .what::after { content: ''; width: 0; height: 0; border: 5px solid transparent; border-left: 9px solid var(--amber); margin-right: -5px; rotate: var(--to, 0rad); transform-origin: 4px 50%; }
 .hands .form text { font: 700 15px var(--sans); fill: currentColor; stroke: none; text-anchor: middle; }
 .cross { position: absolute; left: 50%; width: 26px; height: 26px; translate: -50% -50%; pointer-events: none; z-index: 1; background: linear-gradient(#fff, #fff) 50% / 2px 100% no-repeat, linear-gradient(#fff, #fff) 50% / 100% 2px no-repeat; filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 1px #000); }
 @media (max-width: 800px) {
   .studio .five h3 button { min-height: 56px; padding: 8px 2px; }
-  /* While something is not saved, only that bar: the settings need the height. */
-  .studio:has(.savebar .go) .review { display: none; }
+  /* While something is not saved, one low row beside "Save": the settings need the height. */
+  .studio:has(.savebar .go) .review:not(:has(.saying)) { grid-template-columns: 1fr 1fr; padding-top: 6px; padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+  .studio:has(.savebar .go) .review > :not(.tell, .verdict, .two, .saying), .studio:has(.savebar .go) .review .verdict > :not(.keep), .studio:has(.savebar .go) .review .point { display: none; }
+  .studio:has(.savebar .go) .review > :is(.tell, .saying) { grid-column: 1 / -1; }
+  .studio:has(.savebar .go) .review :is(.verdict, .two) { grid-template-columns: 1fr; }
+  .studio:has(.savebar .go) .review :is(.verdict, .two) button { min-height: 44px; }
+  /* While somebody writes, only that. */
+  .studio:has(.savebar .go):has(.review .saying) :is(.savebar, .review .verdict, .review .two) { display: none; }
   .studio .five section.open h3 button > span:not(.whose), .five section.open h3 em { display: none; }
   .studio .five section.open h3 button { min-height: 48px; }
 }

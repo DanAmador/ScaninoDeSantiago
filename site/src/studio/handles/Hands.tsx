@@ -9,12 +9,16 @@ import { ctx } from './look'
 import * as run from './run'
 import { middle } from './look'
 import { isPart } from './parts'
+import { usePocket } from './pocket'
 import { end, useRide } from './ride'
 import { Arming } from '../clean/Clean'
 import { useClean } from '../clean/live'
+import { cuts } from '../world'
+import { onlyIn } from './sphere'
 import { arm } from '../clean/shapes'
+import { Go } from '../path/Watch'
 import { board, cancel } from './stage'
-import { before, choose, is, open, part, put, useHandles } from './store'
+import { before, choose, hide, is, open, part, put, useHandles } from './store'
 import './handles.css'
 
 /** What lies over the picture for the settings: their names and handles, and one bar with what one does with them. */
@@ -42,7 +46,7 @@ export function Hands() {
       <div className='hands' ref={root} />
       {!bare && !raw && !on && camera !== 'photo' && <Arming />}
       {!bare && !raw && !on && !riding && camera === 'free' && (key === 'me' || key === 'water') && <Cross />}
-      {preview ? <Preview /> : bare || camera === 'photo' ? null : on ? <Film /> : !raw && <Bar />}
+      {preview ? <Preview /> : bare || camera === 'photo' ? null : on ? <Film /> : (!raw || key === 'sphere') && <Bar />}
     </>
   )
 }
@@ -65,6 +69,8 @@ function keys(e: KeyboardEvent) {
     k === 'y' || e.shiftKey ? redo() : undo()
     return
   }
+  if (e.key.toLowerCase() === 'b' && !typing && !e.repeat && !e.altKey && !is().preview) { stop(); return onlyIn(!cuts(now().id!)) }
+  if (e.key.toLowerCase() === 'h' && !typing && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey && !is().preview && !now().bare && !now().mark?.box && !run.useRun.getState().on) { stop(); return hide() }
   if (e.key !== 'Escape' || typing) return
   // One thing after another: the drag, the preview, the film, what was chosen.
   if (cancel()) return stop()
@@ -90,48 +96,36 @@ function Bar() {
   const dirty = useStudio((q) => !!q.id && !!q.drafts[q.id])
   return (
     <div className='bar' role='toolbar' aria-label='Settings on the picture'>
-      <button aria-pressed={!hidden} onClick={() => put({ hidden: !hidden })} title={hidden ? 'Show the handles' : 'Hide the handles'}><Icon d={DO.handles} /><span>Handles</span></button>
+      <button aria-pressed={!hidden} onClick={() => hide()} title={hidden ? 'Show the handles and what visitors see (H)' : 'Only the splat: hides all handles and what visitors see (H)'}><Icon d={DO.handles} /><span>{hidden ? 'Show all' : 'Hide all'}</span><kbd aria-hidden>H</kbd></button>
       <button disabled={!back} onClick={() => undo()} aria-label='Undo' title='Undo'><Icon d={DO.undo} /></button>
       <button disabled={!on} onClick={() => redo()} aria-label='Redo' title='Redo'><Icon d={DO.redo} /></button>
       <button disabled={!some} aria-pressed={held} title={dirty ? 'Hold: as it was saved' : 'Hold: without your choices'} {...holding(() => before(true), () => before(false))}><Icon d={DO.before} /><span>{held ? (dirty ? 'As saved' : 'Without your choices') : 'Hold: before'}</span></button>
       <button onClick={() => visit()}><Icon d={DO.guest} /><span>As visitors see it</span></button>
+      <Go small />
     </div>
   )
 }
 
 // ---- exactly as on the site
-let kept: { shape: 'wide' | 'phone' } | undefined
+let kept: Pick<ReturnType<typeof now>, 'shape' | 'only'> | undefined
 function visit() {
-  kept = { shape: now().shape }
+  kept = { shape: now().shape, only: now().only }
   put({ preview: true })
   toVisitor(true)
-  tell({ bare: true, raw: false })
+  tell({ bare: true, raw: false, only: undefined })
   home()
 }
 export function leave() {
   if (!is().preview) return
   put({ preview: false })
-  tell({ bare: false, guest: false, ...(kept && { shape: kept.shape }) })
+  tell({ bare: false, guest: false, ...kept })
   kept = undefined
   if (now().screen === 'place') last()
-}
-/** The site's own rules for phones, which a browser as wide as this one would not use. */
-function phoneRules(): string {
-  const out: string[] = []
-  for (const s of document.styleSheets) for (const r of s.cssRules) if (r instanceof CSSMediaRule && /max-width: 700px/.test(r.conditionText)) for (const q of r.cssRules) out.push(q.cssText)
-  return out.join('\n')
 }
 function Preview() {
   const shape = useStudio((q) => q.shape)
   const small = matchMedia('(max-width: 800px)').matches
-  useEffect(() => {
-    if (small || shape !== 'phone') return
-    const s = document.createElement('style')
-    s.textContent = phoneRules()
-    document.head.append(s)
-    document.body.dataset.pocket = 'true'
-    return () => { s.remove(); delete document.body.dataset.pocket }
-  }, [shape, small])
+  usePocket(!small && shape === 'phone')
   return (
     <div className='bar preview' role='toolbar' aria-label='As visitors see it'>
       {!small && <Choice name='Screen' value={shape} options={[['wide', 'Computer'], ['phone', 'Phone']]} onChange={(v) => { tell({ shape: v as 'wide' }); setTimeout(home, 120) }} />}

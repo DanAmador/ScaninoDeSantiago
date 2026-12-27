@@ -1,11 +1,13 @@
-import { PagedSplats, SplatAccumulator, SplatFileType, SplatMesh, type SparkRenderer } from '@sparkjsdev/spark'
+import { PagedSplats, SparkRenderer, SplatAccumulator, SplatFileType, SplatMesh } from '@sparkjsdev/spark'
 import * as THREE from 'three'
 import { create } from 'zustand'
 import { PHONE, REDUCED_MOTION, SPLAT_BUDGET, splatUrl } from '../config'
 import type { Splats } from '../world/splats'
+import { ballCut } from '../world/ball'
 import { Pieces } from '../world/splats'
 import { get } from '../store'
 import { site } from './frame'
+import { tell } from './state'
 
 // Several versions of the open place, standing in the same spot at the same time. They share one group, one ground and one
 // set of settings (the modifier of the scan), so only their points differ. What is on screen is a share for each version,
@@ -123,7 +125,8 @@ function teach(spark: SparkRenderer) {
   spark.lodCleanupTimeoutMs = 20000
 }
 /** Where its points lie in the picture that is drawn now. Only sorted ones are in it. */
-const mapping = () => (site.stage!.splats.spark.display as unknown as { mapping: { node: object; base: number; count: number }[] }).mapping
+/** The small picture beside the big one has an order of its own (path/second.ts). */
+const mapping = () => ((SparkRenderer.sparkOverride ?? site.stage!.splats.spark).display as unknown as { mapping: { node: object; base: number; count: number }[] }).mapping
 const inPicture = (h: Held) => mapping().find((m) => m.node === h.mesh && m.count > 0)
 /** Every version by its points. */
 const all = new WeakMap<object, Held>()
@@ -211,7 +214,9 @@ function bring(from: Source): Held {
   void (async () => {
     try {
       const pieces = from.url ? undefined : new Pieces(splatUrl(`${from.id}.rad`))
-      const looks = { objectModifiers: from.raw ? [] : [fx.modifier] }
+      // The ball of the sphere cuts every version, also the one as it was trained. One with other axes needs a ball of its own.
+      const cut = from.own ? ballCut() : at.live.cut!
+      const looks = { objectModifiers: from.raw ? [cut.modifier] : [cut.modifier, fx.modifier] }
       if (pieces && (await pieces.exists(h.abort.signal))) h.mesh = new SplatMesh({ paged: new PagedSplats({ fetchSource: pieces, fileType: SplatFileType.RAD }), ...looks })
       else {
         const fileBytes = await original(h, from.url ?? splatUrl(`${from.id}.spz`))
@@ -220,6 +225,7 @@ function bring(from: Source): Held {
       }
       await h.mesh.initialized
       if (over()) return h.mesh.dispose()
+      if (from.own) at.live.cuts.push({ cut, foot: from.own, mesh: h.mesh })
       stand(h)
       h.mesh.visible = false
       group.add(h.mesh)
@@ -245,6 +251,7 @@ function release(h: Held, l: Live) {
     return void all.delete(mesh)
   }
   h.weight = 0
+  l.cuts = l.cuts.filter((q) => q.mesh !== mesh)
   l.group.remove(mesh)
   mesh.paged?.abortController.abort()
   // Spark may still be working on it, see drop() in splats.ts.
@@ -313,6 +320,7 @@ export function to(way: string, quick = false) {
 export function hold(at: number) {
   const { a, b, line } = now()
   if (!place || !a || !b) return
+  tell({ judging: true })
   // On a phone the other one was put away and takes a moment.
   if (!both()) return void (wish = at)
   wish = undefined
@@ -350,6 +358,7 @@ export function divide(line: boolean) {
   const { a, b, at } = now()
   if (!place || (line && !both())) return
   next = goal = undefined
+  if (line) tell({ judging: true })
   show({ line, blink: false, at: line ? 0.5 : at < 0.5 ? 0 : 1 })
   if (!line) {
     share()
@@ -359,6 +368,7 @@ export function divide(line: boolean) {
 export const blink = (on: boolean) => {
   if (on && now().line) divide(false)
   clock = 0
+  if (on) tell({ judging: true })
   show({ blink: on })
 }
 /** The other one of the two. */
@@ -372,6 +382,7 @@ export function peek(on: boolean) {
   if (on) {
     const w = other()
     if (!w || peeking) return
+    tell({ judging: true })
     peeking = wayOf(goal?.key ?? main)
     to(w, true)
   } else if (peeking) {
@@ -402,6 +413,12 @@ export function join(id: string, live: Live, from: Source) {
   if (place?.live === live) return
   leave()
   const h: Held = { key: keyOf(from.way, false), from: { ...from, raw: false }, mesh: live.mesh, abort: new AbortController(), share: 1, state: 'ready', up: true, weight: 1, used: performance.now(), grown: { n: 0, at: 0 }, shaders: new Set(), heard: 0 }
+  if (from.own && live.mesh) {
+    const cut = ballCut()
+    live.cuts.push({ cut, foot: from.own, mesh: live.mesh })
+    live.mesh.objectModifiers = [cut.modifier, ...(live.mesh.objectModifiers ?? []).slice(1)]
+    live.mesh.updateGenerator()
+  }
   place = { id, live, held: new Map([[h.key, h]]) }
   main = h.key
   points = 0
@@ -416,8 +433,8 @@ export function wear(main: Modifier, others: Modifier, whole: boolean) {
     if (!h.mesh || h.from.raw) continue
     const on = h.mesh === place!.live.mesh
     const m = on ? main : others
-    if (h.mesh.objectModifiers?.[0] !== m) {
-      h.mesh.objectModifiers = [m]
+    if (h.mesh.objectModifiers?.[1] !== m) {
+      h.mesh.objectModifiers = [h.mesh.objectModifiers![0], m]
       h.mesh.updateGenerator()
     }
     const lod = on && whole && h.from.url ? false : undefined

@@ -11,7 +11,7 @@ export function Days({ world }: { world: World }) {
   const { route } = world
   const box = useRef<HTMLDialogElement>(null)
   const active = useStore((q) => q.active)
-  const [stage] = useState(() => (get().mode === 'overview' ? -1 : get().stage))
+  const [stage] = useState(() => (get().mode === 'overview' && !(rigRef.current && rigRef.current.s > 1) ? -1 : get().stage))
   const list = useMemo(() => {
     const top = Math.max(...route.alt)
     const far = Math.max(...route.stages.map((s) => s.distance))
@@ -24,7 +24,7 @@ export function Days({ world }: { world: World }) {
       for (let k = 0; k <= 90; k++) d += `L${((k / 90) * w).toFixed(1)} ${(42 - Math.sqrt(Math.max(0, route.at(a + ((b - a) * k) / 90).alt) / top) * 40).toFixed(1)}`
       const here = world.places.filter((p) => p.s >= a && p.s <= b + 1).sort((p, q) => p.s - q.s)
       return {
-        s, a, line: `${d}L${w.toFixed(1)} 44Z`, up: route.climb(i), minutes: Math.round((Date.parse(s.end) - Date.parse(s.start)) / 6e4),
+        s, line: `${d}L${w.toFixed(1)} 44Z`, up: route.climb(i), minutes: Math.round((Date.parse(s.end) - Date.parse(s.start)) / 6e4),
         scans: here.filter((p) => p.splat), later: here.filter((p) => !p.splat),
       }
     })
@@ -60,9 +60,9 @@ export function Days({ world }: { world: World }) {
         </div>
       </div>
       <ol>
-        {list.map(({ s, a, line, up, minutes, scans, later }, i) => (
+        {list.map(({ s, line, up, minutes, scans, later }, i) => (
           <li key={s.id} className={i === stage ? 'here' : ''}>
-            <button className='go' aria-current={i === stage || undefined} onClick={() => rigRef.current?.jump(a + 1)}>
+            <button className='go' aria-current={i === stage || undefined} onClick={() => rigRef.current?.toDay(i)}>
               <span>Day {i + 1}, {day(s.start, timeZoneAt(s.coordinates[0][1]), false)}</span>
               <b>{chapter(world, i)}</b>
               <svg viewBox='0 0 300 44' preserveAspectRatio='none' aria-hidden>

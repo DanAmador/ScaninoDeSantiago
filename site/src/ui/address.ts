@@ -34,7 +34,9 @@ const entry = (): Entry => ({ n, s: rigRef.current?.s, ...(close && { close }) }
 function wanted(world: World) {
   const { mode, active, stage } = get()
   if (mode === 'overview') return ''
-  if (active) return active
+  // Where a day begins beside the last scan of the day before, the address is the day: that scan's own would lead back into the other.
+  const of = active && world.byId.get(active)?.stage
+  if (active && (mode !== 'path' || !of || of === world.route.stages[stage].id)) return active
   // Away from the path the last address stays.
   return mode === 'free' && shown() ? shown() : world.route.stages[stage].id
 }
@@ -94,8 +96,9 @@ export function say(notice: string) {
 export const LOST = 'That stop is not on this walk.'
 
 /** Goes where a spot says. */
-function go({ place, s }: Spot) {
+function go({ place, s, day }: Spot) {
   if (place) api.visit(place)
+  else if (day !== undefined) rigRef.current?.toDay(day)
   else rigRef.current?.jump(s!)
 }
 

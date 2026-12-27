@@ -1,18 +1,25 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Choice } from '../Look'
-import { lookFrom, seen } from '../camera'
+import { seen } from '../camera'
 import { live, site } from '../frame'
 import * as scan from '../move/scan'
 import { useStudio } from '../state'
 import { open } from '../world'
+import { Film, through } from './Film'
 import { change } from './history'
 import { type Ctx, V, ahead, amid, ctx, metres, round } from './look'
-import { ABOUT, MOST, isPart, NAMES, type Name, STATES, type State, apart, dropPoint, lookAt, me, offer, oneLook, pointFrom, pointsOf, reads, reset, setFog, setMe, setSphere, sphere, stateOf, sureOf, movePoint } from './parts'
+import { ABOUT, MOST, isPart, NAMES, type Name, STATES, type State, apart, dropPoint, fog, heights, me, offer, oneLook, pointFrom, pointsOf, reads, reset, setFog, setMe, setSphere, sphere, stateOf, sureOf, movePoint } from './parts'
 import { addDot, dotName, dotOf } from './partKinds'
-import { end, play, scrub, useRide } from './ride'
+import { end, useRide } from './ride'
+import { Along } from '../path/Peek'
+import { Shapes } from '../path/Shapes'
+import { allRight, found, unseen, useFound } from '../status/known'
+import { Go } from '../path/Watch'
 import { type Dial, Slide } from './Settings'
+import { cutTo } from './sphere'
+import { airOf } from './simple'
 import { show } from './stage'
-import { is, part, put, useHandles } from './store'
+import { hide, is, part, put, useHandles } from './store'
 import { find, within } from './table'
 import { MOST as PONDS, NAMES as KINDS, addPond, dropPond, levelOf, listOf, pondOf, setLevel, setPond } from './water'
 
@@ -37,14 +44,19 @@ export function Five({ c }: { c: Ctx }) {
     }, 100)
     return () => clearInterval(t)
   }, [want])
+  const hidden = useHandles((q) => q.hidden)
   const list = useRef<HTMLDivElement>(null)
   // The one above closed, so the page has moved: what was opened begins at the top.
   useEffect(() => { if (isPart(key)) list.current?.querySelector(`[data-part="${key}"]`)?.scrollIntoView({ block: 'start' }) }, [key])
-  const states = NAMES.map((n) => [n, stateOf(n, c.own, c.b)] as const)
+  const sure = useFound((q) => q.all[c.id]?.sure)
+  useEffect(() => void found(), [])
+  const states = NAMES.map((n) => [n, stateOf(n, c.own, c.b, sure)] as const)
   const unsure = states.filter(([, s]) => s.state === 'unsure').length
   return (
     <div className='five' ref={list}>
+      {hidden && <p className='usual offer'><span>The handles are hidden.</span><button onClick={() => hide(false)}>Show all</button></p>}
       {!!unsure && <p className='soft'><Whose state='unsure' bare /> {unsure} of 5 only guessed. Open it, put it right, or say it looks right.</p>}
+      {unseen(c.own).length > 0 && <button onClick={() => allRight(c)}>It all looks right</button>}
       {states.map(([n, s]) => {
         const on = key === n
         return (
@@ -90,8 +102,12 @@ const dial = (c: Ctx, name: string, min: number, max: number, step: number, v: (
 // ---- sphere
 function Ball({ c }: { c: Ctx }) {
   const mine = stateOf('sphere', c.own, c.b).state === 'yours'
+  // Round the worked-out one, so that the slider does not run away while it is pushed.
+  const [low, high] = heights(c)
   return (<>
-    <p className='soft'>{mine ? 'Drag the middle or the edge. What is dimmed is not shown.' : 'Automatic: all of the scan is shown. Once you drag the middle or the edge, only what is inside is shown.'}</p>
+    <p className='soft'>{mine ? 'Visitors see only what lies inside, on all sides, also above and below. Drag the middle, its height or the edge.' : 'Automatic: visitors still see all of the scan. B switches between what the sphere keeps and everything.'}</p>
+    {!mine && <button className='go' onClick={() => cutTo(c)}>Cut to this sphere</button>}
+    {dial(c, 'Height of the middle', low, high, 0.05, (c, e) => sphere(c, e).c[1], (c, v) => { const q = sphere(c).c; return setSphere(c, { c: [q[0], v, q[2]] }) }, (v) => `${v.toFixed(1)} m`)}
     {dial(c, 'From the middle to the edge', c.drone ? 5 : 1, c.drone ? 400 : 60, c.drone ? 0.5 : 0.1, (c, e) => sphere(c, e).r, (c, v) => setSphere(c, { r: v }), metres, true)}
   </>)
 }
@@ -100,8 +116,6 @@ function Ball({ c }: { c: Ctx }) {
 function Path({ c }: { c: Ctx }) {
   useHandles((q) => q.dot)
   const aim = useHandles((q) => q.aim)
-  const { on, t, playing } = useRide()
-  const lent = useHandles((q) => q.lent)
   const pts = pointsOf(c)
   const i = dotOf(c)
   const who = dotName(i, pts.length)
@@ -120,24 +134,22 @@ function Path({ c }: { c: Ctx }) {
   }
   const high = (d: Ctx, e: Ctx['e']) => { const p = e === d.e ? pointsOf(d)[i] : undefined; return p ? p[1] - d.high(p[0], p[2]) : 0 }
   return (<>
+    <Go />
+    <Along card />
+    <Shapes c={c} />
     <div className='dots-row' role='group' aria-label='Dots of the path'>
       {pts.map((_, k) => <button key={k} aria-pressed={k === i && !aim} aria-label={dotName(k, pts.length)} onClick={() => pick(k)}>{k === 0 ? 'In' : k === pts.length - 1 ? 'Out' : k}</button>)}
       {pts.length - 2 < MOST && <button className='add' aria-label='Add a dot' onClick={() => { end(); addDot(c) }}>+ Dot</button>}
     </div>
     <button className='go' onClick={use}>Use this view for {said}</button>
     <p className='soft'>Look at the scan as it should be seen from there, then press this. Or drag the dots.</p>
-    <div className='ride' role='group' aria-label='As scrolling moves the camera'>
-      <button className='start' aria-label={playing ? 'Pause' : 'Play'} onClick={play}><svg viewBox='0 0 20 20' aria-hidden>{playing ? <path d='M7 4v12M13 4v12' /> : <path d='M6 3.5v13l10-6.5z' fill='currentColor' />}</svg>{playing ? 'Pause' : 'Play'}</button>
-      <input type='range' aria-label='Along the path' min={0} max={1000} value={t * 1000} aria-valuetext={`${Math.round(t * 100)}% of the way`} onChange={(e) => scrub(+e.target.value / 1000)} style={{ '--at': `${t * 100}%`, '--from': '0%' } as React.CSSProperties} />
-      {on && <button onClick={() => end()}>Show the path</button>}
-    </div>
     <div className='pair'>
-      <button onClick={() => { end(false); lookFrom(pts[i], lookAt(c, i)) }}>Look through {said}</button>
+      <button onClick={() => through(c, i)}>Look through {said}</button>
       {i > 0 && i < pts.length - 1 && <button onClick={() => { change(c.id, dropPoint(c, i)); put({ dot: i - 1 }) }}>Remove {said}</button>}
     </div>
-    {dial(c, `${who}: above the ground`, 0.3, Math.max(20, Math.round(c.size * 1.5)), 0.1, (d, e) => high(d, e), (d, v) => { const p = V(pointsOf(d)[i]); return movePoint(d, i, p.setY(d.high(p.x, p.z) + v)) }, metres, true)}
+    {dial(c, `${who}: above the ground`, 0.2, Math.max(20, Math.round(c.size * 1.5)), 0.1, (d, e) => high(d, e), (d, v) => { const p = V(pointsOf(d)[i]); return movePoint(d, i, p.setY(d.high(p.x, p.z) + v)) }, metres, true)}
+    <Film c={c} name={who} />
     {own && <button onClick={() => change(c.id, oneLook(c, i))}>All dots look where {said} looks</button>}
-    {lent === c.id && <p className='soft'>You came in by a suggested view. Visitors follow this path.</p>}
   </>)
 }
 
@@ -183,7 +195,10 @@ function Ponds({ c }: { c: Ctx }) {
 
 // ---- fog
 function Fog({ c }: { c: Ctx }) {
-  return <>{dial(c, 'Fog', 0, 1, 0.01, (_, e) => e.scene?.fog ?? e.scene?.look?.haze ?? 0, (_, v) => setFog(v), (v) => (v ? `${Math.round(v * 100)}%` : 'None'))}</>
+  return (<>
+    {dial(c, 'Fog', 0, 1, 0.01, (_, e) => fog(e), (_, v) => setFog(v), (v) => (v ? `${Math.round(v * 100)}%` : 'None'))}
+    {airOf(c.e.scene) > 0 && <p className='soft'>Only while the camera is low, and only behind the subject. If you set it here, it counts everywhere at this scan.</p>}
+  </>)
 }
 
 // ---- which scan next

@@ -1,5 +1,3 @@
-import { equal } from './desk'
-
 // The settings of a place as nested groups. Lists count as one value.
 
 export type Bag = Record<string, unknown>
@@ -67,4 +65,14 @@ export function rejoin(there: unknown, was: unknown, mine: unknown, at = ''): Ba
 export function own(v: unknown, base: unknown): Bag {
   const b = group(base) ? base : {}
   return put({}, Object.fromEntries(Object.entries((v ?? {}) as Bag).flatMap(([k, x]) => (equal(x, b[k]) ? [] : [[k, group(x) && k !== 'path' && !whole(k, x) ? own(x, b[k]) : x]]))))
+}
+/** Equal for the eye: a missing value and an empty group are the same. */
+export function equal(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => equal(v, b[i]))
+  const bare = (v: unknown) => v === undefined || v === null || (typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(bare))
+  if (bare(a) || bare(b)) return bare(a) && bare(b)
+  if (typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) || Array.isArray(b)) return false
+  const [x, y] = [a as Record<string, unknown>, b as Record<string, unknown>]
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => equal(x[k], y[k]))
 }

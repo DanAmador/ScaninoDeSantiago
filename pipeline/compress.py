@@ -249,7 +249,9 @@ def views():
             if not stand.get("focus") or not stand.get("edge"): continue
             job = {"phone": True, "place": {"id": p["id"], "transform": p["transform"], "transformCertain": False, "stand": stand, "scene": {"setting": s.get("setting")}}}
             # "Show only up to" of the studio, in the measure of the scan before it was made larger there.
-            if reach := s.get("clean", {}).get("reach"):
+            # Under the ball of a sphere the scan keeps its own measures, and goes further only where the ball does: within() in wide.ts.
+            if s.get("clean", {}).get("ball"): job["place"]["scene"] |= {"sphere": s["sphere"], "clean": {"ball": True, **{k: v for k, v in s["clean"].items() if k == "soft"}}}
+            elif reach := s.get("clean", {}).get("reach"):
                 hand = s.get("shift") or {}; clean = job["place"]["scene"]["clean"] = {"reach": reach / (hand.get("size") or 1)}
                 if m := s["clean"].get("middle"): q = parts.spun([m[0], 0, m[1]], hand, -1); clean["middle"] = [round(q[0], 4), round(q[2], 4)]
                 # Where less is shown than the subject, it is that much round the chosen middle: standing() in shapes.ts.
@@ -260,6 +262,8 @@ def views():
             out[p["id"]] = job
             continue
         scene = {"clean": {k: v for k, v in s.get("clean", {}).items() if k in ("reach", "middle", "soft", "largest")}, "shift": {k: v for k, v in s.get("shift", {}).items() if k in ("turn", "size")}}
+        # As cover() in splats.ts lays the land under the ball of a sphere: whole inside of it.
+        if s.get("clean", {}).get("ball"): scene["clean"] |= {"reach": scene["clean"]["reach"] / .85, "soft": .15}
         if "water" in s: scene["water"] = s["water"]
         out[p["id"]] = {"place": {"id": p["id"], "transform": p["transform"], "scene": scene},
                         "water": {k: {p["id"]: water[k][p["id"]]} for k in ("places", "frames") if p["id"] in water.get(k, {})}}

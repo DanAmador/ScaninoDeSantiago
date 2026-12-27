@@ -1,15 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { type Verdict } from '../api'
+import type { Reason, Row } from '../api'
 import { arm } from '../clean/shapes'
 import { useClean } from '../clean/live'
-import { type Item, REASONS, choices, choose, comment, judge, lose, note, takeBack, unmark, useDesk, wayName, write } from '../desk'
+import { type Item, REASONS, choices, choose, comment, decidedLine, lose, named, note, openComments, sayOf, unmark, useChanged, useDesk, wayName, write } from '../desk'
+import { Choice } from '../Look'
+import { Arrow } from '../Place'
 import * as run from '../handles/run'
+import { isPart } from '../handles/parts'
 import { useHandles } from '../handles/store'
 import { beside, here, whole } from '../photos'
-import { type Mark, now, tell, useStudio } from '../state'
+import { type Mark, comparing, now, tell, useStudio } from '../state'
 import { useStore } from '../../store'
 import { useVersions } from '../versions'
-import { ONLINE, open, useWork } from '../world'
+import { ONLINE, open, soon, useWork } from '../world'
+import { WHAT, type What, type Which, after, begin, decide, go, opinions, pause, peek, reason, row as line, say, settings, undo, useOpinions, useQueue, walk } from './queue'
+import { useWatch } from '../path/Watch'
+import { Word, unsaid } from '../status/Word'
 import './review.css'
 
 // Saying what one thinks of a scan: the bar that is always there, pointing at a spot, and the box where the words are written.
@@ -34,23 +40,43 @@ const close = () => {
 /** A mouse leaves the focus where it is, so that one can go on typing. */
 const stay = (e: { preventDefault: () => void }) => e.preventDefault()
 
-/** Keep, Redo, Leave out and "Point out a problem": in the same corner for every scan, also when the panel is hidden or scrolled. */
-export function Review({ item, next }: { item: Item; next?: Item }) {
+/** What was typed belongs to the field, and a letter held down is not many decisions. */
+const typing = (e: KeyboardEvent) => e.repeat || e.altKey || e.ctrlKey || e.metaKey || !!(e.target as HTMLElement).closest?.('input:not([type=range]):not([type=checkbox]), textarea, select, dialog, [contenteditable]') || !!document.querySelector('dialog[open]')
+/** On a phone there are no keys to show. */
+const Key = ({ k }: { k: string }) => <kbd aria-hidden>{k}</kbd>
+/** The reasons in one word, for the row of buttons. In full they are in the box, see REASONS. */
+const SHORT: Partial<Record<Reason, string>> = { 'wrong-size': 'Size', 'wrong-place': 'Place', 'wrong-colour': 'Colours', 'cut-off': 'Cut off', surroundings: 'Around it', 'trained-wrong': 'Training' }
+
+/** What should happen with it, why, and "Point out a problem": in the same corner for every scan, also when the panel is hidden or scrolled. */
+export function Review({ item, next, all }: { item: Item; next?: Item; all: Item[] }) {
   const { id } = item
   const row = item.row!
   const way = useStudio((q) => q.way) ?? (item.phone ? ONLINE : undefined)
   const pointing = useStudio((q) => q.pointing)
+  const failed = useStore((q) => !!q.failed[id])
+  const trouble = useWork((q) => !!q.trouble)
   const last = useDesk((q) => (q.last?.id === id ? q.last : undefined))
   // A decision is about what is on screen. While another version is on its way that would be the wrong one.
   const coming = useVersions((q) => q.coming)
   const wait = !way || (!!coming && coming !== way)
   const many = choices(row).length > 1
-  const deciding = useDesk((q) => !!q.deciding[id])
   const lost = useDesk((q) => q.lost)
   const away = useAway(id)
   // Words without a box or a form around them would look as if they were gone.
   const unfinished = useDesk((q) => !!(q.words[id]?.trim() || q.picked[id])) && !pointing
   const written = useStudio((q) => !!q.mark || (q.part === 'comments' && !q.bare))
+  const queue = useQueue()
+  // Going through all of them the numbers always are the reasons, or their meaning would change in the middle of the row.
+  const digits = !useStudio((q) => comparing(q)) || queue.on
+  const why = useDesk((q) => q.why[id])
+  const changed = useChanged(id)
+  const key_ = useHandles((q) => q.key)
+  const [writing, talk] = useState(false)
+  // While a part of the scan is being set, its sliders need the room.
+  const [spread, unfold] = useState(false)
+  const setting = isPart(key_)
+  const fold = setting && !spread
+  useEffect(() => talk(false), [id])
   /** Sent at once, or after the one before. If it fails, that is said about this scan, whichever is on screen by then. */
   const send = (what: string, work: () => Promise<string>) => {
     useDesk.setState({ last: undefined })
@@ -58,6 +84,19 @@ export function Review({ item, next }: { item: Item; next?: Item }) {
     return work().then((wrong) => { lose(row, wrong && `${what}: ${wrong}`); return wrong })
   }
   useEffect(() => () => useDesk.setState({ last: undefined }), [id])
+  // The newest message counts.
+  useEffect(() => { if (last) useQueue.setState({ said: undefined }) }, [last])
+  // The next one is fetched while this one is looked at.
+  const then = queue.on ? after(all, id)?.id : undefined
+  useEffect(() => { soon(then) }, [then])
+  useEffect(() => () => soon(undefined), [])
+  useEffect(() => { if (queue.opinion) void opinions() }, [queue.opinion, id])
+  // "Undo" for the one before is there for a moment only; the key still does it later.
+  useEffect(() => {
+    if (!queue.last) return
+    const t = setTimeout(() => useQueue.setState({ last: undefined }), 12000)
+    return () => clearTimeout(t)
+  }, [queue.last])
 
   // The panel ends where the bar begins.
   const el = useRef<HTMLElement>(null)
@@ -72,10 +111,10 @@ export function Review({ item, next }: { item: Item; next?: Item }) {
     }
   }, [])
 
-  const about = (v: Verdict) => row.group === v && (v !== 'keep' || !row.judged?.way || row.judged.way === way)
-  const name = { keep: about('keep') ? 'Kept' : 'Keep', redo: 'Redo', out: 'Leave out' }
-  const tip = { keep: 'Good enough to show', redo: item.phone ? 'To be cleaned or made again' : 'Waits for a better version', out: 'Not shown on the walk' }
+  const now_: What | undefined = row.group === 'keep' ? (!row.judged?.way || row.judged.way === way ? 'keep' : undefined) : row.group === 'out' ? 'out' : row.group === 'redo' ? row.judged?.how : undefined
+  const reasons = (row.group === 'look' ? why : row.judged?.reasons) ?? []
   const decided = row.group !== 'look'
+  const never = row.again === false
   const point = () => {
     if (pointing) return tell({ pointing: false })
     run.stop()
@@ -88,10 +127,37 @@ export function Review({ item, next }: { item: Item; next?: Item }) {
     if (mark?.box) tell({ mark })
     else point()
   }
-  const onward = next && <button className='onward' onClick={() => { tell({ tab: 'look' }); void open(next.id) }} title={`Next to look at: ${next.name}`}>Next: {next.name}</button>
+  const forth = () => (queue.on ? go(all, 1) : next && void open(next.id))
+  // Heard first, or the site would take some of them. The latest state is asked when a key comes.
+  const keys = useRef<(e: KeyboardEvent) => void>(undefined)
+  keys.current = (e) => {
+    const { mark, pointing } = now()
+    if (typing(e) || pointing || mark?.box) return
+    const k = e.key.toUpperCase()
+    const what = (Object.keys(WHAT) as What[]).find((w) => WHAT[w].key === k)
+    const n = digits && /^[1-9]$/.test(k) ? REASONS[+k - 1] : undefined
+    if (what) decide(all, item, what, e.timeStamp)
+    else if (n) reason(item, n[0])
+    else if (k === 'N') forth()
+    else if (k === 'P') go(all, -1)
+    else if (k === 'U') undo(all)
+    else if (k === 'O') peek()
+    else if (k === 'R') talk(true)
+    else if (k === 'M') away ? say('Wait until the splat is there.') : point()
+    else return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => keys.current!(e)
+    addEventListener('keydown', key, true)
+    return () => removeEventListener('keydown', key, true)
+  }, [])
+  const onward = next && !queue.on && <button className='onward' onClick={() => { tell({ tab: 'look' }); void open(next.id) }} title={`Next to look at: ${next.name}`}>Next: {next.name}</button>
   const keptWay = row.group === 'keep' && many && row.judged?.way
   return (
     <section className='review' aria-label='Your review' ref={el}>
+      {queue.on && <Progress all={all} id={id} />}
       {Object.entries(lost).map(([k, { name, text }]) => (
         <p key={k} className='tell' role='alert'>
           {k !== id && <strong>{name}. </strong>}{text}{' '}
@@ -99,33 +165,154 @@ export function Review({ item, next }: { item: Item; next?: Item }) {
         </p>
       ))}
       {unfinished && !written && <p className='state' role='status'><span>Your problem is not saved yet</span><button onClick={goOn}>Go on</button></p>}
-      {last ? (
+      {queue.said ? <p className='state' role='status'><span>{queue.said}</span></p> : last ? (
         <p className='state' role='status'>
-          <span>Problem {last.at} saved</span>
+          <span>{last.spot ? `Problem ${last.at} saved` : 'Comment saved'}</span>
           <button onClick={() => void send('Undo', () => note({ id, way: way ?? ONLINE, remove: last.n })).then((wrong) => {
             // Not taken back: it can be tried again.
             if (wrong && now().id === id) useDesk.setState({ last })
           })}>Undo</button>
           {onward}
         </p>
+      ) : queue.last && queue.last.id !== id ? (
+        <p className='state before' role='status'>
+          <span>{WHAT[queue.last.what].done}: {queue.last.name}{queue.last.way && `, ${wayName(queue.last.way)}`}</span>
+          <button aria-label={`Undo the decision about ${queue.last.name}`} onClick={() => undo(all)}>Undo<Key k='U' /></button>
+        </p>
       ) : decided ? (
         <p className='state' role='status'>
-          <span>{{ keep: keptWay ? `Kept: ${wayName(keptWay)}` : 'Kept', redo: item.phone ? 'To be cleaned or made again' : 'To redo', out: 'Left out' }[row.group as 'keep']}</span>
-          <button aria-label='Undo the decision' disabled={deciding} onClick={() => void send('Undo', () => takeBack(row))}>Undo</button>
+          <span>{keptWay ? `Kept: ${wayName(keptWay)}` : decidedLine(row)}</span>
+          <button aria-label='Undo the decision' onClick={() => undo(all, id)}>Undo</button>
           {onward}
         </p>
-      ) : next ? (
-        <p className='state none'><span>No decision yet</span>{onward}</p>
+      ) : (queue.on ? row.stale : next) ? (
+        <p className='state none'><span>{row.stale ? item.why : 'No decision yet'}</span>{onward}</p>
       ) : null}
-      <div className='verdict' role='group' aria-label='What should happen with it?'>
-        {(['keep', 'redo', 'out'] as const).map((v) => (
-          // Decided already, and about this version: pressing again changes nothing.
-          <button key={v} className={v} disabled={wait} aria-pressed={about(v)} title={v === 'keep' && many && way ? `${tip[v]}: ${wayName(way)}` : tip[v]} onClick={() => way && !(row.group === v && row.judged?.way === way) && void send({ keep: 'Keep', redo: 'Redo', out: 'Leave out' }[v], () => judge(row, v, way))}>{name[v]}{v === 'keep' && many && way && <small>{wayName(way)}</small>}</button>
-        ))}
+      <div className='asides'>
+        <Opinion id={id} />
+        {setting && <button className='opinion wrongs' aria-expanded={spread} onClick={() => unfold(!spread)}>What is wrong{reasons.length > 0 && `: ${named(reasons).join(', ').toLowerCase()}`}</button>}
       </div>
-      <button className='go point' aria-pressed={pointing} disabled={away} onClick={point}>{!away && <Pin />}<span>{away ? 'Wait until the scan is there' : 'Point out a problem'}</span></button>
+      {!fold && <div className='why-not' role='group' aria-label='What is wrong with it, if anything'>
+        {REASONS.map(([r, name], i) => <button key={r} title={name} aria-label={name} aria-pressed={reasons.includes(r)} onClick={() => reason(item, r)}>{digits && <Key k={`${i + 1}`} />}{SHORT[r] ?? name}</button>)}
+      </div>}
+      <div className='verdict' role='group' aria-label='What should happen with it?'>
+        {(Object.keys(WHAT) as What[]).map((v) => {
+          const { name, key, tip } = WHAT[v]
+          const off = v === 'train' && never
+          return (
+            <button key={v} className={v === 'clean' || v === 'train' ? `redo ${v}` : v} disabled={wait || away || failed || trouble} aria-disabled={off || undefined} aria-pressed={now_ === v} title={v === 'keep' && changed ? 'Keep it, and save the settings you changed' : off ? 'Luma made this one, and its recording is not on this computer' : v === 'keep' && many && way ? `${tip}: ${wayName(way)}` : tip} onClick={(e) => decide(all, item, v, e.timeStamp)}>
+              {v === 'keep' && changed ? 'Keep and save' : now_ === v && v === 'keep' ? 'Kept' : name}{off ? <small>No recording</small> : <Key k={key} />}
+            </button>
+          )
+        })}
+      </div>
+      {writing && <Word item={item} about={isPart(key_) ? key_ : undefined} onDone={() => talk(false)} />}
+      <div className='two'>
+      <button className='go point' aria-pressed={pointing} disabled={away} onClick={point}>{!away && <Pin />}<span>{away ? 'Wait until the scan is there' : 'Point out a problem'}</span>{!away && <Key k='M' />}</button>
+      <button className='write' aria-expanded={writing} title='Words about the whole scan or one part of it' onClick={() => talk(!writing)}>{unsaid(id) ? 'Go on writing' : 'Comment'}<Key k='R' /></button>
+      </div>
       {!way && <p className='soft'>This is the one online. Choose another version to decide about it.</p>}
     </section>
+  )
+}
+
+/** How far one has come, and how one goes on. */
+function Progress({ all, id }: { all: Item[]; id: string }) {
+  const { which, auto, opinion } = useQueue()
+  const [open_, fold] = useState(false)
+  const own = line(all)
+  const at = own.findIndex((q) => q.id === id)
+  const done = own.filter((q) => q.group !== 'look').length
+  const share = which === 'look' ? done / own.length : (at + 1) / own.length
+  return (
+    <div className='queue'>
+      <button className='step' onClick={() => go(all, -1)} aria-label='The one before' title='The one before'><Arrow /><Key k='P' /></button>
+      <p role='status'>{which === 'look' ? <><b>{done} of {own.length}</b> done, {own.length - done} left</> : <><b>{at + 1} of {own.length}</b> {which === 'redo' ? 'to redo' : 'splats'}</>}</p>
+      <button className='step' onClick={() => go(all, 1)} aria-label='The next one' title='The next one'><Key k='N' /><Arrow right /></button>
+      <button className='step' aria-expanded={open_} onClick={() => fold(!open_)} aria-label='More about the review' title='More'>⋯</button>
+      <i style={{ width: `${share * 100}%` }} aria-hidden />
+      {open_ && (
+        <div className='choices'>
+          <label><input type='checkbox' checked={auto} onChange={(e) => settings({ auto: e.target.checked })} />Go to the next one after a decision</label>
+          <label><input type='checkbox' checked={opinion} onChange={(e) => settings({ opinion: e.target.checked })} />Always show Claude&rsquo;s first look</label>
+          <div className='pair'>
+            <button onClick={() => { fold(false); settings({ list: true }) }}>Your decisions</button>
+            <button onClick={pause}>Stop here</button>
+          </div>
+          <p className='soft'>Every decision is stored at once. You can go on at any time, also on another device.</p>
+        </div>
+      )}
+    </div>
+  )
+}
+/** A second opinion, only for whoever asks. */
+function Opinion({ id }: { id: string }) {
+  const always = useQueue((q) => q.opinion)
+  const { all, shown } = useOpinions()
+  if (!always && shown !== id) return <button className='opinion' onClick={peek}>Claude&rsquo;s first look<Key k='O' /></button>
+  const o = all?.[id]
+  return <p className='opinion' role='status'>Claude&rsquo;s first look: {!all ? 'not here yet' : o ? [o.grade, o.reason].filter(Boolean).join(', ') : 'nothing about this one'}{!always && <button onClick={peek}>Hide</button>}</p>
+}
+
+/** Where the review begins: which ones, and how many are left. */
+export function Begin({ all, small }: { all: Item[]; small?: boolean }) {
+  const l = walk(all)
+  const n = { look: l.filter((q) => q.group === 'look').length, redo: l.filter((q) => q.group === 'redo').length, all: l.length }
+  const [which, choose] = useState<Which>('look')
+  if (!l.length) return null
+  if (small) return <button className='go' onClick={() => begin(l, n.look ? 'look' : 'all')}>Review all{n.look > 0 && <small>{n.look} left</small>}</button>
+  return (
+    <section className='begin' aria-label='Review all'>
+      <p><strong>{n.all - n.look} of {n.all} done, {n.look} left</strong> One after the other, in the order of the walk. Every decision is kept, so you can stop and go on whenever you like.</p>
+      <Choice name='Which ones' value={which} options={[['look', `Waiting ${n.look}`], ['redo', `Needs changes ${n.redo}`], ['all', `All ${n.all}`]]} onChange={(v) => choose(v as Which)} />
+      <button className='go' disabled={!n[which]} onClick={() => begin(l, which)}>Review all</button>
+      <button onClick={() => settings({ list: true })}>Your decisions</button>
+    </section>
+  )
+}
+
+const PARTS: [string, (r: Row) => boolean][] = [
+  ['Keep', (r) => r.group === 'keep'], ['Clean up', (r) => r.group === 'redo' && r.judged?.how === 'clean'], ['Train again', (r) => r.group === 'redo' && r.judged?.how === 'train'],
+  ['To redo, not said how', (r) => r.group === 'redo' && !r.judged?.how], ['Leave out', (r) => r.group === 'out'], ['No decision yet', (r) => r.group === 'look'],
+]
+/** One line about a splat: which version was kept, what is wrong, and what was written. */
+const lineOf = (r: Row) => [r.group === 'keep' && r.ways.length > 1 && r.judged?.way && wayName(r.judged.way), r.group !== 'look' && named(r.judged?.reasons).join(', ').toLowerCase(), r.stale && 'made again since you decided', ...openComments(r).map((c) => `“${sayOf(c)}”`)].filter(Boolean).join('; ')
+/** All that was decided, to read through and to pass on. */
+export function Decisions({ all }: { all: Item[] }) {
+  const el = useRef<HTMLDialogElement>(null)
+  const area = useRef<HTMLTextAreaElement>(null)
+  const [said, say] = useState('')
+  const waiting = useDesk((q) => q.waiting.length)
+  useEffect(() => el.current?.showModal(), [])
+  const parts = PARTS.map(([name, is]) => [name, all.filter((q) => is(q.row!))] as const).filter(([, l]) => l.length)
+  const left = all.filter((q) => q.group === 'look').length
+  const text = [`My decisions about the splats, ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}: ${all.length - left} of ${all.length} done`,
+    ...parts.map(([name, l]) => [`${name} (${l.length})`, ...l.map((q) => `- ${q.name} (${q.id})${lineOf(q.row!) && `: ${lineOf(q.row!)}`}`)].join('\n'))].join('\n\n')
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      // Over plain http a browser has no clipboard, only the old way.
+      area.current!.select()
+      if (!document.execCommand('copy')) return say('Could not be copied. Select the text below and copy it by hand.')
+    }
+    say('Copied')
+  }
+  return (
+    <dialog className='decisions' ref={el} aria-label='Your decisions' onClose={() => settings({ list: false })} onClick={(e) => e.target === el.current && el.current?.close()}>
+      <header><h2>{left ? 'Your decisions so far' : 'All splats are decided'}</h2><button className='x' aria-label='Close' onClick={() => el.current?.close()}>✕</button></header>
+      <p>{all.length - left} of {all.length} done{left > 0 && `, ${left} left`}.{waiting > 0 && ` ${waiting} still wait${waiting > 1 ? '' : 's'} on this device until the server answers.`}</p>
+      <div className='pair'><button className='go' onClick={() => void copy()}>Copy the list</button><span className='said' role='status'>{said}</span></div>
+      <div className='scrolls'>
+        {parts.map(([name, l]) => (
+          <details key={name} open={name !== 'No decision yet'}>
+            <summary>{name}<b>{l.length}</b></summary>
+            <ul>{l.map((q) => <li key={q.id}><button onClick={() => { el.current?.close(); void open(q.id) }}>{q.name}</button>{lineOf(q.row!) && <small>{lineOf(q.row!)}</small>}</li>)}</ul>
+          </details>
+        ))}
+        <details><summary>As text</summary><textarea ref={area} readOnly value={text} rows={10} aria-label='The list as text' /></details>
+      </div>
+    </dialog>
   )
 }
 
@@ -229,9 +416,10 @@ export function Say({ item, beside: box, asked, onSaved }: { item: Item; beside?
     if (!words && !l.length) return area.current?.focus()
     if (sending) return
     say('Saving…')
-    const wrong = await comment({ id, way: mark?.way ?? way ?? ONLINE, text: words, ...(l.length && { reasons: l }), ...here() })
-    if (wrong === undefined) return
-    say(wrong || 'Saved')
+    const got = await comment({ id, way: mark?.way ?? way ?? ONLINE, text: words, ...(l.length && { reasons: l }), ...here() })
+    if (!got) return
+    const { wrong, kept } = got
+    say(wrong || (kept ? 'Kept on this device until the server answers' : 'Saved'))
     if (wrong) return void (now().id !== id && lose(item.row!, `Your problem: ${wrong}`))
     // Whatever was chosen or typed meanwhile belongs to the next one, and keeps the box open.
     if ((useDesk.getState().words[id] ?? '') === text) write(id, '')
@@ -263,5 +451,6 @@ export function Say({ item, beside: box, asked, onSaved }: { item: Item; beside?
 /** While two versions are judged without names, or the site is looked at as visitors see it, nothing of the review is there. */
 export const useQuiet = () => {
   const preview = useHandles((q) => q.preview)
-  return useStudio((q) => !!q.blind) || preview
+  const watching = useWatch((q) => q.on)
+  return useStudio((q) => !!q.blind) || preview || watching
 }

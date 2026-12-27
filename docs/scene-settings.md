@@ -22,7 +22,7 @@ Every scan is described by five parts of `place.scene`. Everything else in this 
 | Field | Shape | Meaning |
 |---|---|---|
 | `sphere` | `{c: [x,y,z], r}`, r 0.2 to 5000 m | What is shown, and what free exploring stays around. Always there |
-| `path` | `{in, via, out, look, seconds?, metres?}` | The way of the camera along the scan while scrolling. `in`, `out`: points. `via`: 0 to 3 points between them. `look`: one point, or a list with one for each point (`in`, every `via`, `out`). Missing `look`: the middle of the sphere. `seconds` or `metres` of scrolling may be missing. Always there |
+| `path` | `{in, via, out, look, lens?, blur?, fog?, seconds?, metres?}` | The way of the camera along the scan while scrolling. `in`, `out`: points. `via`: 0 to 3 points between them. `look`: one point, or a list with one for each point (`in`, every `via`, `out`). Missing `look`: the middle of the sphere. `lens`, `blur`, `fog`: the film camera, see "Lens and focus". `seconds` or `metres` of scrolling may be missing. Always there |
 | `me` | `{at: [x,y,z], from, sure}` | Where Dan was while recording: the feet. `from`: `recording` (the phone was in their hand), `seen` (in the drone's pictures, or on record), `guess`. `sure`: 0 to 1. **Never drawn as a figure** |
 | `water` | list | As below, only where there is some |
 | `fog` | 0 to 1 | One number. 0 for most scans |
@@ -42,14 +42,24 @@ A place without them works as before.
 | `look.haze` | `fog` |
 | `come` | stays what it is: when the scan appears and goes on the walk |
 
-- **A sphere cuts the scan only when Dan chose it.** Then it is also given as `clean.reach` and `clean.middle` (`parts.py` for visitors, `cut()` in `five.ts` for the studio). One that was only worked out cuts nothing: `stand` goes on doing that, for phone scans in every direction by itself. Exploring stays around it either way.
+- **A sphere cuts the scan only when Dan chose it.** Then it is also given as `clean.reach` and `clean.middle` (`parts.py` for visitors, `cut()` in `five.ts` for the studio), with `clean.ball: true` beside them. The shader then cuts a real ball, also above and below (`world/ball.ts`); large points at its edge are made smaller until they fit. The land takes over where the ball meets the ground (`met()`). `clean.ball` is only written into what is shown, never saved. In the studio "Only inside the sphere" (key B) looks at a worked-out sphere in the same way without changing anything, and "Cut to this sphere" saves it as Dan's. One that was only worked out cuts nothing: `stand` goes on doing that, for phone scans in every direction by itself. Exploring stays around it either way.
 - Old values were chosen where the scan lay on the map, so a hand-made `shift` is taken out of them when they are read. `five.ts` (studio) and `parts.py` (visitors) read them alike; `tests/five.mjs` compares the two.
 - Old words leave the file only when Dan presses Reset for that part.
-- `checked` may hold `sphere`, `path` or `me`: Dan looked at the worked-out value and found it right. Studio only, never published.
+- `checked` may hold the names of the five parts: Dan looked at the worked-out value and found it right. Studio only, never published.
 - `path` may hold `keys` beside `in` and `out`; then `in` and `out` count.
 - **One movement.** `laid()` in `site/src/world/track.ts` turns the points into the way of the camera. The walk (`way.ts`), the line, Play and the slider in the studio (`ride()` in `five.ts`) all go through it.
 - The way is made for wide screens. On an upright phone the camera stands 1.12 times as far away in the same direction, except indoors (`stepBack()`).
 - `data/water.json` stays the source of measured water. `scene.water` is only filled if the owner saved some, because `[]` or a list there replaces what was measured.
+
+**All the way round.** `pipeline/orbit.py` works out the path. Nearly every scan was filmed by walking or flying round something, so the path does the same: far in, close and at the height of the phone past the front, round it, far out, always looking at the middle of the thing. It turns as far as the recording is good, at the most 320 degrees for a phone and 270 for a drone. It asks for each spot: how far beside a recorded picture is it, is there room (points of the scan, ground, houses of the map; in a room only where the phone really went), and what would the picture show (things in front, blurs, how much of the subject is hidden). Then it takes the arc along which all this is best, and moves its points until the whole curve is good, not only the points. In and out lie on the side the walk comes from.
+
+- **Three points between are enough**, also for 320 degrees: the curve through five points then runs at most 13 % nearer than a true circle, and what is judged is that very curve. `node tests/orbit.mjs` measures it.
+- Where there is no way round (alleys, one side of a wall, a church) the path goes calmly along where the phone was carried, or it was chosen by looking.
+- **The top stays in the picture.** The camera looks down at what it goes round, and the nearer it is, the sooner a head leaves the picture. `high_up()` in `orbit.py` measures how far up the top comes; a way that cuts it off costs so much that the camera stays further away, and it looks up to a seventh of the height higher where that is needed.
+- **`pipeline/by_eye.json` holds the ways that were chosen by looking at the pictures**, where the numbers do not see what is wrong: a blurred side, a pole or a railing in front, a middle that is not the thing itself. Each has the path, the seat it was read in (so it moves along with the scan), `sure` and `why`, and `middle` if the middle of the sphere was wrong too. The path may carry its own `lens`, `blur` and `fog`: then `filmed.py` leaves it as it is. A wider lens is also the way to get a wide thing into an upright screen. `simple.py` takes them instead of its own; to let it work one out again, take its line away. What is saved in the studio wins over them.
+- `simple.json` keeps beside each scene what there is to say of its path: `way: {kind, degrees, sure, why}`. `kind` is `round` (half round or more), `part`, or `along`; `sure` is 0 to 1; `why` one plain sentence for people. Only for the studio, never published.
+- `simple.py --ways --all` works out only the paths again. `way_sheets.py <folder> <old simple.json>` draws them: six pictures along each path, two as on a phone, and a map with the recorded positions, the old path and the new one.
+- **Exploring allows whatever the path shows**: `bounds()` in `rig.ts` widens the limits by it, also those a person set.
 
 **Again after a training.** `preview.py` runs `simple.py` by itself before it builds, for whatever is new or has changed. By hand, with the Python of the map tools (`_work/tools/osmvenv/Scripts/python.exe -B`):
 
@@ -122,18 +132,47 @@ It draws every scan from above and from the side, and writes `overview.json` wit
 
 Notes are **published**. The comments of the review page are private and stay in `comments.json`.
 
+## Lens and focus
+
+Three more numbers of `path`, each **one value for the whole way or a list with one for each point** (`in`, every `via`, `out`), like `look`. Missing: as ever, and nothing about the picture is different.
+
+| Field | Range | Meaning |
+|---|---|---|
+| `path.lens` | 20 to 90, usual 42 | Upright angle of the lens in **degrees, as on a wide screen**. Upright phones make as much more of it as they do of the usual one (42 is 50 there, 72 is 83) |
+| `path.blur` | 0 to 1, usual 0 | How soft the picture gets before and behind the subject. 1 is the most the site ever does, about 3 pixels far behind it on a laptop |
+| `path.fog` | 0 to 1, usual 0 | The fog of a low view. Only beside a `lens` or a `blur`, and only where nothing is said of `fog` or `look.haze`: a fog that Dan chose counts alone, also none at all |
+
+- **For a statue:** `in` and `out` as usual, and between them low, near and wide. Low and far away with a wide lens only makes it small.
+- **The size changes evenly.** The lens is counted by how much smaller it draws, as distances are (`site/src/world/film.ts`), rests at both ends, and never goes past what a point asks for. The way is measured by both, so a lens that opens takes its share of the scrolling.
+- **Only close by, and never the world.** The subject and a fifth of the way before and behind it stay sharp. The blur comes in with the scan and is gone where the eye is further off than about 40 m. It softens points of the scan only. The land of the map always stays sharp.
+- **On phones and light devices nothing gets soft**: large points cost them the most.
+- Points right before the lens (nearer than about a tenth of the way to the subject) fade away on a way with a `lens`, on every device.
+- `path.fog` begins behind the subject and is full at the rim of the scan, in the colour of the air over the land, so that torn edges go into it. It belongs to the low view, which has the sky behind it: `in` and `out` have none, for seen from above it is a grey veil over the grass. The scene's own `fog` always lies where it lay.
+- The point may lie as low as 0.2 m over the ground, or 3.5 % of the way to the subject if that is more.
+- Exploring keeps the lens it began with, or the scan would change its size under the hand; blur and fog go.
+
+**Where they come from.** `pipeline/film.py` looks for each scan how it is best filmed and writes `pipeline/film.json`: a `style` (`statue low and wide`, `room`, `wall or detail`, `overlook`), what goes with it, `why` and how `sure`. It holds no way, only clean low spots in each direction. `filmed(path, film, mid)` in `pipeline/filmed.py` makes the film version of any way from it (one that comes closer by itself stays as it is, and so does one with a single low dot beside its middle), so `film.json` stays right when the ways are worked out anew. `parts.py` does that when it lays the parts under what was saved, from `sure` 0.6 on. A way that Dan drew, chose or found right (`checked`) is never touched.
+
+```
+pipeline/film.py                   what is new, trained again, or has another way
+pipeline/film.py luma-vakner       one scan
+pipeline/film.py --all             every scan
+```
+
+A low spot counts where the phone recorded near it (`sfm_poses.json`), the air is free in the scan and on the land, and a drawing of it (`draw_splat.mjs`) shows the subject with nothing large before it. It never looks up by more than 16 degrees, and smeared ground may not cover the foot. The size of today's way counts for it, so **run it again whenever the ways have changed** (`simple.json`): about ten minutes for all scans with `--jobs 8`. Scans that only looking at the site rules out are in `BY_EYE` in `film.py`. The drawings, and today's way over the film version, lie in `_work/film/pictures`.
+
 ## The five simple parts on the visitors' page
 
 Metres `[east, up, south]` from the place, before `shift`: when a scan is turned or made larger by hand, all these points go with it.
 
 | Part | What the page does with it |
 |---|---|
-| `sphere` `{c, r}` | Exploring stays around it, and a path without `look` looks at `c`. It cuts nothing by itself: where the scan ends is said by `clean.reach` and `clean.middle`, which whoever saves a sphere of the owner writes as well. Missing: a ball round what stands there |
-| `path` `{in, via, out, look, seconds, metres}` | The way of the camera while scrolling. Missing: a small turn round the arrival view (`walk`, else worked out from `stand`) |
+| `sphere` `{c, r}` | Exploring stays around it, and a path without `look` looks at `c`. It cuts nothing by itself: that it does is said by `clean.ball`, with `clean.reach` and `clean.middle` for the camera, which whoever lays a sphere of the owner over a place writes as well. Missing: a ball round what stands there |
+| `path` `{in, via, out, look, lens, blur, fog, seconds, metres}` | The way of the camera while scrolling. Missing: a small turn round the arrival view (`walk`, else worked out from `stand`) |
 | `me` `{at, from, sure}` | Kept, never drawn |
 | `water`, `fog` | `water` as below. `fog` counts before `look.haze`; without either there is none |
 
-**The way along a scan** (`site/src/world/track.ts`, `way.ts`). `in`, up to three `via` and `out` are joined by one smooth curve at an even pace. Before `in` and after `out` the camera glides down from the walk and up to it again; where two scans are close it goes straight across. Scrolling takes as much as passes in the picture, 4,000 to 14,000 of scrolling (a notch of the wheel is about 700); `metres` says it directly, `seconds` for the walk by itself. A way straight through what it looks at is led round it, and one that cannot be used is left out, with a warning in the console. On upright screens the eye stands 12 % further from what it looks at, but not indoors. The eye never comes below the ground: where a point lies too low, the camera looks down more steeply instead.
+**The way along a scan** (`site/src/world/track.ts`, `way.ts`). `in`, up to three `via` and `out` are joined by one smooth curve at an even pace. Before `in` and after `out` the camera glides down from the walk and up to it again; where two scans are close it goes straight across. The pace is even in the picture, measured along the curve itself, so that a wide turn does not hurry between two dots. Scrolling takes as much as passes in the picture, 2,800 to 11,500 of scrolling (a notch of the wheel is about 700, or 20 degrees on the widest ways); with a hundred scans on the walk, more would be work. However wildly somebody scrolls, the picture turns by some 45 degrees in a second, and by some 62 for a hand that goes on pushing for more than a second. Whoever comes by a link, by "Next" or by a click stands in the middle of the way, or, where that shows the back of the thing, at the spot that shows its best side (`stand.azimuth`, `view.azimuth`, `walk`); the pictures on the page with all days are taken there too. `metres` says it directly, `seconds` for the walk by itself. A way straight through what it looks at is led round it, and one that cannot be used is left out, with a warning in the console. On upright screens the eye stands 12 % further from what it looks at, but not indoors. The eye never comes below the ground: where a point lies too low, the camera looks down more steeply instead.
 
 The older `path.keys` is read as such a way: its ends and up to three views between them. It no longer plays by itself.
 
@@ -202,6 +241,12 @@ The cache is `_work/cache/ground`. It can be deleted at any time and is made aga
 
 `POST /comment` answers 200 `saved`, or 400 or 500 and a sentence that says why not. A new comment may carry a `key` (8 to 40 letters, digits, `-`, `_`); the same key for the same place is stored once, so a comment can safely be sent again when the answer was lost. Up to 100 open comments a place; solved ones do not count. Numbers must be finite, spots have three.
 
+A comment needs no `view`: without `view`, `spot` and `photo` it is about the whole scan, or with `part` (`sphere`, `path`, `me`, `water`, `fog`) about that part. Comments from before have no `part` and mean what they always meant.
+
+`GET /found` tells how the five parts were worked out: `{id: {from: {part: words}, sure: {part: 0 to 1}, doubts, ask}}`, read from `overview.json` of `simple.py` (`CAMINO_SIMPLE_WORK`, else `_work/simple-parts`). `status/known.ts` puts the words of `simple.py` into plain sentences; one it does not know is shown as it is. Without the file the board shows only what the journey says.
+
+**Keep saves too.** With changed settings the button says "Keep and save": the decision and `POST /scenes` go together, and whichever of the two fails is said in the bar. The other decisions leave the changes unsaved, as the save bar says. "Undo" puts back the settings from before as well, also after a reload of the page on the same device; what was changed is then on screen again, not saved.
+
 `build_journey.py` reads only the decisions from the same file (`PROGRESS_NOTES`, else `<footage>/_work/prep/comments.json`): places marked `out` get no scan, `display: "none"` and no stop, and their names are printed.
 
 All other addresses (`/splats`, `/cameras`, `/photo`, `/about`, `/comment`, `/state`) work as before. `/splats` also gives `position`, and files now answer Range requests.
@@ -222,3 +267,11 @@ Try it without installing: `python tests/serve.py 5251` (copies of the notes, ne
 ## Suggestions
 
 `GET /ready?id=drone-0084` gives `{view, align, details}` as the night left them in `CAMINO_READY` (default `_work/night/ready`), or `null` for each that is missing. Nothing is taken over by itself: `handles/ready.ts` turns them into lines the owner accepts or not.
+
+## Seeing the path in the studio
+
+- **How a scan opens** (`studio/path/opening.ts`, the numbers in `overlook.ts`): from where the whole path, what it looks at, the sphere and the scan are in the part of the picture that no panel, bar or small picture covers, clear of trees and walls. "Reset view" goes there again. Rooms, and scans the path leads through (`shut` in `world/splats.ts`), open from close behind the path instead, where they are sharp. Whoever moves meanwhile is left alone; only a reload brings back the last view. All handles are there from the start, the path strongest; a press on one opens its card, a press on the line moves the slider there and offers "+ Dot here". What lies outside of the picture of the sphere's size, You and Fog stands at its rim with an arrow, and a press goes there. A handle only moves once the hand is 4 pixels away (7 for a finger), so a press never changes anything.
+- **Keys**: H hides all handles and the small picture and brings them back, I closes and opens the small picture, X swaps it with the big one, Escape swaps back. What was chosen is kept for the next scans and after a reload. Both step back in the raw view, behind a photo, in the blind comparison, and under Versions as soon as another version is asked for (`inWay` in `studio/state.ts`).
+- **What visitors see** (`studio/path/second.ts`, the window in `Peek.tsx`): a small second picture that plays the whole visit in a loop: way in, path, way out (`visit.ts`; the slider runs from -0.35 to 1.28, 0 and 1 are In and Out), unsaved changes included. With "reduce motion" it waits for Play. It measures what it costs: on a slow device it is drawn less often, then less sharp, and stands still while the big picture is being moved. It has a `SparkRenderer` of its own that shares the loaded points and their levels of detail with the big one and is asked only when something has changed. It is drawn into a corner of the canvas right before the big picture and copied out in the same task. Which points are loaded is still chosen for the big picture, so what lies behind its camera can be coarser in the small one. "Move freely" opens a phone scan further than the walk does, so `studio/path/around.ts` puts the scan, its ground, the drawn trees (a second table, planted for this eye), the houses and the fog as the walk has them for the moment of sorting and drawing, and back. The heights of the camera are those of the walk's own land (`walked`), and the scan is always cut as for visitors, whatever "Everything" shows in the big picture. Only the tufts of grass stand where they were planted for the big picture.
+- **Play the way in and out** (key V, `studio/path/Watch.tsx`): the film of `handles/run.ts` in full size with the site's own words. The wheel or a finger scrolls it as on the walk; space, arrows, Home, End; Escape goes back to the same spot. The film says when things happen; the height of the camera is asked for anew at every moment, because the land rises and sinks with a scan next to it. A scan next to it is the one of the studio, which may not be online yet: then the bar says so.
+- **Circle it, Half circle, Pass by** (`studio/path/whole.ts`): write an ordinary `path` of at most five dots round what the path looks at now. The dots stand a little outside of the asked distance, because the curve between them runs inside; a full circle stays within 11 % of it (`tests/whole-paths.mjs`). In a room (`setting: indoor`) no dot lies behind a wall or outside the sphere, and "Pass by" is about three quarters as long as the distance.

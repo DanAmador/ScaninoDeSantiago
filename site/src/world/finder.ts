@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { PlaceNode } from '../journey'
 import { set } from '../store'
+import { outside } from './ball'
 import { type Hiding, hidings, keep, plays } from './hidden'
 import { type Reward, reward } from './reward'
 import { graded, gradeOf, largest } from './setup'
@@ -93,8 +94,11 @@ export class Finder {
     l.mesh!.updateWorldMatrix(true, false)
     const own = (v: THREE.Vector3) => l.mesh!.worldToLocal(v.clone())
     const parts = [0.35, 0.65, 0.92].map((k) => own(s.feet.clone().lerp(s.head, k)))
+    // Outside of the sphere that is shown he is not in the picture.
+    const ball = this.splats.ball(l)
+    if (ball && parts.every((q) => outside(ball, q.x, q.y, q.z))) return false
     const scale = l.foot.scale
-    this.light = through(all, own(eye), parts, ROOM / scale, largest(l.place.scene)[1] / scale)
+    this.light = through(all, own(eye), parts, ROOM / scale, largest(l.place.scene)[1] / scale, ball)
     return Math.max(...this.light) > CLEAR
   }
 

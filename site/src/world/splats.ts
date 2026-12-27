@@ -1,12 +1,13 @@
 import { type PagedSplatsFetcher, SparkRenderer, SplatAccumulator, SplatFileType, SplatMesh, PagedSplats, dyno } from '@sparkjsdev/spark'
 import * as THREE from 'three'
 import { HttpError, ask, file, final, later, patient } from '../net'
+import { ballCut, met } from './ball'
 import { inflate } from './inflate'
 import type { Terrain } from './terrain'
 import { DATA_BASE, DEFAULT_METRES_PER_UNIT, DEFAULT_ROTATION, MAX_LIVE, MAX_PREVIEWS, REDUCED_MOTION, PHONE, SPLAT_BLOCKS, SPLAT_BUDGET, splatUrl } from '../config'
 import type { PlaceNode, Route, SplatInfo } from '../journey'
 import { get, set } from '../store'
-import { GRADED, coming, fogOf, gradeOf, graded, largest, roundOf, wayOf } from './setup'
+import { GRADED, ballOf, coming, fogOf, gradeOf, graded, largest, roundOf, said, takes, wayOf } from './setup'
 import { carried, spun, turnPatch, turned } from './shift'
 import { GLSL, HOLE, PLACE_SLOTS, U, near as beside } from './shared'
 import { REACH, seen } from './seats'
@@ -14,7 +15,7 @@ import { gaps, pieceOf } from './shapes'
 import { trimmed } from './shown'
 import { smooth } from './way'
 import { waters } from './water/waters'
-import { type Shown, disc, rimmed, shownOf } from './wide'
+import { type Shown, disc, narrowed, rimmed, shownOf } from './wide'
 
 /** Everything needed to stand one capture on the land, in metres. */
 export interface Footing {
@@ -483,6 +484,12 @@ interface Live {
   piece: { x: number; z: number; edge: number }
   group: THREE.Group
   fx: ReturnType<typeof emergence>
+  /** The ball of its sphere, for all files that lie in the same axes. Not there where nobody chose one, so that nothing is spent on it. */
+  cut?: ReturnType<typeof ballCut>
+  /** The studio lays versions with other axes over it: theirs, and how those lie. */
+  cuts: { cut: ReturnType<typeof ballCut>; foot: Pick<Footing, 'scale' | 'rotation' | 'offset'>; mesh?: SplatMesh }[]
+  /** The ground of a drone scan as the land has it: houses and trees make room for that. */
+  plan?: Uint8Array
   abort: AbortController
   mesh?: SplatMesh
   shaders: Set<NonNullable<SplatMesh['generator']>>
@@ -597,7 +604,7 @@ export class Splats {
   clear?: THREE.Vector4[]
   group = new THREE.Group()
   /** Ground of the phone scans that stand now, and how far each has come: houses step off it. */
-  grounds: { x: number; z: number; r: number; on: number; spots?: Spots; open?: number }[] = []
+  grounds: { x: number; z: number; r: number; on: number; spots?: Spots; open?: number; room?: boolean }[] = []
   spark: SparkRenderer
   live = new Map<string, Live>()
   private feet = new Map<string, Footing>()
@@ -654,9 +661,13 @@ export class Splats {
         // Where mist lies on the land it lies on the scan and on the plants too. A photograph holds some of it already.
         rgba.rgb = mix(rgba.rgb, sky(ray / max(way, 1e-4)), max(murk(way), 0.85 * haze(way, (cameraPosition + ray).y)));
       }
+      if (uFocus.w > 0.0) rgba.a *= 1.0 - uFocus.w * closeBy(length(viewCenter), max(scales.x, max(scales.y, scales.z)));
       vRgba = rgba;`],
+      ['if ((focalDistance > 0.0) && (apertureAngle > 0.0)) {', `if (uFocus.z > 0.0) {
+        fullBlurAmount = max(blurAmount, sqr(soft(-viewCenter.z) * renderSize.y));
+      } else if ((focalDistance > 0.0) && (apertureAngle > 0.0)) {`],
     ]
-    if (swaps.some(([at]) => m.vertexShader.split(at).length !== 2)) return console.warn('Spark has changed: no soft fog on scans')
+    if (swaps.some(([at]) => m.vertexShader.split(at).length !== 2)) return console.warn('Spark has changed: no soft fog and no focus on scans')
     for (const [at, to] of swaps) m.vertexShader = m.vertexShader.replace(at, () => to)
   }
 
@@ -685,7 +696,7 @@ export class Splats {
     const around = !foot.metric && (__STUDIO__ || shownOf(p, this.info[p.splat!.url])) ? this.info[p.splat!.url]?.around : undefined
     const fx = emergence(foot, foot.metric && patch ? { size: patch.n * patch.cell } : around && this.square(p, around))
     const group = new THREE.Group()
-    const l: Live = { place: p, foot, piece: this.pieceOf(p), group, fx, abort: new AbortController(), shaders: new Set(), ready: false, form: 0, slow: 0, land: 0, shut: !foot.metric && shut(p), mine: 0, held: walk.on ? 1 : 0, idle: 0, stay: 0, settled: '', ground: foot.color.clone(), grown: 0, open: 0 }
+    const l: Live = { place: p, foot, piece: this.pieceOf(p), group, fx, cut: __STUDIO__ || ballOf(p.scene) ? ballCut() : undefined, cuts: [], abort: new AbortController(), shaders: new Set(), ready: false, form: 0, slow: 0, land: 0, shut: !foot.metric && shut(p), mine: 0, held: walk.on ? 1 : 0, idle: 0, stay: 0, settled: '', ground: foot.color.clone(), grown: 0, open: 0 }
     fx.melt.value = 1
     this.seat(l)
     this.live.set(p.id, l)
@@ -697,6 +708,7 @@ export class Splats {
       fx.modifier = waters.hide(p, foot, fx.modifier)
       // A version that is not on the site yet is given by its address. The streamed file belongs to the published one.
       const own = p.splat!.source === 'run'
+      const looks = { objectModifiers: l.cut ? [l.cut.modifier, fx.modifier] : [fx.modifier] }
       const pieces = new Pieces(splatUrl(`${p.id}.rad`))
       const [streams, packed] = await Promise.all([!own && pieces.exists(l.abort.signal), foot.metric && patch ? file(patch.url ?? `${DATA_BASE}patches/${encodeURIComponent(p.id)}.bin`, l.abort.signal) : around ? file(around.url ?? `${DATA_BASE}patches/${encodeURIComponent(p.id)}.bin`, l.abort.signal).catch((e) => { if (l.abort.signal.aborted) throw e }) : undefined])
       if (packed && around) {
@@ -717,13 +729,13 @@ export class Splats {
       if (streams) {
         const paged = new PagedSplats({ fetchSource: pieces, fileType: SplatFileType.RAD })
         this.most.set(paged, 1)
-        l.mesh = new SplatMesh({ paged, objectModifier: fx.modifier })
+        l.mesh = new SplatMesh({ paged, ...looks })
         report(0.3)
       } else {
         const url = p.splat!.url
         const fileBytes = await patient(() => original(splatUrl(url), l.abort.signal, this.info[url]?.bytes || 15e6, report), l.abort.signal)
         if (l.abort.signal.aborted) return
-        l.mesh = new SplatMesh({ fileBytes, fileType: /\.sog$/.test(url) ? SplatFileType.PCSOGSZIP : SplatFileType.SPZ, lod: !(own && PHONE), ...(own && !PHONE && { nonLod: true }), objectModifier: fx.modifier })
+        l.mesh = new SplatMesh({ fileBytes, fileType: /\.sog$/.test(url) ? SplatFileType.PCSOGSZIP : SplatFileType.SPZ, lod: !(own && PHONE), ...(own && !PHONE && { nonLod: true }), ...looks })
       }
       await l.mesh.initialized
       if (l.abort.signal.aborted) return
@@ -758,10 +770,14 @@ export class Splats {
   private cover(l: Live, patch: NonNullable<SplatInfo['patch']>) {
     const { place: p, fx } = l
     const all = this.lying(l, patch.n)
-    const data = waters.sink(p, trimmed(all, patch, { ...p.scene?.clean, reach: p.scene?.clean?.reach ?? REACH[p.id] }), patch)
+    // Under the ball of its sphere the points keep all of their ground: the ball cuts them.
+    const ball = ballOf(p.scene)
+    const seen = ball && !takes(p.scene) ? all : trimmed(all, patch, { ...p.scene?.clean, reach: p.scene?.clean?.reach ?? REACH[p.id] })
+    const data = waters.sink(p, ball ? met(seen, patch, ball) : seen, patch)
+    l.plan = data
     const tide = waters.tide(p)
     l.up = p.scene?.shift?.up ?? 0
-    const cover = new THREE.DataTexture(data.slice(0, patch.n * patch.n * 4), patch.n, patch.n)
+    const cover = new THREE.DataTexture((ball ? waters.sink(p, seen, patch) : data).slice(0, patch.n * patch.n * 4), patch.n, patch.n)
     cover.magFilter = cover.minFilter = THREE.LinearFilter
     cover.needsUpdate = true
     fx.mask.value.dispose()
@@ -778,7 +794,10 @@ export class Splats {
   private widen(l: Live) {
     const { place: p, fx } = l
     const info = this.info[p.splat!.url]
-    const s = (l.wide = l.raw && shownOf(p, info))
+    const s = l.raw && shownOf(p, info)
+    const ball = ballOf(p.scene)
+    // Outside of its sphere there is only the land again, with its meadows, trees and houses.
+    l.wide = s && ball ? narrowed(s, l.piece, ball) : s
     fx.wide.value.x = s ? 1 : 0
     this.terrain.removePatch(p.id)
     l.rim = l.plot = undefined
@@ -790,9 +809,17 @@ export class Splats {
     const { walk, close, gain, cell } = rimmed(all, around, s, scaled, l.piece.edge)
     const sink = Math.min(0.12, 0.03 * l.piece.edge)
     // Its height comes from the ground it shows without a circle chosen by hand, so that such a circle does not move it up or down.
-    const own = p.scene?.clean?.reach !== undefined && shownOf({ ...p, scene: { ...p.scene, clean: undefined } }, info)
-    const whole = own ? rimmed(all, around, own, scaled, l.piece.edge).close : close
-    l.rim = { walk, close, n, cell, x: p.x + x, z: p.z + z, firm: sink + 0.08 }
+    const own = (p.scene?.clean?.reach !== undefined || ball) && shownOf({ ...p, scene: { ...p.scene, clean: undefined } }, info)
+    const plain = own ? rimmed(all, around, own, scaled, l.piece.edge) : { walk, close }
+    // The points keep all of their ground: the ball cuts them.
+    const [ground, nearer] = [walk, close].map((d) => (ball ? met(d, { n, cell }, ball, [x, z]) : d))
+    // A ball that shows more than was measured as good lays no land into the sea: out there the phone saw only water.
+    if (ball) for (let j = 0, k = 3; j < n; j++) for (let i = 0; i < n; i++, k += 4) {
+      if (ground[k] + nearer[k] === 0 || !this.terrain.wetAt(p.x + x + (i + 0.5 - n / 2) * cell, p.z + z + (j + 0.5 - n / 2) * cell)) continue
+      ground[k] = Math.min(ground[k], plain.walk[k])
+      nearer[k] = Math.min(nearer[k], plain.close[k])
+    }
+    l.rim = { walk: ground, close: nearer, n, cell, x: p.x + x, z: p.z + z, firm: sink + 0.08 }
     fx.stand(l.foot, true, { size, at: [x, z] })
     fx.tone.value.fromArray(gain)
     fx.blur.value.set(...s.blur, s.sky)
@@ -808,7 +835,7 @@ export class Splats {
     fx.mask.value.dispose()
     fx.mask.value = cover
     l.up = p.scene?.shift?.up ?? 0
-    this.terrain.addPatch(p.id, l.rim.x, l.rim.z, walk, cell, n, { up: l.up, whole, closer: close, wide: true, sink })
+    this.terrain.addPatch(p.id, l.rim.x, l.rim.z, ground, cell, n, { up: l.up, whole: plain.close, closer: nearer, wide: true, sink })
     this.terrain.setPatch(p.id, smooth(0, 1, l.land), gradeOf(p.scene))
   }
   /** How far the ground of a widened phone scan covers a point, 0 to 1, as it is shown at present. */
@@ -842,8 +869,20 @@ export class Splats {
     const [a, b] = [x - l.place.x - l.piece.x, z - l.place.z - l.piece.z]
     return Math.hypot(a, b) < (l.grown > 0.5 ? l.wide.close : l.wide.r)(Math.atan2(a, b))
   }
+  /** Puts the ball of its sphere, metres from the place, round the points. */
+  private wrap(l: Live, ball?: { c: number[]; r: number }) {
+    for (const { cut, foot } of l.cut ? [{ cut: l.cut, foot: l.foot }, ...l.cuts] : l.cuts) {
+      if (!ball) cut.ball.value.set(0, 0, 0, 0)
+      else {
+        const at = this.inside({ foot }, ball.c[0], ball.c[1], ball.c[2])
+        cut.ball.value.set(at.x, at.y, at.z, ball.r / foot.scale)
+      }
+    }
+  }
+  /** The same ball in the axes of the file on screen, for whoever asks what is there. */
+  ball = (l: Live) => (l.cuts.find((q) => q.mesh === l.mesh)?.cut ?? l.cut)?.ball.value
   /** Metres east, up and south of the place, in splat space. */
-  private inside = ({ foot }: Live, x: number, y: number, z: number) => new THREE.Vector3(x, y, z).sub(foot.offset).divideScalar(foot.scale).applyQuaternion(foot.rotation.clone().invert())
+  private inside = ({ foot }: { foot: Pick<Footing, 'scale' | 'rotation' | 'offset'> }, x: number, y: number, z: number) => new THREE.Vector3(x, y, z).sub(foot.offset).divideScalar(foot.scale).applyQuaternion(foot.rotation.clone().invert())
   /** Where the drawn Dan stands in a widened scan, nothing of it stands. */
   guest(id: string, x: number, z: number, present: number) {
     const l = this.live.get(id)
@@ -939,7 +978,7 @@ export class Splats {
   }
 
   /** v.near: how near the camera is to the scan it is at; v.full: from how far each scan is looked at. */
-  update(dt: number, v: { fx: number; fz: number; dist: number; ox: number; oz: number; speed: number; ground: (x: number, z: number) => number; near: number; /** How far the surroundings of the phone scan it is at have come. */ open: number; full: (p: PlaceNode) => number; eye: THREE.Vector3; /** Half the height of the picture, one metre before the eye. */ tall: number; tint: THREE.Vector3; ahead?: string }) {
+  update(dt: number, v: { fx: number; fz: number; dist: number; ox: number; oz: number; speed: number; ground: (x: number, z: number) => number; near: number; /** How far the surroundings of the phone scan it is at have come. */ open: number; /** The film view, see rig.focus. */ focus?: { dist: number; half: number; fog: number }; full: (p: PlaceNode) => number; eye: THREE.Vector3; /** Half the height of the picture, one metre before the eye. */ tall: number; tint: THREE.Vector3; ahead?: string }) {
     const { active, failed, mode } = get()
     this.cooldown -= dt
     const here = active ? this.places.find((p) => p.id === active) : undefined
@@ -1003,6 +1042,7 @@ export class Splats {
     this.grounds.length = 0
     beside.scan = 0
     const murk = U.uMurk.value.setX(0)
+    let air: { much: number; rim: number } | undefined
     // The nearest first: there are only a few places for them in the shaders of the land.
     const all = [...this.live.values()].sort((a, b) => Math.hypot(a.place.x - v.fx, a.place.z - v.fz) - Math.hypot(b.place.x - v.fx, b.place.z - v.fz))
     for (const l of all) {
@@ -1100,7 +1140,9 @@ export class Splats {
       l.fx.t.value = t
       // "Show only up to" of a place. A scan with a patch of ground ends where that does, see trimmed().
       const reach = scene?.clean?.reach
-      l.fx.crop.value = metric ? (reach && !l.raw ? reach / R : 1e4) : wide ? 1 : reach ? Math.min(1, reach / R) : 1
+      const ball = ballOf(scene)
+      this.wrap(l, ball)
+      l.fx.crop.value = ball ? (metric ? 1e4 : 1) : metric ? (reach && !l.raw ? reach / R : 1e4) : wide ? 1 : reach ? Math.min(1, reach / R) : 1
       l.fx.look.value.set(...look)
       l.fx.bulk.value.set(...largest(scene)).divideScalar(scene?.clean?.largest ? l.foot.scale : 1)
       l.fx.wash.value = scene?.clean?.haze ?? 0
@@ -1108,6 +1150,7 @@ export class Splats {
       // It lies where it lay as the walk came by, also for whoever steps closer.
       const deep = Math.max(v.dist, v.full(l.place), 20)
       if (soft > murk.x) scene?.look?.sight ? murk.set(soft, 0.27 * scene.look.sight, 0.73 * scene.look.sight) : murk.set(soft, 0.75 * deep, 2 * deep)
+      if (isActive && v.focus?.fog && this.fog && scene?.setting !== 'indoor' && !said(scene, 'fog')) air = { much: v.focus.fog * l.form, rim: 1.6 * Math.max(1.5 * l.piece.edge, wide?.mean ?? 0) }
       l.fx.tint.value.copy(v.tint).lerp(WHITE, 0.8 * close * beside.dawn)
       // Slope of the land across the footprint, turned into splat space: a small capture leans with the hillside.
       const g = l.fx.slope.value.set(0, 0, 0)
@@ -1137,14 +1180,14 @@ export class Splats {
       } else l.fx.gap.value.w = 0
       const e = l.fx.eye.value
       const land = l.fx.land.value
-      const state = t <= 0 ? 'hidden' : `${l.fx.tint.value.x.toFixed(2)},${l.fx.tint.value.z.toFixed(2)}|${land.x.toFixed(2)},${land.y.toFixed(2)}|${g.x.toFixed(3)},${g.z.toFixed(3)}|${t.toFixed(4)}|${l.fx.flow.value.x.toFixed(2)},${l.fx.flow.value.y.toFixed(3)},${l.fx.flow.value.z.toFixed(2)}|${close.toFixed(2)}|${l.fx.mist.value.toFixed(2)}|${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)}|${look}|${l.fx.crop.value.toFixed(3)}|${l.fx.bulk.value.y.toFixed(3)}|${l.fx.wash.value}|${l.fx.present.value.toFixed(2)}|${l.fx.nearCut.value.toFixed(2)}|${l.fx.move.value}${wide ? `|${l.fx.wide.value.toArray().map((v) => v.toFixed(2))}|${l.fx.grow.value.toFixed(3)}` : `|${l.fx.gap.value.w.toFixed(2)}`}`
+      const state = t <= 0 ? 'hidden' : `${l.fx.tint.value.x.toFixed(2)},${l.fx.tint.value.z.toFixed(2)}|${land.x.toFixed(2)},${land.y.toFixed(2)}|${g.x.toFixed(3)},${g.z.toFixed(3)}|${t.toFixed(4)}|${l.fx.flow.value.x.toFixed(2)},${l.fx.flow.value.y.toFixed(3)},${l.fx.flow.value.z.toFixed(2)}|${close.toFixed(2)}|${l.fx.mist.value.toFixed(2)}|${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)}|${look}|${l.fx.crop.value.toFixed(3)}|${l.fx.bulk.value.y.toFixed(3)}|${l.fx.wash.value}|${l.fx.present.value.toFixed(2)}|${l.fx.nearCut.value.toFixed(2)}|${l.fx.move.value}${wide ? `|${l.fx.wide.value.toArray().map((v) => v.toFixed(2))}|${l.fx.grow.value.toFixed(3)}` : `|${l.fx.gap.value.w.toFixed(2)}`}|${ball ? [...ball.c, ball.r].map((v) => v.toFixed(3)) : ''}|${l.foot.scale}`
       if (l.mesh && state !== l.settled) {
         l.settled = state
         l.mesh.updateVersion()
       }
       if (this.clear && room < PLACE_SLOTS) this.plan(l, room)
       // Houses make room for the ground of the scan itself, and for nothing more.
-      if (!metric) this.grounds.push(wide ? { x: mid.x, z: mid.z, r: 0, on: +(t > 0.1), spots: l.rim && this.plotOf(l, wide), open: l.open } : { x: mid.x, z: mid.z, r: R, on: +(t > 0.1) })
+      if (!metric) this.grounds.push(wide ? { x: mid.x, z: mid.z, r: 0, on: +(t > 0.1), spots: l.rim && this.plotOf(l, wide), open: l.open, room: scene?.setting === 'indoor' } : { x: mid.x, z: mid.z, r: R, on: +(t > 0.1) })
       if (this.clear && room < PLACE_SLOTS) this.clear[room++].set(mid.x - v.ox, mid.z - v.oz, metric ? R * 1.25 : R, smooth(0.05, 0.45, t))
       if (slot < PLACE_SLOTS && !metric) {
         // Two more: this one lends the land its ground by a patch, and only the line of the path has to know of it.
@@ -1152,6 +1195,12 @@ export class Splats {
         U.uPlaceColor.value[slot].copy(l.ground)
         slot++
       }
+    }
+    // The fog of a low view begins behind what is looked at and is full where the scan ends, so that its torn rim lies in the air of the
+    // land. A fog that was chosen for a scan nearby is left as it is, as far as it is the thicker one.
+    if (air && air.much > murk.x) {
+      const k = 1 - murk.x / air.much
+      murk.set(air.much, murk.y + (v.focus!.dist + v.focus!.half - murk.y) * k, murk.z + (air.rim - murk.z) * k)
     }
     if (this.clear) for (; room < PLACE_SLOTS; room++) this.clear[room].w = 0
     for (; slot < PLACE_SLOTS; slot++) U.uPlace.value[slot].w = 0
@@ -1165,8 +1214,8 @@ export class Splats {
 
   /** Gives the towns the ground plan of a metric scan, in the same slot as the room it takes. */
   private plan(l: Live, slot: number) {
-    const m = l.foot.metric ? (l.fx.mask.value.image as { data: Uint8Array; width: number }) : undefined
-    const ready = m?.width === HOLE
+    const plan = l.foot.metric ? l.plan : undefined
+    const ready = !!plan && (l.fx.mask.value.image as { width: number }).width === HOLE
     U.uHole.value[slot] = ready ? (this.info[l.place.splat!.url]!.patch!.cell * HOLE) / 2 : 0
     if (!ready || this.plans[slot] === l.place.id) return
     this.plans[slot] = l.place.id
@@ -1176,7 +1225,7 @@ export class Splats {
       for (let x = 0; x < HOLE; x++, i++) {
         layer[i] = 0
         for (let b = Math.max(0, z - 2); b <= Math.min(HOLE - 1, z + 2); b++)
-          for (let a = Math.max(0, x - 2); a <= Math.min(HOLE - 1, x + 2); a++) layer[i] = Math.max(layer[i], m!.data[(b * HOLE + a) * 4 + 3])
+          for (let a = Math.max(0, x - 2); a <= Math.min(HOLE - 1, x + 2); a++) layer[i] = Math.max(layer[i], plan![(b * HOLE + a) * 4 + 3])
       }
     U.uHoles.value.needsUpdate = true
   }

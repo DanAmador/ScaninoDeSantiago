@@ -5,7 +5,10 @@ import { spun, unspun } from '../../world/shift'
 import type { Entry } from '../api'
 import type { Part } from './history'
 import { type Ctx, circle, metres, round, wind } from './look'
-import { type Me, type Name, type Sphere, type Track, NAMES, fogOf, looks, meOf, points, said, sphereOf, trackOf } from './simple'
+import { USUAL, each } from '../../world/film'
+import type { Glass } from '../../world/track'
+import { grown, held, shrunk } from './glass'
+import { type Me, type Name, type Sphere, type Track, NAMES, airOf, fogOf, looks, meOf, points, said, sphereOf, trackOf } from './simple'
 import type { Tip } from './ready'
 import { onScreen } from './look'
 import { site } from '../frame'
@@ -26,12 +29,16 @@ export const ABOUT: Record<Name, { name: string; line: string }> = {
 // ---- whose it is
 export type State = 'yours' | 'auto' | 'unsure'
 export const STATES: Record<State, string> = { yours: 'Yours', auto: 'Automatic', unsure: 'Not sure' }
-/** own: what was chosen here. base: the place without it. Needs no scan on screen, so the board can ask for all of them. */
-export function stateOf(name: Name, own?: Entry, base?: Entry): { state: State; why: string } {
+/** Below this the computer only guessed (0 to 1, as simple.py says it). */
+export const GUESS = 0.6
+export type Sure = Partial<Record<Name, number>>
+/** own: what was chosen here. base: the place without it. sure: how sure the computer was of each. Needs no scan on screen, so the board can ask for all of them. */
+export function stateOf(name: Name, own?: Entry, base?: Entry, sure?: Sure): { state: State; why: string } {
   if (said(own?.scene, name)) return { state: 'yours', why: 'You set this.' }
   const looked = own?.scene?.checked?.includes(name)
   const auto = (why: string) => ({ state: 'auto' as const, why: looked ? 'Worked out, and you found it right.' : why })
   const doubt = (why: string) => (looked ? auto('') : { state: 'unsure' as const, why })
+  if ((sure?.[name] ?? 1) < GUESS) return doubt('Only a guess.')
   if (name === 'water') return auto('From the pictures.')
   if (name === 'fog') return auto('Worked out.')
   if (name === 'me') {
@@ -40,7 +47,7 @@ export function stateOf(name: Name, own?: Entry, base?: Entry): { state: State; 
   }
   return said(base?.scene, name) ? auto('Worked out from the scan.') : doubt('Only worked out from its size.')
 }
-export const doubts = (own?: Entry, base?: Entry) => NAMES.filter((n) => stateOf(n, own, base).state === 'unsure')
+export const doubts = (own?: Entry, base?: Entry, sure?: Sure) => NAMES.filter((n) => stateOf(n, own, base, sure).state === 'unsure')
 
 // ---- what it is now
 // The parts are kept as the scan was measured. Here they are always where it lies now, turned and as large as Dan made it (scene.shift).
@@ -83,7 +90,7 @@ export function me(c: Ctx, e = c.e): Me | undefined {
   const s = c.e.scene?.shift
   return m && (s?.turn || s?.size) ? { ...m, at: spun(m.at, s.turn, s.size) } : m
 }
-export const fog = (e: Entry) => fogOf(e.scene)
+export const fog = (e: Entry) => fogOf(e.scene) || airOf(e.scene)
 
 // ---- in words
 export const sureOf = (v: number) => (v >= 0.9 ? 'sure' : v >= 0.5 ? 'about here' : 'only a guess')
@@ -92,13 +99,26 @@ export function reads(name: Name, c: Ctx, e = c.e): string {
   if (name === 'path') { const n = track(c, e).via?.length ?? 0; return `In, ${n ? `${n} dot${n > 1 ? 's' : ''} between` : 'straight'}, out` }
   if (name === 'me') { const m = me(c, e); return m ? `${metres(Math.hypot(m.at[0], m.at[2]))} ${wind(m.at[0], m.at[2])} of the middle, ${sureOf(m.sure)}` : 'Not known yet' }
   const f = fog(e)
-  return name === 'fog' ? (f ? `${Math.round(f * 100)}%` : 'None') : ''
+  return name === 'fog' ? (f ? `${Math.round(f * 100)}%${airOf(e.scene) ? ', only in the low view' : ''}` : 'None') : ''
 }
 
 // ---- how it is written down
 function cm(p: Vec3 | THREE.Vector3): Vec3 { return (Array.isArray(p) ? p : p.toArray()).map((v) => round(Math.max(-5000, Math.min(5000, v)))) as Vec3 }
 /** Where it lies now, as it is kept. */
 const back = (c: Ctx, p: Vec3 | THREE.Vector3) => cm(unspun(Array.isArray(p) ? p : p.toArray(), c.e.scene?.shift))
+/** How low and how high its middle may go: one radius from the worked-out one, or as far as it is already. */
+export function heights(c: Ctx): [number, number] {
+  const [{ c: [, mid], r }, { c: [, is] }] = [sphere(c, c.b), sphere(c)]
+  return [Math.min(is, round(mid - r)), Math.max(is, round(mid + r))]
+}
+/** Its middle goes there, but never so far that the scan is out of it: a small pull towards the horizon can mean hundreds of metres. */
+export function putSphere(c: Ctx, [x, y, z]: Vec3): Part {
+  const [low, high] = heights(c)
+  const [a, b] = [sphere(c, c.b), sphere(c)]
+  const [dx, dz] = [x - a.c[0], z - a.c[2]]
+  const k = Math.min(1, Math.max(1.5 * a.r, c.size, Math.hypot(b.c[0] - a.c[0], b.c[2] - a.c[2])) / Math.max(Math.hypot(dx, dz), 1e-6))
+  return setSphere(c, { c: [a.c[0] + dx * k, Math.min(high, Math.max(low, y)), a.c[2] + dz * k] })
+}
 export const setSphere = (c: Ctx, to: Partial<Sphere>): Part => { const s = { ...sphere(c), ...to }; return { scene: { sphere: { c: back(c, s.c), r: round(Math.min(2000, Math.max(c.drone ? 3 : 0.5, s.r)) / (c.e.scene?.shift?.size ?? 1)) } } } }
 /** An old camera path, which plays after the place was pressed, stays beside it. */
 function setPath(c: Ctx, t: Track): Part {
@@ -107,6 +127,8 @@ function setPath(c: Ctx, t: Track): Part {
   const kept: Track = { ...t, in: back(c, t.in), out: back(c, t.out), via: t.via?.map((p) => back(c, p)), ...(look && { look: Array.isArray(look[0]) ? (look as Vec3[]).map((p) => back(c, p)) : back(c, look as Vec3) }) }
   return { scene: { path: { ...(keys && { seconds, loop, keys }), ...kept, via: kept.via ?? [] } } } as Part
 }
+/** A whole new path that looks at one spot (path/whole.ts). */
+export const pathOf = (c: Ctx, pts: Vec3[], at: Vec3) => setPath(c, made(track(c), pts, pts.map(() => at)))
 const same = (l: Vec3[]) => l.every((p) => p.every((v, i) => Math.abs(v - l[0][i]) < 0.02))
 /** The path with these points and spots looked at. */
 const made = (t: Track, pts: Vec3[], at: Vec3[]): Track => ({ ...t, in: cm(pts[0]), via: pts.slice(1, -1).map(cm), out: cm(pts[pts.length - 1]), look: same(at) ? cm(at[0]) : at.map(cm) })
@@ -122,21 +144,33 @@ export const moveLook = (c: Ctx, i: number, p: THREE.Vector3) => { const t = tra
 export const oneLook = (c: Ctx, i: number) => { const t = track(c); return setPath(c, made(t, points(t), points(t).map(() => lookAt(c, i)))) }
 /** What is on screen becomes this dot. The spot all look at stays, if this one looks there anyway. */
 export function pointFrom(c: Ctx, i: number, eye: THREE.Vector3, look: THREE.Vector3): Part {
-  const t = track(c)
+  const was_ = track(c)
+  // A dot with a lens of its own gets the one that the picture was seen with.
+  const t = was_.lens === undefined ? was_ : lensed(was_, i, { lens: Math.round(held()) })
   const l = seen(c, t)
   const was = new THREE.Vector3(...l[Math.min(i, l.length - 1)])
   const keeps = !apart(c) && was.sub(eye).angleTo(look.clone().sub(eye)) < 0.06
   return setPath(c, made(t, points(t).map((q, k) => (k === i ? cm(eye) : q)), l.map((q, k) => (k === i && !keeps ? cm(look) : q))))
 }
+/** The lens or the blur of one dot. The same for all is written as one number, and what is as usual not at all. */
+function lensed(t: Track, i: number, to: Partial<Glass>): Track {
+  const l = (each(t, points(t).length) ?? points(t).map((): Glass => ({ lens: USUAL, blur: 0 }))).map((q, k) => (k === i ? { ...q, ...to } : q))
+  const as = (v: number[], usual: number) => (v.some((q) => q !== v[0]) ? v : v[0] === usual ? undefined : v[0])
+  const { lens: _, blur: _b, fog: _f, ...rest } = t
+  // The fog belongs to the low view: with the usual lens there is none.
+  const [lens, blur, fog] = [as(l.map((q) => q.lens), USUAL), as(l.map((q) => q.blur), 0), as(l.map((q) => (q.lens === USUAL ? 0 : q.fog ?? 0)), 0)]
+  return { ...rest, ...(lens !== undefined && { lens }), ...(blur !== undefined && { blur }), ...(fog !== undefined && { fog }) }
+}
+export const setGlass = (c: Ctx, i: number, to: Partial<Glass>): Part => setPath(c, lensed(track(c), i, to))
 export const MOST = 3
 /** A new dot after the i-th. */
 export function addPoint(c: Ctx, i: number, p: THREE.Vector3): Part {
   const t = track(c)
   const [a, l] = [points(t), seen(c, t)]
   const between = l[i].map((v, k) => (v + l[i + 1][k]) / 2) as Vec3
-  return setPath(c, made(t, [...a.slice(0, i + 1), cm(p), ...a.slice(i + 1)], [...l.slice(0, i + 1), between, ...l.slice(i + 1)]))
+  return setPath(c, made(grown(t, i), [...a.slice(0, i + 1), cm(p), ...a.slice(i + 1)], [...l.slice(0, i + 1), between, ...l.slice(i + 1)]))
 }
-export const dropPoint = (c: Ctx, i: number) => { const t = track(c); return setPath(c, made(t, points(t).filter((_, k) => k !== i), seen(c, t).filter((_, k) => k !== i))) }
+export const dropPoint = (c: Ctx, i: number) => { const t = track(c); return setPath(c, made(shrunk(t, i), points(t).filter((_, k) => k !== i), seen(c, t).filter((_, k) => k !== i))) }
 export function setMe(c: Ctx, at?: THREE.Vector3, sure = me(c)?.sure ?? 1): Part {
   const m = me(c)
   if (!at && !m) return {}

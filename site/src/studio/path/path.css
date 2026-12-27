@@ -1,0 +1,81 @@
+/* ---- "What visitors see": a window of its own in the big picture. --x and --y: 0 at the left and top of the room there is, 1 at its end */
+.peek { position: absolute; left: calc(14px + var(--x) * (100% - 28px)); top: calc(var(--over) + var(--y) * (100% - var(--over) - 14px)); translate: calc(var(--x) * -100%) calc(var(--y) * -100%); z-index: 6; pointer-events: auto; width: clamp(250px, var(--wide) * 100%, 75%); display: grid; gap: 4px; padding: 6px 8px 6px; border-radius: 14px; background: #1b1f30f0; box-shadow: 0 0 0 1px #ffffff2e, 0 4px 22px #0007; user-select: none; -webkit-user-select: none; }
+.studio .peek header { position: static; display: flex; align-items: center; gap: 8px; text-shadow: none; cursor: move; touch-action: none; }
+.peek strong { font-weight: 500; font-size: 15px; line-height: 1.1; padding-left: 4px; white-space: nowrap; }
+.peek header small { flex: 1; color: #c9c4bf; font-size: 14px; white-space: nowrap; }
+.studio .peek .x { min-height: 32px; min-width: 32px; padding: 0; border: 0; background: none; }
+.studio .peek .view { position: relative; display: block; min-height: 0; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: #0f1220; cursor: pointer; justify-self: center; width: 100%; aspect-ratio: 1.6; touch-action: none; }
+.peek canvas { display: block; width: 100%; height: 100%; }
+.peek .view em { position: absolute; inset: 0; display: grid; place-items: center; font-style: normal; font-size: 15px; color: #c9c4bf; }
+.peek.tall { width: clamp(150px, var(--wide) * 55%, 45%); }
+.studio .peek.tall .view { aspect-ratio: 0.46; }
+.peek.tall header small, .peek.tall .row span, .peek.tall kbd { display: none; }
+.peek .ride { flex-wrap: nowrap; gap: 4px; }
+.studio .peek .ride .start, .studio .five .ride .start { min-width: 40px; min-height: 36px; padding: 6px; justify-content: center; }
+.ride .track { position: relative; flex: 1; min-width: 60px; display: block; }
+.ride .track input { width: 100%; min-width: 0; display: block; }
+.ride .track i { position: absolute; top: 1px; width: 2px; height: 7px; background: #e9e5de; pointer-events: none; }
+.peek .ride input { height: 34px; }
+.studio .ride .speed { min-width: 38px; min-height: 36px; padding: 4px; border: 0; background: none; font-size: 15px; font-variant-numeric: tabular-nums; }
+.peek .row { display: flex; gap: 4px; padding-right: 18px; }
+.studio .peek .row button { display: flex; align-items: center; gap: 7px; min-height: 32px; padding: 3px 9px; font-size: 14px; border: 0; background: #ffffff10; }
+.peek .corner { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; cursor: nwse-resize; touch-action: none; background: linear-gradient(135deg, #0000 55%, #c9c4bf 55% 62%, #0000 62% 74%, #c9c4bf 74% 81%, #0000 81%); border-radius: 0 0 14px 0; }
+.studio .peek-open { position: absolute; left: 14px; top: var(--over); z-index: 6; pointer-events: auto; background: #1b1f30f0; display: flex; align-items: center; gap: 8px; }
+.studio .watch-go { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.watch-go .arrow { flex: none; }
+
+/* ---- whole paths */
+.shapes { scroll-margin-top: 58px; display: grid; gap: 10px; border-bottom: 1px solid #ffffff14; padding-bottom: 12px; }
+.shapes .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.studio .shapes .three button { display: grid; justify-items: center; gap: 2px; padding: 8px 2px; font-size: 15px; }
+.studio .shapes .three button[aria-pressed='true'] { border-color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber); }
+.shapes .three svg { width: 26px; height: 26px; }
+.shape-lines { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; }
+.shape-lines .choice { grid-column: 1 / -1; }
+.shape-lines .soft { grid-column: 1 / -1; }
+.shape-line { display: grid; grid-template-columns: 1fr auto; align-content: start; font-size: 16px; white-space: nowrap; }
+.shape-line output { font-variant-numeric: tabular-nums; }
+.shape-line input { grid-column: 1 / -1; width: 100%; min-width: 0; height: 34px; }
+
+/* ---- the way in and out in full size: nothing but what a visitor has, and one bar */
+.watch-pane { position: fixed; inset: 0; z-index: 7; pointer-events: auto; touch-action: none; cursor: ns-resize; }
+.studio .bar.film.watch { position: fixed; z-index: 8; top: max(12px, env(safe-area-inset-top)); bottom: auto; }
+.watch-beside { position: fixed; z-index: 8; top: calc(max(12px, env(safe-area-inset-top)) + 74px); left: 50%; translate: -50%; width: max-content; max-width: min(92vw, 640px); margin: 0; padding: 5px 12px; border-radius: 8px; background: rgb(26 30 48 / 0.82); font-size: 15px; text-align: center; pointer-events: none; }
+.film.watch em { font-style: normal; color: var(--amber); }
+.studio .watch .speed { flex: none; min-width: 48px; font-variant-numeric: tabular-nums; }
+/* Stronger than the one of review.css, which leaves room for the panel. */
+[data-screen='place'][data-bare='true'][data-watch='true'] .ui { right: 0; bottom: 0; }
+[data-watch='true'] .picture { right: 0; left: 0; z-index: 9; }
+[data-watch='true'] .tools, [data-watch='true'] .views, [data-watch='true'] .advice, [data-watch='true'] .compare { display: none; }
+
+/* A narrow window: short words above, so that the row stays one line. */
+@media (min-width: 801px) and (max-width: 1240px) {
+  .studio .tools .only .long { display: none; }
+  .studio .tools .only .short { display: inline; }
+}
+.studio .peek .row .cut { display: none; }
+/* In the card only where the small picture has none of its own. */
+@media (min-width: 801px) { .ride.twice { display: none !important; } }
+@media (max-width: 800px) {
+  /* A strip right below the upper bar: the picture, and beside it what one does with it. */
+  .peek, .peek.tall { left: 6px; right: 6px; top: calc(max(8px, env(safe-area-inset-top)) + 50px); translate: none; width: auto; padding: 5px; gap: 0 6px; grid-template: 'view head' auto 'view ride' auto 'view row' 1fr / minmax(0, 56%) minmax(0, 1fr); }
+  .peek.tall { grid-template-columns: auto minmax(0, 1fr); }
+  .studio .peek header { grid-area: head; cursor: auto; gap: 4px; }
+  .peek strong { white-space: normal; font-size: 14px; flex: 1; }
+  .peek header small { display: none; }
+  .studio .peek .view { grid-area: view; }
+  .studio .peek.tall .view { width: auto; height: 176px; }
+  .peek .ride { grid-area: ride; }
+  .peek .row { grid-area: row; padding: 0; align-self: end; }
+  .studio .peek .row button { min-height: 40px; flex: 1; justify-content: center; padding: 3px; }
+  .peek .row span, .peek .corner { display: none; }
+  .studio .peek .row .cut { display: flex; background: var(--amber); }
+  [data-peek='true'] .studio .tools .only > .go { display: none; }
+  .studio .peek .x { min-width: 40px; min-height: 40px; }
+  .studio .peek .ride .start { min-width: 34px; min-height: 40px; }
+  .ride .speed { min-width: 32px; }
+  .studio .peek-open { left: 8px; top: 62px; min-height: 40px; }
+  .studio .watch .x { min-width: 44px; }
+}
+/* On a short phone the small picture leaves the big one more. */
+@media (max-width: 800px) and (max-height: 690px) { .peek { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); } .studio .peek.tall .view { height: 130px; } .studio .peek .row button { min-height: 32px; } .studio .peek .x { min-height: 32px; } }

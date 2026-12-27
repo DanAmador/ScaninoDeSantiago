@@ -48,12 +48,12 @@ export class Ground {
       }
       const [dx, dz] = [x - l.place.x - l.piece.x, z - l.place.z - l.piece.z]
       if (!l.foot.metric && Math.hypot(dx, dz) < l.piece.edge * (l.wide ? 1 - 0.2 * luck : 0.66) + (r > 1 ? 2.5 : 0)) return false
-      const m = l.fx.mask.value.image as { data?: Uint8Array; width: number }
-      if (!l.foot.metric || !l.raw || !m.data) continue
-      const n = m.width
+      const m = l.plan
+      if (!l.foot.metric || !l.raw || !m) continue
+      const n = (l.fx.mask.value.image as { width: number }).width
       const i = Math.floor((x - l.place.x) / 4 + n / 2)
       const j = Math.floor((z - l.place.z) / 4 + n / 2)
-      if (i >= 0 && j >= 0 && i < n && j < n && m.data[(j * n + i) * 4 + 3] > 30 + 60 * luck) return false
+      if (i >= 0 && j >= 0 && i < n && j < n && m[(j * n + i) * 4 + 3] > 30 + 60 * luck) return false
     }
     return true
   }

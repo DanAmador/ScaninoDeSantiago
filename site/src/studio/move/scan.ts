@@ -2,7 +2,8 @@ import type { SplatMesh } from '@sparkjsdev/spark'
 import * as THREE from 'three'
 import type { PlaceNode } from '../../journey'
 import { U } from '../../world/shared'
-import { points } from '../../world/sight'
+import { outside } from '../../world/ball'
+import { floats, points } from '../../world/sight'
 import { ground, here, live, site } from '../frame'
 import { hides } from '../clean/live'
 import { now } from '../state'
@@ -17,7 +18,7 @@ interface Known {
 let known: Known | undefined
 let worker: Worker | undefined
 let job = 0
-let asked: { mesh: SplatMesh; list: object; n: number; at: number } | undefined
+let asked: { mesh: SplatMesh; list: object; n: number; at: number; /** The ball that cut it, in words. */ cut: string } | undefined
 const V = (p: ArrayLike<number>) => new THREE.Vector3(p[0], p[1], p[2])
 
 /** Once per frame. Another splat, or a streamed one that has grown clearer, is sorted anew; until then the old one counts,
@@ -31,18 +32,27 @@ export function follow(calm: boolean) {
   if (asked?.mesh === mesh && (t - asked.at < 1500 || (!first && !calm))) return
   const p = points(mesh)
   if (!p || p.n < 50) return
-  if (asked?.mesh === mesh && (!p.drawn || Math.abs(p.n / asked.n - 1) < 0.12)) return
-  asked = { mesh, list: p.list, n: p.n, at: t }
+  // What the sphere cuts away neither stops the hand nor carries it.
+  const ball = site.stage!.splats.ball(l)
+  const cut = ball?.w ? ball.toArray().map((v) => v.toFixed(3)).join() : ''
+  if (asked?.mesh === mesh && asked.cut === cut && (!p.drawn || Math.abs(p.n / asked.n - 1) < 0.12)) return
+  asked = { mesh, list: p.list, n: p.n, at: t, cut }
   let packed: Uint32Array
-  if (p.drawn) {
+  let { n } = p
+  if (p.drawn || cut) {
     packed = new Uint32Array(p.n * 4)
+    const f = floats()
+    n = 0
     for (let i = 0; i < p.n; i++) {
-      const k = p.drawn[i] * 4
-      packed[i * 4] = p.list[k]
-      packed[i * 4 + 1] = p.list[k + 1]
-      packed[i * 4 + 2] = p.list[k + 2]
-      packed[i * 4 + 3] = p.list[k + 3]
+      const k = (p.drawn ? p.drawn[i] : i) * 4
+      if (cut && outside(ball!, f[p.list[k + 1] & 65535], f[p.list[k + 1] >>> 16], f[p.list[k + 2] & 65535])) continue
+      packed[n * 4] = p.list[k]
+      packed[n * 4 + 1] = p.list[k + 1]
+      packed[n * 4 + 2] = p.list[k + 2]
+      packed[n * 4 + 3] = p.list[k + 3]
+      n++
     }
+    packed = packed.slice(0, n * 4)
   } else packed = p.list.slice(0, p.n * 4)
   const mine = ++job
   worker ??= new Worker(new URL('./cloud.worker.ts', import.meta.url), { type: 'module' })
@@ -53,7 +63,7 @@ export function follow(calm: boolean) {
     setTimeout(() => { for (let i = 0; i < 6; i++) spot(new THREE.Vector2(i / 10 - 0.3, -0.1)) }, 50)
   }
   const { foot } = l
-  worker.postMessage({ job: mine, packed, n: p.n, enc: p.enc, up: foot.up.toArray(), core: { at: foot.origin.toArray(), radius: foot.unitRadius } }, [packed.buffer])
+  worker.postMessage({ job: mine, packed, n, enc: p.enc, up: foot.up.toArray(), core: { at: foot.origin.toArray(), radius: foot.unitRadius } }, [packed.buffer])
 }
 export const ready = () => !!known && known.mesh === live()?.mesh
 export function forget() {
@@ -70,8 +80,13 @@ function seat() {
 /** Points that visitors do not get to see are not there for the hand either. */
 function rules(p: PlaceNode) {
   const l = live()
-  if (now().raw || !l) return {}
-  const gone = hides(l)
+  if (!l) return {}
+  // The ball at once, while it is dragged; the sorted points follow a little later.
+  const ball = site.stage!.splats.ball(l)
+  const out = ball?.w ? (x: number, y: number, z: number) => outside(ball, x, y, z) : undefined
+  if (now().raw) return out ? { keep: (x: number, y: number, z: number) => !out(x, y, z) } : {}
+  const took = hides(l)
+  const gone = took && out ? (x: number, y: number, z: number) => out(x, y, z) || took(x, y, z) : took ?? out
   const left = gone && { keep: (x: number, y: number, z: number) => !gone(x, y, z) }
   if (!l.foot.metric) return { ...left }
   const mask = l.fx.mask.value.image as { data?: Uint8Array; width: number }
@@ -137,11 +152,12 @@ export function spot(at: THREE.Vector2): THREE.Vector3 | undefined {
     const back = seat().clone().invert()
     const flat = back.clone().setPosition(0, 0, 0)
     const from = o.clone().applyMatrix4(back).toArray() as V3
-    const size = scope().size
+    const { mid, size } = scope()
     t = touch(
       known.cloud,
       (dx, dy) => ({ o: from, d: (dx || dy ? ray(at.x + (dx * 2) / H / cam.aspect, at.y - (dy * 2) / H).d : d.clone()).applyMatrix4(flat).toArray() as V3 }),
-      { near: Math.max(0.2, cam.near), far: size * 14, ...rules(p) },
+      { near: Math.max(0.2, cam.near), // A small thing whose whole surroundings are looked at from far away can still be pressed.
+        far: Math.max(size * 14, 2 * o.distanceTo(mid)), ...rules(p) },
     )
   }
   t ??= onLand(p, o, d)

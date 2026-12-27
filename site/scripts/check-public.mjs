@@ -38,9 +38,9 @@ const KNOWN = new Set([
   ...under('places.scene.shift', ['east', 'south', 'up', 'turn', 'size']), ...under('places.scene.come', ['from', 'whole', 'gone', 'style', 'seconds', 'stop']),
   ...under('places.scene.walk', POSE), ...under('places.scene.walk.portrait', POSE), ...under('places.scene.dan', ['at', 'yaw']), ...under('places.scene.about', ['name', 'text']),
   ...under('places.scene.limits', ['yaw', 'pitch', 'distance']),
-  ...under('places.scene.path', ['seconds', 'loop', 'in', 'via', 'out', 'look', 'metres']), ...under('places.scene.path.keys', ['t', 'eye', 'look', 'fov']),
+  ...under('places.scene.path', ['seconds', 'loop', 'in', 'via', 'out', 'look', 'metres', 'lens', 'blur', 'fog']), ...under('places.scene.path.keys', ['t', 'eye', 'look', 'fov']),
   ...under('places.scene.look', ['exposure', 'warmth', 'saturation', 'contrast', 'haze', 'vignette', 'sight', 'hour']),
-  ...under('places.scene.clean', ['reach', 'haze', 'largest', 'middle', 'soft']),
+  ...under('places.scene.clean', ['reach', 'haze', 'largest', 'middle', 'soft', 'ball']),
   ...under('places.scene.water', ['kind', 'outline', 'holes', 'open', 'level', 'flow', 'colour', 'clearness', 'waves', 'spouts', 'on', 'zones']), ...under('places.scene.water.zones', ['is', 'at', 'much']),
   ...under('places.scene.notes', ['at', 'title', 'text']), ...under('places.scene.notes.view', POSE),
 ])
@@ -48,7 +48,7 @@ const unknown = (v, at = '') =>
   Array.isArray(v) ? v.flatMap((x) => unknown(x, at))
   : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => (KNOWN.has(at + k) ? unknown(x, `${at}${k}.`) : [at + k]))
   : []
-const NOTES = /^(comments|scenes|waiting|picks|splats|rawRequest|overrides|anchors|state|result)[\w-]*\.json/i
+const NOTES = /^(comments|first-opinions|opinions|grades|scenes|waiting|picks|splats|rawRequest|overrides|anchors|state|result)[\w-]*\.json/i
 /** Everything the site is made of. A file that is not in this list was not meant to be here. */
 const FILES = [
   /^(index\.html|404\.html|share\.jpg|\.nojekyll|robots\.txt|CNAME|favicon\.(ico|svg|png))$/, /^assets\/[\w.-]+\.(js|css|woff2?|wasm)$/, /^splats\/[^/]+\.(rad|spz)$/i,

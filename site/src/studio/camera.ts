@@ -5,9 +5,9 @@ import type { Seen } from './arrive'
 import { ground, here, ndc, reach, site } from './frame'
 import { refit, tall } from './geo'
 import { glide, take, visitor } from './move/handover'
-import { body, forget, hands, nudge, remember, stands, wake, whole } from './move/move'
+import { body, forget, hands, nudge, remember, stands, wake } from './move/move'
 import * as photos from './photos'
-import { now, tell } from './state'
+import { first, now, tell } from './state'
 import { arrive } from './world'
 
 // Who holds the camera: the site's own rig (visitor), the hand (free, see move/), or a photo. Free is in metres from the
@@ -73,16 +73,12 @@ export function lookFrom(eye: Vec3, look: Vec3) {
 }
 export { nudge }
 
-/** "Reset view": as a visitor arrives, or from the photo that sees most of the place. */
+/** "Reset view": as a visitor arrives, or as the place was opened. */
 export function home() {
   const p = here()
   if (!p) return
   if (now().camera === 'visitor') return arrive(p)
-  const s = photos.start()
-  if (!s) return whole()
-  remember()
-  body.flyTo(s.eye, s.look)
-  forget()
+  first.home?.()
 }
 
 /** Once per frame, after the rig has placed the visitor's camera. */

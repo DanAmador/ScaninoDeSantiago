@@ -3,13 +3,13 @@ import type { Vec3 } from '../../journey'
 import { ndc, site } from '../frame'
 import * as scan from '../move/scan'
 import { change } from './history'
-import { type Grip, type Ray, type Seg, add, along, flat, nearest, ring, side } from './kinds'
+import { type Grip, type Ray, type Seg, add, along, flat, kind, nearest, ring, side } from './kinds'
 import { type Ctx, V, ctx } from './look'
-import { MOST, addPoint, dropPoint, lookAt, me, moveLook, movePoint, pointsOf, setMe, setSphere, sphere, track } from './parts'
+import { MOST, addPoint, fog, dropPoint, lookAt, me, moveLook, movePoint, pointsOf, putSphere, setFog, setMe, setSphere, sphere, track } from './parts'
 import { ride } from './simple'
 import { is, put } from './store'
 
-// Sphere, path and "Where I was" in the scene. Water has its own in water.ts, fog has none.
+// Sphere, path, "Where I was" and fog in the scene. Water has its own in water.ts.
 
 const UP = new THREE.Vector3(0, 1, 0)
 const beside = () => new THREE.Vector3(Math.sin(side.az + Math.PI / 2), 0, Math.cos(side.az + Math.PI / 2))
@@ -22,6 +22,20 @@ export function slide(at: THREE.Vector3, ray: Ray) {
   return t > 0 && t < 4000 ? ray.o.clone().addScaledVector(ray.d, t) : undefined
 }
 
+/** From no fog to all of it: behind what is looked at, seen from where the path stands, and as wide as half the way there. */
+function rule(c: Ctx) {
+  const t = track(c)
+  const [eye, look] = [ride(t, 0.5, sphere(c).c).eye, V(lookAt(c, pointsOf(c).length >> 1))]
+  const away = look.clone().sub(eye).setY(0)
+  const far = Math.max(1, away.length())
+  if (away.lengthSq() < 1e-4) away.set(0, 0, -1)
+  away.normalize()
+  const m = look.clone().addScaledVector(away, Math.min(far * 0.7, sphere(c).r))
+  m.y = c.high(m.x, m.z) + far * 0.12
+  const n = beside().multiplyScalar(far * 0.22)
+  const [a, b] = [m.clone().sub(n), m.clone().add(n)]
+  return { a, b, at: a.clone().lerp(b, fog(c.e)) }
+}
 /** The line of the way, and which dot each piece of it follows. */
 const N = 96
 function line(c: Ctx, e = c.e) {
@@ -40,21 +54,25 @@ function stretch(c: Ctx, k: number, pts: THREE.Vector3[]) {
   }
   return i
 }
-/** A press on the line makes a dot there. True when it was one. */
-export function pressLine(e: PointerEvent) {
+/** Where on the line a press fell, as a share of the way. Undefined: beside it. */
+export function onLine(e: PointerEvent): number | undefined {
   const c = ctx()
-  if (!c || (track(c).via?.length ?? 0) >= MOST) return false
+  if (!c) return
   const pts = line(c)
   const k = nearest(pts, ndc(e))
-  if (k <= 0 || k >= N) return false
+  if (k < 0) return
   const v = scan.world(pts[k]).project(site.cam!)
   const p = ndc(e)
   const { width, height } = site.gl!.domElement.getBoundingClientRect()
-  if (Math.hypot(((v.x - p.x) * width) / 2, ((v.y - p.y) * height) / 2) > (e.pointerType === 'mouse' ? 16 : 30)) return false
+  return Math.hypot(((v.x - p.x) * width) / 2, ((v.y - p.y) * height) / 2) > (e.pointerType === 'mouse' ? 16 : 30) ? undefined : k / N
+}
+/** A new dot at this share of the way. */
+export function dotAt(c: Ctx, share: number) {
+  const pts = line(c)
+  const k = Math.min(N - 1, Math.max(1, Math.round(share * N)))
   const i = stretch(c, k, pts)
   change(c.id, addPoint(c, i, pts[k]))
-  put({ dot: i + 1, aim: false })
-  return true
+  put({ dot: i + 1, aim: false, at: undefined })
 }
 /** In the middle of the longest stretch, for the button. */
 export function addDot(c: Ctx) {
@@ -84,13 +102,19 @@ add(
       // Where it meets the ground, and once round its waist where that is somewhere else.
       return [...(foot > 0 ? [c.drone ? ring(c, m.x, m.z, Math.sqrt(foot), 128) : level(m, m.y - drop, Math.sqrt(foot))] : []), ...(Math.abs(drop) > s.r * 0.12 ? [turn((a) => [Math.cos(a), 0, Math.sin(a)])] : [])]
     },
+    calm: {
+      lines: (c) => { const s = sphere(c); const m = V(s.c); const drop = m.y - c.high(m.x, m.z); const foot = s.r ** 2 - drop ** 2; return [foot > 0 ? (c.drone ? ring(c, m.x, m.z, Math.sqrt(foot), 128) : level(m, m.y - drop, Math.sqrt(foot))) : level(m, m.y, s.r)] },
+      grips: (c) => kind('sphere')!.grips!(c).filter((g) => g.id !== 'height').map((g) => ({ ...g, word: g.id === 'edge' ? 'Sphere' : undefined })),
+    },
     grips: (c) => {
       const s = sphere(c)
       const m = V(s.c)
-      const n = beside()
+      const n = new THREE.Vector3(Math.sin(side.az + Math.PI / 2 + side.rim), 0, Math.cos(side.az + Math.PI / 2 + side.rim))
       return [
-        { id: 'middle', at: m, icon: 'move', form: 'round', name: 'Move the sphere', word: 'Middle', drag: ({ ray }) => { const p = slide(m, ray); return p && setSphere(c, { c: p.toArray() as Vec3 }) } },
-        { id: 'edge', at: m.clone().addScaledVector(n, s.r), icon: 'across', form: 'square', name: 'Larger or smaller', word: 'Edge', drag: ({ ray }) => { const t = along(ray, m, n); return t === undefined ? undefined : setSphere(c, { r: Math.abs(t) }) } },
+        { id: 'middle', at: m, icon: 'move', form: 'round', name: 'Move the sphere', word: 'Middle', drag: ({ ray }) => { const p = slide(m, ray); return p && putSphere(c, p.toArray() as Vec3) } },
+        // Seen from above, up and down is hardly a way on the picture. The slider stays.
+        ...(side.steep ? [] : [{ id: 'height', at: m.clone().addScaledVector(UP, s.r * 0.5), icon: 'up', form: 'diamond', name: 'Move the sphere up or down', word: 'Up, down', drag: ({ c, e0, ray, from }) => { const was = sphere(c, e0).c; const [a, b] = [along(from, V(was), UP), along(ray, V(was), UP)]; return a === undefined || b === undefined ? undefined : putSphere(c, [was[0], was[1] + b - a, was[2]]) } } satisfies Grip]),
+        { id: 'edge', at: m.clone().addScaledVector(n, s.r), icon: 'across', form: 'square', name: 'Sphere larger or smaller', word: 'Edge', drag: ({ ray }) => { const t = along(ray, m, n); return t === undefined ? undefined : setSphere(c, { r: Math.abs(t) }) } },
       ]
     },
   },
@@ -114,6 +138,11 @@ add(
       const [eye, look] = [V(pointsOf(c)[i]), V(lookAt(c, i))]
       return [...out, { pts: [eye, look] }]
     },
+    calm: {
+      // The line itself is as strong as ever: everything else is about it.
+      lines: (c) => kind('path')!.lines!(c, c.e).slice(0, -1),
+      grips: (c) => kind('path')!.grips!(c).map((g) => ({ ...g, picked: undefined, ...(g.id === 'look' && { word: undefined }) })),
+    },
     faint: (c) => pointsOf(c).map((p, i) => ({ pts: [V(p), V(lookAt(c, i))] })),
     grips: (c) => {
       const pts = pointsOf(c)
@@ -131,7 +160,9 @@ add(
     presses: (c) => {
       const i = dotOf(c)
       const n = pointsOf(c).length
-      return i > 0 && i < n - 1 && !is().aim ? [{ id: 'drop', at: V(pointsOf(c)[i]), icon: 'bin', name: 'Remove this dot', go: () => { change(c.id, dropPoint(c, i)); put({ dot: i - 1 }) } }] : []
+      const { at } = is()
+      const here = at === undefined || n - 2 >= MOST ? [] : [{ id: 'here', at: line(c)[Math.round(at * N)].clone(), icon: 'dot' as const, name: '+ Dot here', go: () => dotAt(c, at) }]
+      return i > 0 && i < n - 1 && !is().aim && !here.length ? [{ id: 'drop', at: V(pointsOf(c)[i]), icon: 'bin', name: 'Remove this dot', go: () => { change(c.id, dropPoint(c, i)); put({ dot: i - 1 }) } }] : here
     },
   },
   {
@@ -146,6 +177,18 @@ add(
       const r = Math.max(c.size * 0.012, 0.25) + (1 - m.sure) * c.size * 0.16
       return [ring(c, p.x, p.z, r, 48), ...(Math.abs(p.y - g) > 0.1 ? [{ pts: [p, p.clone().setY(g)] }] : [])]
     },
+    calm: {
+      lines: (c) => { const m = me(c); return m ? [ring(c, m.at[0], m.at[2], Math.max(c.size * 0.012, 0.25), 32)] : [] },
+      grips: (c) => kind('me')!.grips!(c).map((g) => ({ ...g, word: 'You' })),
+    },
     grips: (c) => { const m = me(c); return m ? [{ id: 'pin', at: V(m.at), icon: 'person', form: 'pin', name: 'Where you were', word: 'I was here', drag: ({ px, ray }) => { const b = scan.spot(px) ?? flat(ray, m.at[1]); return b && b.length() < c.size * 8 ? setMe(c, b) : undefined } }] : [] },
+  },
+  {
+    // It has no place of its own: a small rule on the far side, where it lies, with a knob.
+    key: 'fog',
+    spot: (c) => rule(c).at,
+    lines: (c) => { const { a, b } = rule(c); return [{ pts: [a, b] }] },
+    calm: { lines: (c) => { const { a, b } = rule(c); return [{ pts: [a, b] }] }, grips: (c) => kind('fog')!.grips!(c) },
+    grips: (c) => { const { a, b, at } = rule(c); const f = fog(c.e); return [{ id: 'much', at, icon: 'fog', form: 'round', name: 'More or less fog', word: f ? `Fog ${Math.round(f * 100)}%` : 'No fog', drag: ({ ray, c }) => { const n = b.clone().sub(a); const l = n.length(); const t = along(ray, a, n.normalize()); return t === undefined ? undefined : setFog(Math.min(1, Math.max(0, t / l))) } }] },
   },
 )

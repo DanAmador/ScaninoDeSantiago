@@ -1,7 +1,8 @@
 // Takes one small picture of every scan, as seen on arriving in it, for the page with all days.
 // Usage: node scripts/bake-stills.mjs [--only id ...] [--all] [--seconds 50] [--url http://localhost:5173/]
 // Makes only what is missing or older than its scan, so it can be stopped and started again at any time,
-// and run after new scans were added. Needs Chrome. Starts its own dev server unless given --url.
+// and run after new scans were added. Needs Chrome. Starts its own dev server unless given --url: then it makes the scans that are
+// shown there, which can be more than this folder knows. That site has to be a dev server or built with VITE_TRY=1.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,7 +20,8 @@ const env = path.join(site, '.env.local')
 const extra = fs.existsSync(env) ? /^SPLAT_DIRS=(.*)$/m.exec(fs.readFileSync(env, 'utf8'))?.[1] ?? '' : ''
 const folders = [path.join(site, '../public/splats'), ...extra.trim().split(';').filter(Boolean)]
 
-const journey = JSON.parse(fs.readFileSync(path.join(site, 'public/data/journey.json'), 'utf8'))
+let url = after('--url')[0]
+const journey = url ? await (await fetch(new URL('data/journey.json', url))).json() : JSON.parse(fs.readFileSync(path.join(site, 'public/data/journey.json'), 'utf8'))
 const shown = journey.places.filter((p) => p.display !== 'none')
 const scans = shown.filter((p) => p.assets.some((a) => a.type === 'splat'))
 const LIMIT = Math.min(32000, TOTAL / shown.length)
@@ -31,7 +33,6 @@ console.log(`${todo.length} of ${scans.length} to make`)
 if (!todo.length) process.exit()
 fs.mkdirSync(out, { recursive: true })
 
-let url = after('--url')[0]
 let server
 if (!url) {
   const { createServer } = await import('vite')
@@ -39,7 +40,7 @@ if (!url) {
   await server.listen()
   url = server.resolvedUrls.local[0]
 }
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-gpu', '--ignore-gpu-blocklist'] })
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: [...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []), '--enable-gpu', '--ignore-gpu-blocklist'] })
 // With reduced motion every move is a cut, so nothing has to be waited for but the scan itself.
 const page = await browser.newPage({ viewport: { width: W * 2.4, height: H * 2.4 }, reducedMotion: 'reduce' })
 await page.goto(url)
@@ -49,7 +50,7 @@ await page.waitForFunction(() => window.camino?.terrain.group.parent, null, { ti
 for (const { id } of todo) {
   if (Date.now() > until) break
   try {
-    await page.evaluate((id) => camino.rig.visit(camino.world.byId.get(id)), id)
+    await page.evaluate((id) => camino.rig.visit(camino.rig.world.byId.get(id)), id)
     // The town around a drone scan arrives last.
     if (id.startsWith('drone')) await page.waitForTimeout(9000)
     // Standing complete, and no new blocks arriving for a while.
@@ -63,18 +64,26 @@ for (const { id } of todo) {
       if (w.id !== id || w.n !== n) Object.assign(w, { id, n, t: now })
       return camino.rig.near > 0.98 && now - w.t > 1300
     }, id, { timeout: 25000, polling: 100 })
-    const png = (await page.screenshot({ type: 'png' })).toString('base64')
-    const webp = await page.evaluate(async ({ png, W, H, LIMIT }) => {
-      performance.clearResourceTimings()
-      const img = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob(), { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' })
-      const c = new OffscreenCanvas(W, H)
-      c.getContext('2d').drawImage(img, 0, 0)
-      for (let q = 0.8; ; q -= 0.06) {
-        const b = await c.convertToBlob({ type: 'image/webp', quality: q })
-        if (b.size > LIMIT && q > 0.4) continue
-        return btoa(String.fromCharCode(...new Uint8Array(await b.arrayBuffer())))
-      }
-    }, { png, W, H, LIMIT })
+    // The drawing itself, right after it was drawn: a picture of the page now and then shows it moved down, or not at all.
+    let webp
+    for (let k = 0; !webp; k++) {
+      if (k === 8) throw new Error('nothing was drawn')
+      if (k) await page.waitForTimeout(400)
+      webp = await page.evaluate(async ({ W, H, LIMIT }) => {
+        performance.clearResourceTimings()
+        const from = document.querySelector('canvas')
+        const img = await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(createImageBitmap(from, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' })))))
+        const c = new OffscreenCanvas(W, H), g = c.getContext('2d')
+        g.drawImage(img, 0, 0)
+        const d = g.getImageData(0, 0, W, H).data
+        if (!d.some((v, i) => i > 3 && v !== d[i % 4])) return
+        for (let q = 0.8; ; q -= 0.06) {
+          const b = await c.convertToBlob({ type: 'image/webp', quality: q })
+          if (b.size > LIMIT && q > 0.4) continue
+          return btoa(String.fromCharCode(...new Uint8Array(await b.arrayBuffer())))
+        }
+      }, { W, H, LIMIT })
+    }
     fs.writeFileSync(file(id), Buffer.from(webp, 'base64'))
     console.log(id, fs.statSync(file(id)).size)
   } catch (e) {

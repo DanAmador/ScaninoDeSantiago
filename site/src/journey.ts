@@ -303,6 +303,8 @@ export interface Spot {
   place?: PlaceNode
   /** Route metres. */
   s?: number
+  /** The start of this day is meant, not an exact metre: the rig knows where that is. */
+  day?: number
 }
 /** What an address points at: the id of a place or of a stage. `s` is the exact metre, if it is known. */
 export function locate(world: World, hash: string, s?: number): Spot | undefined {
@@ -316,7 +318,8 @@ export function locate(world: World, hash: string, s?: number): Spot | undefined
   if (place) return { place }
   const stage = world.route.stages.findIndex((q) => q.id === id)
   // One metre in, or rounding could end in the day before.
-  if (stage >= 0) return { s: s !== undefined && world.route.at(s).stage === stage ? s : world.route.stageStart(stage) + 1 }
+  if (stage < 0) return
+  return s !== undefined && world.route.at(s).stage === stage ? { s } : { s: world.route.stageStart(stage) + 1, day: stage }
 }
 
 export async function loadWorld(): Promise<World> {

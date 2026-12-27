@@ -42,7 +42,8 @@ void main() {
   float pull = min(0.985, 1.0 - min(0.08, 0.35 / max(depth, 1.0)));
   v.xyz *= pull;
   cv = projectionMatrix * v;
-  float px = uPx * clamp(uDist / max(depth, 1.0), 0.45, 1.7);
+  // On the way the path that lies ahead is the broad one. Over the whole route it is the part that was walked.
+  float px = uPx * clamp(uDist / max(depth, 1.0), 0.45, 1.7) * mix(1.0, mix(1.15, 0.6, smoothstep(-0.02, 0.02, (uProgress - aS) / uDist)), 1.0 - smoothstep(9000.0, 20000.0, uDist));
   // Near by it has the width of a real path and lies flat on the land.
   vReal = smoothstep(4.0, 14.0, projectionMatrix[1][1] * uView.y / max(depth, 1.0)) * (1.0 - smoothstep(300.0, 900.0, uDist));
   vDeep = depth;
@@ -95,18 +96,27 @@ void main() {
   float core = exp(-vU * vU * 42.0), glow = exp(-vU * vU * 4.5) - 0.011;
   float walked = 1.0 - smoothstep(-60.0, 60.0, vS - uProgress);
   float head = exp(-abs(vS - uProgress) / (uDist * 0.06));
+  // From high above it shows how far one has come. On the way it leads: what is ahead glows, brightest where one goes next, and lights
+  // run along it; what lies behind is only a trace.
+  float way = 1.0 - smoothstep(9000.0, 20000.0, uDist);
+  float to = (vS - uProgress) / uDist;
+  float next = way * (1.0 - walked) * exp(-max(to, 0.0) / 1.6);
+  float run = next * exp(-pow((fract(vS / 420.0 - uTime * ${REDUCED_MOTION ? '0.0' : '0.22'}) - 0.5) * 5.5, 2.0)) * smoothstep(0.0, 0.12, to);
+  float lit = mix(walked, 0.12 + 0.88 * max(next, 0.35 * (1.0 - walked)), way);
   vec3 warm = vec3(1.0, 0.62, 0.28);
-  vec3 c = mix(vec3(0.90, 0.56, 0.40) * 0.60, warm, walked) * (core * 0.72 + glow * 0.24);
-  c += vec3(1.0, 0.85, 0.62) * core * (0.12 * walked + 0.5 * head) + warm * glow * head * 0.3;
-  float show = (1.0 - vFog * 0.75) * uGhost * vNear * (1.0 - uRoom);
+  vec3 c = mix(vec3(0.90, 0.56, 0.40) * mix(0.60, 0.38, way), warm, lit) * (core * 0.72 + glow * 0.24);
+  c += vec3(1.0, 0.85, 0.62) * core * (0.12 * lit + 0.5 * head + 0.55 * run) + warm * glow * (head * 0.3 + run * 0.35);
+  // The faint pass is stronger where one goes next: there it is mostly trees and houses that stand before the path.
+  float show = (1.0 - vFog * 0.75) * (uGhost < 0.5 ? mix(uGhost, 0.42, next) : uGhost) * vNear * (1.0 - uRoom);
   // The line runs on under a scan, whose own ground then carries it. The faint pass that shows through hills would show
   // through the scan as well.
   if (uGhost < 0.5) for (int k = 0; k < SLOTS; k++) show *= 1.0 - (uPlace[k].w > 1.5 ? uPlace[k].w - 2.0 : uPlace[k].w) * (1.0 - smoothstep(0.7, 1.3, length(vXZ - uPlace[k].xy) / uPlace[k].z));
   // Light adds itself to a dark land. By day it becomes a painted line with a soft bright edge.
   float line = exp(-vU * vU * 26.0), edge = exp(-vU * vU * 7.0) - 0.001;
-  vec3 paint = mix(vec3(0.97, 0.86, 0.70), mix(vec3(0.90, 0.47, 0.22), vec3(0.83, 0.27, 0.09), walked), line);
-  paint = mix(paint, vec3(1.0, 0.93, 0.78), head * line * 0.8);
-  float cover = max(line, edge * 0.62) * uDay;
+  vec3 paint = mix(vec3(0.97, 0.86, 0.70), mix(vec3(0.90, 0.47, 0.22), vec3(0.83, 0.27, 0.09), mix(walked, next, way)), line);
+  paint = mix(paint, vec3(0.62, 0.42, 0.32), way * walked);
+  paint = mix(paint, vec3(1.0, 0.93, 0.78), max(head * 0.8, run * 0.9) * line);
+  float cover = max(line, edge * mix(0.62, 0.62 + 0.25 * next - 0.42 * walked, way)) * uDay;
   gl_FragColor = vec4(mix(c, paint * cover, uDay) * show, cover * show);
   // What shows through hills from far off would only be in the way on foot.
   if (vReal > 0.0) gl_FragColor = mix(gl_FragColor, uGhost < 0.5 ? vec4(0.0) : trodden(), vReal);

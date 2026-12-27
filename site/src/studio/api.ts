@@ -1,5 +1,6 @@
 import type { Place, SplatInfo, Vec3 } from '../journey'
 import type { Setup } from '../world/setup'
+import type { Name } from './handles/simple'
 
 /** What the laptop answers (pipeline/progress.py). The page lives at /camino/, everything here one level up. */
 export const API = '../'
@@ -22,7 +23,7 @@ export interface Row {
   view: NonNullable<Place['view']>
   verdict: Verdict
   /** at: seconds */
-  judged?: { way: string; at: number; when: string } | null
+  judged?: Judged | null
   group: Exclude<Group, 'later' | 'phone'>
   /** Judged before the version that is recommended now. */
   stale: boolean
@@ -35,9 +36,15 @@ export interface Row {
   phone?: boolean
   /** The site was built without it, because it was left out. */
   off?: boolean
+  /** Its pictures are on the laptop, so it can be trained again. Missing until the laptop says so. */
+  again?: boolean
 }
+/** What "Redo" means: keep the splat and tidy it, or train it anew. */
+export type How = 'clean' | 'train'
+/** at: seconds. how: only with "redo"; decisions from before that was asked have none. reasons: why, in the words of the comments. */
+export interface Judged { way: string; at: number; when: string; how?: How; reasons?: Reason[] }
 /** GET /phones: one for each phone scan. `at`: when its file was made, in seconds. */
-export type Scan = Pick<Row, 'id' | 'name' | 'verdict' | 'judged' | 'group' | 'stale' | 'comments' | 'off'> & { at: number }
+export type Scan = Pick<Row, 'id' | 'name' | 'verdict' | 'judged' | 'group' | 'stale' | 'comments' | 'off' | 'again'> & { at: number }
 /** What can be wrong at a spot. The laptop knows the same list (REASONS in pipeline/progress.py). */
 export type Reason = 'floaters' | 'blurry' | 'wrong-size' | 'wrong-place' | 'holes' | 'wrong-colour' | 'cut-off' | 'surroundings' | 'trained-wrong'
 export interface Way {
@@ -68,7 +75,9 @@ export interface Comment {
   text: string
   reasons?: Reason[]
   /** In the frame of Row.transform, not in that of the site. */
-  view: { from: Vec3; to: Vec3 }
+  view?: { from: Vec3; to: Vec3 }
+  /** About one of the five parts, or without that and without a view about the whole scan. */
+  part?: Name
   when: string
   /** In the splat's own axes. */
   spot?: Vec3
@@ -80,11 +89,15 @@ export interface Comment {
 }
 /** POST /comment. Answers "saved", or 400 or 500 and a sentence that says why not. */
 export type Note = { id: string; way: string } & (
-  | { verdict: Verdict }
+  /** ago: made so many seconds before it is sent. back: "Undo" puts an older decision back, made at that time. */
+  | { verdict: Verdict; how?: How; reasons?: Reason[]; ago?: number; back?: number }
   | { solve: number; on: boolean }
   | { remove: number }
-  | { text: string; reasons?: Reason[]; view: Comment['view']; spot?: Vec3; photo?: Comment['photo']; key?: string }
+  | { text: string; reasons?: Reason[]; view?: Comment['view']; part?: Name; spot?: Vec3; photo?: Comment['photo']; key?: string }
 )
+
+/** GET /opinions: what Claude thought of each splat at first sight. */
+export type Opinions = Record<string, { grade: string; reason: string }>
 
 /** One place of GET /state. */
 export interface Later {

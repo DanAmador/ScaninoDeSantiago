@@ -4,6 +4,7 @@
     $PY pipeline/simple.py                     every scan that is new or changed (a new splat, another seat, another size)
     $PY pipeline/simple.py 0084 luma-vakner    these, again
     $PY pipeline/simple.py --all               all of them, again (20 to 30 minutes beside a training)
+    $PY pipeline/simple.py --ways --all        only the ways past them; middle, size, me, fog and water stay as they are in simple.json
     $PY pipeline/simple.py --watch             beside the training: takes every place night/ready has finished; ends when all is trained
     $PY pipeline/simple.py --sheets            only the sheets of pictures and overview.json again
 
@@ -13,7 +14,7 @@ pipeline/simple.json (parts.py lays it under what the owner saved) and _work/sim
 Needs walk_land.py and walk_view.py of _work/night/ready, which are not in git: it runs only on the computer with the footage.
 Points are metres east, up and south of the place, with the scan seated as `seat` says; parts.py moves them along with any new seat.
 """
-import argparse, gzip, hashlib, json, math, os, re, subprocess, sys, time, traceback
+import argparse, gzip, hashlib, json, math, os, re, subprocess, sys, time, traceback, types
 for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"): os.environ.setdefault(k, "1")
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
@@ -26,11 +27,12 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 import walk_land as L
 import walk_view as W
+import orbit as O
+import parts as P
 from walk_land import clamp, load, toward, turn, wrap
 
-VERSION = 4
+VERSION = 5
 LOW = 0x4000 | 0x08000000                    # below normal, no window
-STRAIGHT = .8                                # the way past a scan: 1 a straight line, 0 a circle round it
 r2 = lambda v, n=2: [round(float(a), n) for a in v] if np.ndim(v) else round(float(v), n)
 phones_of = lambda: next(f for f in (os.path.join(ROOT, "pipeline", "stands.json"), os.path.join(WORK, "bubble", "pipeline", "stands.json"), os.path.join(ROOT, "pipeline", "stands.json")) if any("wide" in v for v in load(f).values()) or f == os.path.join(ROOT, "pipeline", "stands.json") and not os.path.exists(os.path.join(WORK, "bubble", "pipeline", "stands.json")))
 
@@ -46,12 +48,6 @@ def curve(points, n=33):
         m = lambda x, y, s, e: x * (e - u) / (e - s) + y * (u - s) / (e - s)
         ab, bc, cd = m(a, b, ta, tb), m(b, c, tb, tc), m(c, d, tc, td); out.append(m(m(ab, bc, ta, tc), m(bc, cd, tb, td), tb, tc))
     return np.array(out)
-
-
-def arc(look, az, span, pitch, dist, rise=.05):
-    """Five points past `look`, between a straight line and a circle: nearest in the middle, further off and a little higher at both ends.
-    span: with its sign, radians."""
-    return np.array([look + toward(az + f * span, pitch + rise * abs(2 * f) ** 2) * dist * (1 + STRAIGHT * (1 / math.cos(f * span) - 1)) for f in (-.5, -.25, 0, .25, .5)])
 
 
 def way_fits(p, route, x, z, s, off):
@@ -86,7 +82,7 @@ class Phone:
         c2w = np.array(load(poses(p))["c2w"], float); self.eye = self.k * c2w[:, :3, 3] @ self.M.T + self.off; self.to = c2w[:, :3, 2] @ self.M.T
         hand = p.get("scene", {}).get("shift") or {}; self.x, self.z = np.add(L.xz(*p["position"][:2]), (hand.get("east", 0), hand.get("south", 0)))
         self.s = route.nearest(self.x, self.z, p.get("stage")); self.route = Lying(route, self.x, self.z, hand["turn"]) if hand.get("turn") else route
-        self.fine = clamp(p["stand"]["edge"] / 10, .02, CELL_); self.full = self.solids(); self.seen_ = self.drawn(f, ok)
+        self.fine = clamp(p["stand"]["edge"] / 10, .02, CELL_); self.full = self.solids(); self.seen_ = self.drawn(f, q, solid, np.isfinite(q).all(1) & (solid > .02) & (np.hypot(q[:, 0], q[:, 2]) < 90) & (abs(q[:, 1]) < 60))
         self.houses_()
 
     def solids(self):
@@ -95,14 +91,15 @@ class Phone:
         k = (self.solid > .5) & (self.size < max(3 * c, .25)); i = ((self.q[k] - self.low) / c).astype(int); i = i[((i >= 0) & (i < n)).all(1)]
         g = np.zeros((n, n, n), np.uint8); u, m = np.unique(i, axis=0, return_counts=True); g[tuple(u[m >= 3].T)] = 1; return g
 
-    def drawn(self, f, ok):
-        """What the site draws on the walk: the circle of the subject, or the wider one of stand.wide.r. Where, how solid, how large."""
+    def drawn(self, f, q, solid, ok):
+        """What the site draws on the walk: the circle of the subject, or the wider one of stand.wide.r. Where, how solid, how large.
+        Faint points count too: one large one right before the eye darkens everything."""
         with gzip.open(f) as g: b = np.frombuffer(g.read(), np.uint8)
         n = int.from_bytes(b[8:12].tobytes(), "little"); o = 16 + 13 * n; axes = np.sort(np.exp(b[o:o + 3 * n].reshape(n, 3) / 16. - 10) * self.k, 1)[ok]
-        st, wide = self.p["stand"], self.p["stand"].get("wide") or {}; c = st["focus"]; d = self.q - (c[0], 0, c[2]); far, az = np.hypot(d[:, 0], d[:, 2]), np.arctan2(d[:, 0], d[:, 2]) % (2 * math.pi)
+        st, wide = self.p["stand"], self.p["stand"].get("wide") or {}; c = st["focus"]; q, solid = q[ok], solid[ok]; d = q - (c[0], 0, c[2]); far, az = np.hypot(d[:, 0], d[:, 2]), np.arctan2(d[:, 0], d[:, 2]) % (2 * math.pi)
         r = wide.get("r", 0); r = np.interp(az, np.linspace(0, 2 * math.pi, len(r) + 1), [*r, r[0]]) if isinstance(r, list) else r
-        k = (far < np.maximum(r, st["edge"])) & (self.q[:, 1] < (wide.get("top") or st.get("top") or max(12, 1.5 * st["tall"])))
-        return self.q[k], self.solid[k], np.sqrt(axes[k, 1] * axes[k, 2])
+        k = (far < np.maximum(r, st["edge"])) & (q[:, 1] < (wide.get("top") or st.get("top") or max(12, 1.5 * st["tall"])))
+        return q[k], solid[k], np.sqrt(axes[k, 1] * axes[k, 2])
 
     def solid_at(self, q, grow=0):
         i = np.floor((np.asarray(q) - self.low) / self.fine).astype(int); n = self.full.shape[0]; out = np.zeros(i.shape[:-1], bool)
@@ -143,16 +140,31 @@ def raws():
     return out
 
 
-# Ways that were chosen by looking, where the numbers do not see what is wrong: the points, and what is looked at.
-BY_EYE = {
-    "luma-padron-church": ([(-4.6, 1.35, -.9), (-5.3, 1.36, -1.6), (-6, 1.38, -2.3), (-6.7, 1.4, -3), (-7.3, 1.4, -3.6)], (-15.5, 5.2, -11.9)),   # slowly towards the altar; beside it everything is blurred
-    "luma-alley-way": ([(-7.2, 1.6, -9.6), (-6.2, 2, -8.6), (-5.2, 2.5, -7.6), (-4.2, 3, -6.7), (-3.2, 3.5, -5.8)], [(-1, 4.6, -3.4), (-.4, 5.1, -2.7), (.3, 5.6, -2), (1, 6.1, -1.3), (1.6, 6.6, -.6)]),   # up the steps, in the middle between the walls
-    "luma-abandoned-house": ([(2.4, 2.3, 8), (2, 2.2, 7.3), (1.6, 2.1, 6.6), (1.1, 2, 6), (.7, 1.9, 5.4)], (-.4, 2.2, -2.2)),   # from the garden: closer one sees only a wall
-    "luma-caga-tio": ([(.55, 1.68, .43), (.35, 1.65, .36), (.15, 1.6, .3), (-.03, 1.55, .3), (-.2, 1.5, .3)], (.45, 1.5, -.95)),   # in front of its cage, not through the hedge
-    "luma-gallego-boats": ([(-.9, 1.6, .9), (-.7, 1.6, .45), (-.4, 1.6, 0), (0, 1.55, -.37), (.5, 1.5, -.7)], (2.6, .9, .5)),   # round the bow that the phone saw best
-    "luma-wooden-statues": ([(.7, 1.9, 1.75), (.35, 1.9, 1.7), (0, 1.9, 1.6), (-.35, 1.9, 1.45), (-.65, 1.9, 1.25)], (.3, .8, -1.4)),   # over the grass
-    "luma-villa-cha": ([(-2, 2.2, 2.5), (-2.7, 2.2, 1.9), (-2.8, 2.2, 1.3), (-2.3, 2.2, .5), (-1.1, 2.2, -.5)], (.8, 1.25, .4)),   # where the phone was: the boat, the figures and the wall of pictures
-    "luma-a-vaca": ([(-1.6, 2.6, -11.39), (-4.12, 2.6, -10.74), (-6.43, 2.6, -9.53), (-8.41, 2.6, -7.84), (-9.96, 2.6, -5.75)], (0, 2.1, 0)),   # the sides that were filmed, from the cow's head round
+# Ways that were chosen by looking, where the numbers do not see what is wrong: {id: {path, seat it was read in, why, sure, middle?}}.
+# A lens, blur or fog of its own stays with it, and film.py leaves it as it is. They only say how it goes. What Dan saves in the studio still wins over them.
+BY_EYE = load(os.path.join(HERE, "by_eye.json")).get("places", {})
+def by_eye(id, seat):
+    """(points, what is looked at from each, the middle if that was wrong too), on the scan as it stands now."""
+    h = BY_EYE[id]; q = P.seated({"path": h["path"], **({"sphere": {"c": h["middle"], "r": 1}} if "middle" in h else {})}, h["seat"], seat); p = q["path"]
+    return np.array([p["in"], *p["via"], p["out"]], float), np.broadcast_to(np.array(p["look"], float), (2 + len(p["via"]), 3)).copy(), q.get("sphere", {}).get("c")
+
+
+def told_by_eye(id, way, to):
+    """What the board shows of such a way."""
+    h = BY_EYE[id]; e, l = O.curve(way, to, 49); far = float(np.median(np.linalg.norm(e - l, axis=1))); one = bool(np.ptp(to, axis=0).max() < .1 * far); deg = O.degrees(way, to) if one else 0
+    size = f"{far:.0f} m" if far >= 2 else f"{far * 100:.0f} cm"; return {"kind": "along" if deg < 30 else "round" if deg >= 180 else "part", "degrees": round(deg), "sure": h.get("sure", .85), "why": (f"Goes {deg:.0f} degrees round it, from about {size}. " if deg >= 30 else "") + h["why"]}
+
+
+# Sides that look fine in numbers and bad in the pictures, (from, to) in degrees from south over east, and how much nearer it should go.
+NEVER = {
+    "drone-0015": ([(-160, 20)], 1),                 # the sea turned into clouds of colour
+    "luma-as-eiras-pilgrim-statue": ([(15, 165)], 1),   # a dark wall
+    "luma-fisherman-caminha": ([(-45, 45)], 1),      # parked cars
+    "luma-memorial": ([], .62),                      # leaves hang in front of it further out
+    "luma-memory-grave": ([(-90, 45)], 1),           # bushes
+    "luma-wooden-statues": ([(-130, -60)], 1),       # bushes
+    "luma-fisterra-way-sunrise": ([(30, 110)], 1),   # bushes hide the benches
+    "luma-gallego-boats": ([(-140, -70)], 1),        # the other boat
 }
 RAW = {}
 def poses(p):
@@ -205,22 +217,26 @@ ROWS, COLS = 18, 32
 def picture_of(v, eye, look, far):
     """A rough picture as the site would show it: the shares of it that things standing in front take up, that are a blur, that show the
     scan at all, and how much of the subject itself is hidden. The middle counts most, because an upright phone shows only that. far: how far away the subject is."""
-    q, solid, size = v.seen_; go = look - eye; go = go / np.linalg.norm(go); right = np.cross(go, (0, 1, 0)); right /= np.linalg.norm(right); up = np.cross(right, go); d = q - eye; z = d @ go; k = z > .06 * far
+    q, solid, size = v.seen_; go = look - eye; go = go / np.linalg.norm(go); right = np.cross(go, (0, 1, 0)); right /= np.linalg.norm(right); up = np.cross(right, go); d = q - eye; z = d @ go; k = z > .02 * far
     half = math.tan(math.radians(L.lens(L.DESK)) / 2); z, solid, size = z[k], solid[k], size[k]; x, y = d[k] @ right / z / half, d[k] @ up / z / half; s = 1.2 * size / z / half   # half the height of the picture is 1
     k = (abs(x) < L.DESK + 2 * s) & (abs(y) < 1 + 2 * s); x, y, z, s, solid = x[k], y[k], z[k], s[k], solid[k]; cell = 2 / ROWS
-    depth = np.clip((np.log(z / (.06 * far)) * 5).astype(int), 0, 23); total, blur = np.zeros((2, 24 * ROWS * COLS)); big = s > .05
+    depth = np.clip((np.log(z / (.06 * far)) * 5).astype(int), 0, 23); total, blur = np.zeros((2, 24 * ROWS * COLS)); big, vast = s > .05, s > .6; X, Y = np.meshgrid((np.arange(COLS) + .5) * cell - L.DESK, 1 - (np.arange(ROWS) + .5) * cell); big &= ~vast
     def lay(x, y, s, solid, depth, steps):
         u = np.linspace(-1.5, 1.5, steps) if steps > 1 else np.zeros(1); du, dv = np.meshgrid(u, u); w = np.exp(-(du ** 2 + dv ** 2)).ravel(); w = w / w.sum() * math.pi / cell ** 2
         i = ((x[:, None] + s[:, None] * du.ravel() + L.DESK) / (2 * L.DESK) * COLS).astype(int); j = ((1 - y[:, None] - s[:, None] * dv.ravel()) / cell).astype(int); ok = (i >= 0) & (i < COLS) & (j >= 0) & (j < ROWS)
         a = np.minimum((solid * s ** 2)[:, None] * w, 2); return np.bincount((depth[:, None] * ROWS * COLS + j * COLS + i)[ok], a[ok], 24 * ROWS * COLS)
-    total += lay(x[~big], y[~big], s[~big], solid[~big], depth[~big], 1)
+    small = ~big & ~vast; total += lay(x[small], y[small], s[small], solid[small], depth[small], 1)
+    def over(k): return np.minimum(-np.log(1 - np.minimum(solid[k], .97)), 4)[:, None] * np.exp(-((X.ravel() - x[k][:, None]) ** 2 + (Y.ravel() - y[k][:, None]) ** 2) / (2 * (s[k][:, None] / 1.2) ** 2))   # larger than the cells: laid over all of them
+    if vast.any():
+        for n, row in zip(depth[vast], over(vast)): total[n * ROWS * COLS:(n + 1) * ROWS * COLS] += row; blur[n * ROWS * COLS:(n + 1) * ROWS * COLS] += row
     if big.any(): b = lay(x[big], y[big], s[big], solid[big], depth[big], 9); total += b; blur += b
     total, blur = total.reshape(24, -1), blur.reshape(24, -1); a = 1 - np.exp(-total); left = np.vstack([np.ones(a.shape[1]), np.cumprod(1 - a, 0)[:-1]]); seen = a * left
     near = .06 * far * np.exp((np.arange(24) + 1) / 5) < .55 * far; at = np.tile(1 - .7 * abs((np.arange(COLS) + .5) / COLS * 2 - 1), ROWS); at /= at.sum(); low = np.repeat(np.arange(ROWS) < .7 * ROWS, COLS)   # the ground at one's feet is no hindrance
     st = v.p["stand"]; w, h = .5 * st["across"] / far / half, .5 * st["tall"] / far / half; before = z < far - min(.6 * st["across"], .5 * far); veil = np.zeros(ROWS * COLS)
-    for k, n in ((before & ~big, 1), (before & big, 9)):
+    if (before & vast).any(): veil += over(before & vast).sum(0)
+    for k, n in ((before & ~big & ~vast, 1), (before & big, 9)):
         if k.any(): veil += lay(x[k], y[k], s[k], solid[k], np.zeros(k.sum(), int), n)[:ROWS * COLS]
-    X, Y = np.meshgrid((np.arange(COLS) + .5) * cell - L.DESK, 1 - (np.arange(ROWS) + .5) * cell); box = ((abs(X) < max(w, .6 * cell)) & (abs(Y) < max(h, .6 * cell))).ravel(); hidden = float((1 - np.exp(-veil))[box].mean())
+    box = ((abs(X) < max(w, .6 * cell)) & (abs(Y) < max(h, .6 * cell))).ravel(); hidden = float((1 - np.exp(-veil))[box].mean())
     return float((seen[near].sum(0) * low) @ at), float((seen * blur / np.maximum(total, 1e-9)).sum(0) @ at), float(seen.sum(0) @ at), hidden
 
 
@@ -247,36 +263,13 @@ def worse(m):
     return 2 * m["hidden"] + 2 * m["front"] + 1.5 * m["blur"] - 1.2 * m["filled"]
 
 
-def around(v, sphere):
-    """The way for a scan in the open: round the thing, on the side it was filmed from and that was chosen for the walk."""
-    st = v.p["stand"]; look, edge = sphere, st["edge"]; seen, _, _ = phone_seen(v, look); limits = v.p.get("scene", {}).get("limits", {}).get("yaw"); best = None; rows = []
-    base, small = st.get("azimuth", 0), edge < 1; top = v.p.get("scene", {}).get("limits", {}).get("pitch", [0, 1.35])[1]
-    if limits and limits[1] < math.pi: half = limits[1]; mid = limits[0]
-    else: half = math.pi; mid = base
-    cache = {}
-    def eye_ok(q):
-        key = tuple(np.round(q, 2))
-        if key not in cache:
-            cache[key] = (free(v, q, look, edge), float(q[1] - v.at(v.wide_roofs, q)), bool(v.solid_at(q, 1)), min((abs(turn(a, math.atan2(q[0] - look[0], q[2] - look[2]))) for a in seen), default=math.pi))
-        return cache[key]
-    for span in np.radians((36, 50, 65, 80, 100)):
-        if span > 2 * half + .05: continue
-        for off in np.radians(np.arange(-60, 61, 12)):
-            az = base + off
-            if half < math.pi and abs(turn(mid, az)) + span / 2 > half + .05: continue
-            for pitch in (.16, .24, .34, .46):
-                if pitch > top + .05: continue
-                near = max(L.distance(st["across"], st["tall"], edge, pitch, 0, L.DESK), .8 * st.get("distance", 0))
-                for k in (1, 1.2):
-                    for side in (1, -1):
-                        p = arc(look, az, side * span, pitch, near * k); c = curve(p, 9); got = [eye_ok(q) for q in c]
-                        clear = min(g[1] for g in got); inside = np.mean([g[2] for g in got]); view = np.mean([g[0] for g in got]); beside = np.degrees([g[3] for g in got])
-                        room = .1 if small else .5
-                        score = 1.4 * view + .5 * min(g[0] for g in got) - 3 * inside - 4 * max(0, room - clear) / (room + 1) - np.mean(np.clip(beside - 15, 0, 60)) / 45 \
-                            + .3 * way_fits(p, v.route, v.x, v.z, v.s, 0) - .35 * abs(off) - .25 * abs(math.degrees(span) - 65) / 65 - .5 * abs(pitch - st.get("pitch", .24)) - .25 * (k - 1)
-                        rows.append((score, p, {"seen": view, "worst": min(g[0] for g in got), "clear": clear, "touches": inside, "beside": float(beside.max()), "walks": way_fits(p, v.route, v.x, v.z, v.s, 0), "span": math.degrees(span), "pitch": pitch}))
-    if not rows: raise ValueError("no way round it was found")
-    return judged(v, rows, sphere)
+def around(v, sphere, room=False):
+    """The way round a scan, as far as it was filmed (orbit.py). Where there is none: why."""
+    ring, got = O.phone(v, sphere, sys.modules[__name__], room, (v.p.get("scene", {}).get("limits") or {}).get("yaw"), *NEVER.get(v.p["id"], ()))
+    if not got: return O.why_not(ring)
+    way, more = got[0], O.told(ring, *got, room=room); e = O.curve(way, ring.look, 25)[0]; m = [ring.memo[k] for q in e if (k := tuple(np.round(q / ring.size * 40).astype(int))) in ring.memo]; free_ = [q["free"] for q in m]
+    return got[1][0], way, {"told": more, "aim": ring.aim_, "seen": float(np.mean(free_)), "worst": float(min(free_)), "clear": float(min(q["clear"] for q in m)), "touches": float(np.mean(v.solid_at(e, 0))), "beside": float(max(q["beside"] for q in m)), "walks": way_fits(way, v.route, v.x, v.z, v.s, 0),
+        "span": got[1][3], "pitch": float(O.polar(way[2], ring.look)[1]), "front": float(max(q["picture"][0] for q in m)), "blur": float(max(q["picture"][1] for q in m)), "filled": float(min(q["picture"][2] for q in m)), "hidden": float(max(q["picture"][3] for q in m))}
 
 
 def looked(v):
@@ -371,25 +364,18 @@ def drone(id, world):
     own = v.own.get("view", {}); hand = own.get("azimuth")
     v.settle(v.height((s["mid"][0], s["foot"], s["mid"][1]), reach)); surf = v.surface(s["mid"], reach); fat = ndimage.maximum_filter(surf, 5); route = world.route; off = float(np.hypot(*(route.at(v.s) - (v.x + s["mid"][0], v.z + s["mid"][1])))); memo = {}
     course = route.course(v.s)
-    def eye(q):
+    def eye(q):   # hidden, metres above ground and roofs, degrees beside a photo
         key = tuple(np.round(q, 1))
         if key not in memo:
             d = q - look; far = float(np.linalg.norm(d)); a, up = math.atan2(d[0], d[2]), math.asin(d[1] / far)
             memo[key] = W.hidden(v, surf, s, q, W.samples(s, q)), float(q[1] - fat[v.cell(q[0], q[2])]), W.seen_from(film, a, up)
         return memo[key]
-    rows = []
-    for az in np.radians(np.arange(0, 360, 15)):
-        for pitch in (.24, .34, .46, .6, .76):
-            if W.seen_from(film, az, pitch) > 32: continue
-            for k in (.9, 1.1):
-                for span in np.radians((40, 60, 80)):
-                    for side in (1, -1):
-                        q = arc(look, az, side * span, pitch, dist0 * k); c = curve(q, 7); got = [eye(x) for x in c]; hid, clear, deg = (np.array([g[i] for g in got]) for i in range(3)); walks = way_fits(q, route, v.x, v.z, v.s, off)
-                        score = 1.2 * np.mean([W.good(x) for x in deg]) - 1.5 * hid.mean() - .5 * hid.max() - 1.2 * np.mean(np.clip(5 - clear, 0, 8)) / 5 + (.35 if off < 250 else .15) * walks \
-                            + .2 * math.cos(turn(az0, az)) + .15 * math.cos(turn(course, az)) + (.7 * math.cos(turn(hand, az)) if hand is not None else 0) - .4 * abs(pitch - .42) - .15 * abs(math.degrees(span) - 60) / 60 - .2 * abs(k - 1)
-                        rows.append((score, q, {"seen": 1 - float(hid.mean()), "worst": 1 - float(hid.max()), "clear": float(clear.min()), "beside": float(deg.max()), "walks": walks, "span": math.degrees(span), "pitch": pitch}))
-    if not rows: raise ValueError("nothing was filmed from a height the walk can use")
-    _, way, more = max(rows, key=lambda q: q[0]); more["nearestPhoto"] = float(np.median(np.linalg.norm(curve(way, 9)[:, None] - v.eye[None], axis=2).min(1)))
+    k = np.hypot(v.p[:, 0] - look[0], v.p[:, 2] - look[2]) < reach; eyes = types.SimpleNamespace(seen_=O.some(v.p[k], v.solid[k], v.size[k]), p={"stand": {"across": 2 * s["radius"], "tall": tall}})
+    if id in BY_EYE:
+        way, to, _ = by_eye(id, v.r["transform"]); told = told_by_eye(id, way, to); got = way, (0, 0, 0, told["degrees"]); doubts.append("The way was chosen by looking at the pictures.")
+    else: ring, got = O.drone(look, eye, film, dist0, max(2.2 * s["radius"], 1.6 * tall), s["kind"] == "ground", course, route.heading(v.s, 60), hand if hand is not None else az0, lambda q: picture_of(eyes, q, look, float(np.linalg.norm(q - look))), NEVER.get(id, ((),))[0])
+    if not got: raise ValueError("nothing was filmed from a height the walk can use")
+    way = got[0]; more = seen_along(way, look, eye, route, v, got) | {"told": told if id in BY_EYE else O.told(ring, *got, by_drone=True)} | ({"aim": to[0]} if id in BY_EYE else {}); more["nearestPhoto"] = float(np.median(np.linalg.norm(O.curve(way, look, 9)[0][:, None] - v.eye[None], axis=2).min(1)))
     at, how, sure, why = seen_by_drone(v, s, world, doubts)
     if not v.trained: doubts.append("Not trained yet: worked out from the points of the line-up, to be done again after the training.")
     if s["sure"] == "guess": doubts.append("It is not clear what was filmed: check the middle.")
@@ -401,7 +387,13 @@ def drone(id, world):
     t = v.r["transform"]
     return {"v": v, "look": look, "r": reach, "way": way, "more": more, "me": (at, how, sure, why), "seat": {"rotation": t["rotation"], "scale": t.get("scale", 1), "offset": t["offset"]}, "doubts": doubts, "real": v.eye,
             "from": {"sphere": f"middle: {s['source']}; radius: the circle of night/ready ({'splat' if v.trained else 'line-up'}), good to {quality:.0f} m", "path": f"directions of {film['n']} photos of it, at the distance worked out by night/ready ({dist0:.0f} m)" + ("; near the view chosen by hand" if hand is not None else "")},
-            "sure": {"sphere": .8 if s["sure"] == "measured" and v.trained else .5, "path": .8 if v.trained else .5}, "route": route, "x": v.x, "z": v.z, "homes": [h[0] - (v.x, v.z) for h in v.houses], "pts": (v.p, v.rgb, v.solid, v.size), "ground": lambda x, z: v.foot(x, z), "land": lambda x, z: v.land[v.cell(x, z)]}
+            "sure": {"sphere": .8 if s["sure"] == "measured" and v.trained else .5, "path": more["told"]["sure"]}, "route": route, "x": v.x, "z": v.z, "homes": [h[0] - (v.x, v.z) for h in v.houses], "pts": (v.p, v.rgb, v.solid, v.size), "ground": lambda x, z: v.foot(x, z), "land": lambda x, z: v.land[v.cell(x, z)]}
+
+
+def seen_along(way, look, eye, route, v, got):
+    """What the drone saw of the way, for the doubts."""
+    hid, clear, deg = np.array([eye(q) for q in O.curve(way, look, 25)[0]]).T
+    return {"seen": 1 - float(hid.mean()), "worst": 1 - float(hid.max()), "clear": float(clear.min()), "beside": float(deg.max()), "walks": way_fits(way, route, v.x, v.z, v.s, 0), "span": got[1][3], "pitch": float(O.polar(way[2], look)[1])}
 
 
 def seen_by_drone(v, s, world, doubts):
@@ -425,8 +417,8 @@ def seen_by_drone(v, s, world, doubts):
 
 
 # ---------- a phone scan
-def phone(p, world):
-    v = Phone(p, world.route); st = p["stand"]; doubts = []; look = np.array(st["focus"], float); room = p.get("scene", {}).get("setting") == "indoor"; r = v.shown()
+def phone(p, world, had=None):
+    v = Phone(p, world.route); st = p["stand"]; doubts = []; look = np.array(st["focus"], float); room = p.get("scene", {}).get("setting") == "indoor"; r = v.shown(); inside = False
     if room: w = (st.get("wide") or {}).get("close", 0); r = max(r, *(w if isinstance(w, list) else [w]))
     at, share, stands = stood(v); seen, far, ok = phone_seen(v, look); moved = False
     middles = [look]
@@ -436,28 +428,35 @@ def phone(p, world):
         if len(hit) > 15: middles.append(np.median(hit, 0))
         for step in (.35, .65):
             if len(middles) > 1: middles.append(look + step * (middles[1] - look))
-    if room:
+    if had:
+        # Only the way anew: middle and size stay as they were found, and so does the way where there is none round it.
+        look = np.array(had["sphere"]["c"], float); r = had["sphere"]["r"]; seen, far, ok = phone_seen(v, look); q = had["path"]; way = np.array([q["in"], *q["via"], q["out"]], float); inside = True
+        more = {"seen": float(np.mean([free(v, e, look, st["edge"]) for e in way])), "beside": 0., "walks": way_fits(way, v.route, v.x, v.z, v.s, 0), "clear": None, "touches": 0., "worst": 0., "pitch": 0.}
+        if isinstance(q["look"][0], list): more["look"] = np.array(q["look"], float)
+    elif room:
         # The one that gives the best pictures.
-        found = [(*carried(v, m, r), m) for m in middles]; score, way, more, look = min(found, key=lambda q: worse(q[2]) - .4 * q[0] + (.35 if q[3] is not look else 0)); seen, far, ok = phone_seen(v, look); moved = look is not middles[0]
-    else: score, way, more = around(v, look)
-    inside = room
-    if not room and (min(more["seen"], 1 - more["hidden"]) < .8 or more["beside"] > 40):
-        # Between walls or hedges: from outside one may only see their backs. Then the way stays where the phone was carried.
-        try:
-            two = carried(v, look, r)
-            if more["seen"] < .5 or more["beside"] > 40 or worse(two[2]) < worse(more) - .3:
-                score, way, more = two; inside = True; doubts.append("From outside hardly anything of it can be seen, so the way goes through it, where the phone was.")
-        except ValueError: pass
-    if p["id"] in BY_EYE:
-        way, to = (np.array(q, float) for q in BY_EYE[p["id"]]); to = np.broadcast_to(to, (5, 3)); more.update(look=to.copy(), walks=way_fits(way, v.route, v.x, v.z, v.s, 0), seen=float(np.mean([free(v, q, t, v.p["stand"]["edge"]) for q, t in zip(way, to)]))); doubts.append("The way was chosen by looking at the pictures.")
+        found = [(*carried(v, m, r), m) for m in middles]; score, way, more, look = min(found, key=lambda q: worse(q[2]) - .4 * q[0] + (.35 if q[3] is not look else 0)); seen, far, ok = phone_seen(v, look); moved = look is not middles[0]; inside = True
+    hand = p["id"] in BY_EYE; ring = "" if hand else around(v, look, room)
+    if not isinstance(ring, str) and not hand: score, way, more = ring; inside = room
+    elif not had and not room and not hand:
+        # Between walls or hedges there is no way round. Then it stays where the phone was carried.
+        score, way, more = carried(v, look, r); inside = True
+    if hand:
+        way, to, mid = by_eye(p["id"], p["transform"]); inside = True
+        if mid: look = np.array(mid, float); seen, far, ok = phone_seen(v, look)
+        more = {"beside": 0., "clear": None, "touches": float(np.mean(v.solid_at(O.curve(way, to, 25)[0], 0))), "worst": 0., "pitch": float(O.polar(way[2], to[2])[1]), "told": told_by_eye(p["id"], way, to)}; more["span"] = more["told"]["degrees"]
+        more.update({"look": to} if np.ptp(to, axis=0).max() > .01 else {"aim": to[0]}, walks=way_fits(way, v.route, v.x, v.z, v.s, 0), seen=float(np.mean([free(v, q, t, st["edge"]) for q, t in zip(way, to)]))); doubts.append("The way was chosen by looking at the pictures.")
+    if "told" not in more:
+        to = more.get("look", np.broadcast_to(look, (5, 3))); g = to[[0, -1]] - way[[0, -1]]; deg = math.degrees(abs(O.turn(*np.arctan2(g[:, 0], g[:, 2])))); more["span"] = deg
+        more["told"] = {"kind": "along", "degrees": round(deg), "sure": round(clamp(.35 + .4 * more["seen"], .3, .75), 2), "why": f"No way round it: {ring}. It goes calmly along where the phone was carried."}
     if inside: r = max(r, 1.08 * float(np.linalg.norm(way - look, axis=1).max()))
     if ok.mean() < .3: doubts.append(f"Only {ok.mean():.0%} of the pictures look at the middle: the phone looked around from inside.")
     if share < .2: doubts.append(f"The phone kept moving: only {share:.0%} of the pictures were taken within 1.5 m of this spot.")
-    c = curve(way, 17); more["nearestPhoto"] = float(np.median(np.linalg.norm(c[:, None] - v.eye[None], axis=2).min(1)))
+    c = O.curve(way, more.get("look", more.get("aim", look)), 17)[0]; more["nearestPhoto"] = float(np.median(np.linalg.norm(c[:, None] - v.eye[None], axis=2).min(1)))
     return {"v": v, "look": look, "r": r, "way": way, "more": more, "me": (at, "recording", (.95 if stands else .85) - (.1 if share < .2 else 0), f"the recorded phone, {share:.0%} of the pictures from within 1.5 m; feet {'on the ground of the scan' if stands else '1.45 m below the phone'}"),
             "seat": {k: p["transform"][k] for k in ("rotation", "scale", "offset")}, "doubts": doubts, "real": v.eye,
-            "from": {"sphere": "what the phone looked at, the first thing in the middle of each picture" if moved else "stand.focus; radius: " + ("stand.wide.close, a room" if room else "stand.wide.r, the furthest side" if r > st["edge"] else "stand.edge"), "path": "the way the phone was carried, evened out" if inside else f"sides the phone filmed ({ok.sum()} pictures look at it), further out so that it is seen standing in the map"},
-            "sure": {"sphere": .85, "path": .85 if inside or more["beside"] < 25 else .6}, "route": v.route, "x": v.x, "z": v.z, "homes": v.homes, "pts": (v.q, v.rgb, v.solid, v.size), "ground": None, "land": lambda x, z: v.at(v.land, np.stack([x, np.zeros_like(x), z], -1))}
+            "from": {"sphere": "what the phone looked at, the first thing in the middle of each picture" if moved else "stand.focus; radius: " + ("stand.wide.close, a room" if room else "stand.wide.r, the furthest side" if r > st["edge"] else "stand.edge"), "path": "chosen by looking at the pictures (by_eye.json)" if hand else "the way the phone was carried, evened out" if inside else f"sides the phone filmed ({ok.sum()} pictures look at it), further out so that it is seen standing in the map"},
+            "sure": {"sphere": .85, "path": more["told"]["sure"]}, "route": v.route, "x": v.x, "z": v.z, "homes": v.homes, "pts": (v.q, v.rgb, v.solid, v.size), "ground": None, "land": lambda x, z: v.at(v.land, np.stack([x, np.zeros_like(x), z], -1))}
 
 
 # ---------- one scan
@@ -479,15 +478,16 @@ def stamp(id, place):
     def bare(q): return {k: bare(v) for k, v in q.items() if k not in ("made", "seconds", "steps")} if isinstance(q, dict) else [bare(v) for v in q] if isinstance(q, list) else int(q) if isinstance(q, float) and q == int(q) else q
     def of_file(f): return hashlib.file_digest(open(f, "rb"), "sha1").hexdigest() if hasattr(hashlib, "file_digest") else hashlib.sha1(open(f, "rb").read()).hexdigest()
     scan = os.path.join(WORK, "prep", "splats", id + ".spz"); f = [bare(load(os.path.join(NIGHT, "identify", "places", id + ".json"))), of_file(scan) if os.path.exists(scan) else 0]
-    if id.startswith("drone-"): f += [load(os.path.join(WORK, "me", "me.json")).get(id[-4:])] + [bare(load(q)) for q in (os.path.join(NIGHT, "ready", "view", id + ".json"), os.path.join(NIGHT, "ready", "align", id + ".json"), os.path.join(WORK, "prep", id, "lineup.json"))]; more = None
-    else: more = [place.get(k) for k in ("transform", "stand", "position")] + [{k: v for k, v in place.get("scene", {}).items() if k not in ("sphere", "path", "me", "fog", "water")}] + [BY_EYE.get(id)]   # not what this file wrote itself
+    if id.startswith("drone-"): f += [load(os.path.join(WORK, "me", "me.json")).get(id[-4:])] + [bare(load(q)) for q in (os.path.join(NIGHT, "ready", "view", id + ".json"), os.path.join(NIGHT, "ready", "align", id + ".json"), os.path.join(WORK, "prep", id, "lineup.json"))]; more = BY_EYE.get(id)
+    else: more = [place.get(k) for k in ("transform", "stand", "position")] + [{k: v for k, v in place.get("scene", {}).items() if k not in ("sphere", "path", "me", "fog", "water")}] + [BY_EYE.get(id), NEVER.get(id)]   # not what this file wrote itself
     return hashlib.sha1(json.dumps([VERSION, f, bare(more)], sort_keys=True).encode()).hexdigest()[:12]
 
 
-def one(id):
-    """Works out one scan and writes parts/<id>.json and pictures/<id>.jpg."""
+def one(id, ways=False):
+    """Works out one scan and writes parts/<id>.json and pictures/<id>.jpg. ways: only the way anew, the rest as it is in simple.json."""
     W.low(); t = time.time(); world = W.World(); J = journeys(); place = next(p for p in J["places"] if p["id"] == id)
-    d = drone(id, world) if id.startswith("drone-") else phone(place, world); at, how, sure, why = d["me"]; m = d["more"]; doubts = d["doubts"]
+    was = load(FILE)["places"].get(id) if ways else None; had = was and P.seated(was["scene"], was["seat"], place["transform"]) if not id.startswith("drone-") else None
+    d = drone(id, world) if id.startswith("drone-") else phone(place, world, had); at, how, sure, why = d["me"]; m = d["more"]; doubts = d["doubts"]
     fog, fog_from, fog_sure = fog_of(id); water, water_from, water_sure, ask = water_of(id); w = d["way"]
     if id.startswith("drone") and any(inside(q, d["me"][0][[0, 2]]) for q in d.get("homes", [])): doubts.append("The spot where Dan stood falls into a house of the map: a courtyard, a roof, or a few metres off.")
     if m["seen"] < .7: doubts.append(f"{1 - m['seen']:.0%} of it is hidden from the way on average.")
@@ -496,12 +496,13 @@ def one(id):
     if m.get("touches"): doubts.append(f"{m['touches']:.0%} of the way passes through points of the scan.")
     if m["walks"] < -.2: doubts.append("The way runs against the direction of the walk: the other side is not good enough.")
     fine = 3 if d["r"] < 2 else 2
-    scene = {"sphere": {"c": r2(d["look"], fine), "r": r2(d["r"], fine)}, "path": {"in": r2(w[0], fine), "via": [r2(q, fine) for q in w[1:-1]], "out": r2(w[-1], fine), "look": [r2(q, fine) for q in m["look"]] if "look" in m else r2(d["look"], fine)}, "me": {"at": r2(at, fine), "from": how, "sure": round(sure, 2)}, "fog": fog}
+    scene = {"sphere": {"c": r2(d["look"], fine), "r": r2(d["r"], fine)}, "path": {"in": r2(w[0], fine), "via": [r2(q, fine) for q in w[1:-1]], "out": r2(w[-1], fine), "look": [r2(q, fine) for q in m["look"]] if "look" in m else r2(m.get("aim", d["look"]), fine), **{k: q for k, q in BY_EYE.get(id, {}).get("path", {}).items() if k in ("lens", "blur", "fog")}}, "me": {"at": r2(at, fine), "from": how, "sure": round(sure, 2)}, "fog": fog}
     if water: scene["water"] = water
-    out = {"id": id, "name": place["name"], "scene": scene, "seat": d["seat"], "stamp": stamp(id, place), "trained": getattr(d["v"], "trained", True), "seconds": 0,
-           "from": {**d["from"], "me": why, "fog": fog_from, "water": water_from}, "sure": {**d["sure"], "me": sure, "fog": fog_sure, "water": water_sure}, "check": {k: r2(q) if q is not None else None for k, q in m.items() if k != "look"}, "doubts": doubts, "ask": ask}
+    if was: scene = {**(had or P.seated(was["scene"], was["seat"], d["seat"])), "path": scene["path"], **({"sphere": scene["sphere"]} if "middle" in BY_EYE.get(id, {}) else {})}
+    out = {"id": id, "name": place["name"], "scene": scene, "seat": d["seat"], "way": m["told"], "stamp": stamp(id, place), "trained": getattr(d["v"], "trained", True), "seconds": 0,
+           "from": {**d["from"], "me": why, "fog": fog_from, "water": water_from}, "sure": {**d["sure"], "me": sure, "fog": fog_sure, "water": water_sure}, "check": {k: r2(q) if q is not None else None for k, q in m.items() if k not in ("look", "told", "aim")}, "doubts": doubts, "ask": ask}
     picture(id, place["name"], d, scene, os.path.join(OUT, "pictures", id + ".jpg")); out["seconds"] = round(time.time() - t); W.put(os.path.join(OUT, "parts", id + ".json"), out)
-    print(f"{id}: seen {m['seen']:.0%}, beside {m['beside']:.0f} deg, with the walk {m['walks']:.2f}, {out['seconds']} s" + "".join("\n    " + q for q in doubts), flush=True)
+    print(f"{id}: {m['told']['kind']} {m['told']['degrees']} deg, sure {m['told']['sure']}. {m['told']['why']} seen {m['seen']:.0%}, beside {m['beside']:.0f} deg, with the walk {m['walks']:.2f}, {out['seconds']} s" + "".join("\n    " + q for q in doubts), flush=True)
 
 
 # ---------- pictures
@@ -513,7 +514,7 @@ def font(n):
 
 def picture(id, name, d, scene, to, size=400):
     """From above (north up) and from the side: the scan's points, sphere, way with its look point, Dan, and the real cameras."""
-    pts, rgb, solid, big = d["pts"]; look, r = np.array(scene["sphere"]["c"]), scene["sphere"]["r"]; way = curve([scene["path"]["in"], *scene["path"]["via"], scene["path"]["out"]], 41); me = np.array(scene["me"]["at"])
+    pts, rgb, solid, big = d["pts"]; look, r = np.array(scene["sphere"]["c"]), scene["sphere"]["r"]; way = O.curve([scene["path"]["in"], *scene["path"]["via"], scene["path"]["out"]], scene["path"]["look"], 41)[0]; me = np.array(scene["me"]["at"])
     reach = max(1.12 * r if r < 3 * np.linalg.norm(way - look, axis=1).max() else 0, 1.12 * np.hypot(*(way - look)[:, [0, 2]].T).max(), min(1.1 * np.hypot(*(me - look)[[0, 2]]), 2.2 * r)); k = size / 2 / reach; im = Image.new("RGB", (2 * size + 6, size + 34), PAPER)
     mid = way[len(way) // 2] - look; a = math.atan2(mid[0], mid[2]); side = np.array([math.cos(a), 0, -math.sin(a)])   # the side view looks as the way's middle does
     ok = (np.hypot(*(pts - look)[:, [0, 2]].T) < reach * 1.45) & (solid > .4) & (big < max(.05 * reach, .3)); q, c = pts[ok] - look, rgb[ok]
@@ -568,12 +569,12 @@ def everything():
 def join(ids, failed):
     """parts/ to pipeline/simple.json, what the site is given, and to overview.json, what people read."""
     read = {i: r for i in ids if (r := load(os.path.join(OUT, "parts", i + ".json"))).get("scene")}
-    W.put(FILE + ".new", {"about": "Made by simple.py, do not edit by hand: what the owner saves in the studio wins (parts.py). Points count from the place with the scan seated as in `seat`.", "places": {i: {"scene": r["scene"], "seat": r["seat"]} for i, r in read.items()}})
+    W.put(FILE + ".new", {"about": "Made by simple.py, do not edit by hand: what the owner saves in the studio wins (parts.py). Points count from the place with the scan seated as in `seat`.", "places": {i: {"scene": r["scene"], "seat": r["seat"], "way": r["way"]} for i, r in read.items()}})
     # One line for each scan, so that a change can be read.
     data = load(FILE + ".new"); os.remove(FILE + ".new")
     with open(FILE + ".part", "w", encoding="utf8", newline="\n") as f: f.write('{"about": ' + json.dumps(data["about"]) + ',\n"places": {\n' + ",\n".join(json.dumps(i) + ": " + json.dumps(q, separators=(",", ":")) for i, q in data["places"].items()) + "\n}}\n")
     os.replace(FILE + ".part", FILE); out = load(os.path.join(NIGHT, "state.json")); left = {q["id"] for q in out.get("queue", []) if q.get("state") == "left-out"}
-    W.put(os.path.join(OUT, "overview.json"), {"made": time.strftime("%Y-%m-%d %H:%M"), "scans": len(read), "notDone": failed, "places": {i: {k: r[k] for k in ("name", "scene", "from", "sure", "doubts", "ask", "check", "trained", "seat")} | ({"leftOut": True} if i in left else {}) for i, r in read.items()}})
+    W.put(os.path.join(OUT, "overview.json"), {"made": time.strftime("%Y-%m-%d %H:%M"), "scans": len(read), "notDone": failed, "places": {i: {k: r[k] for k in ("name", "scene", "way", "from", "sure", "doubts", "ask", "check", "trained", "seat")} | ({"leftOut": True} if i in left else {}) for i, r in read.items()}})
     sheets(ids); print(f"{len(read)} scans in {FILE}")
 
 
@@ -581,11 +582,11 @@ def fresh(places, again=()):
     return [i for i, p in places.items() if i in again or load(os.path.join(OUT, "parts", i + ".json")).get("stamp") != stamp(i, p)]
 
 
-def work(ids, jobs):
+def work(ids, jobs, more=()):
     """Every scan in a program of its own: one that fails never stops the rest. Returns what went wrong."""
     os.makedirs(os.path.join(OUT, "parts"), exist_ok=True); wait, run, bad = list(ids), [], {}
     while wait or run:
-        while wait and len(run) < jobs: i = wait.pop(0); run.append((i, subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "--one", i], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace", creationflags=LOW if os.name == "nt" else 0)))
+        while wait and len(run) < jobs: i = wait.pop(0); run.append((i, subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "--one", i, *more], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace", creationflags=LOW if os.name == "nt" else 0)))
         for q in list(run):
             if q[1].poll() is None: continue
             run.remove(q); said = q[1].stdout.read().strip()
@@ -598,15 +599,15 @@ def work(ids, jobs):
 def main():
     for s in (sys.stdout, sys.stderr): s.reconfigure(encoding="utf8", errors="replace")
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("ids", nargs="*"); a.add_argument("--all", action="store_true"); a.add_argument("--watch", action="store_true"); a.add_argument("--sheets", action="store_true"); a.add_argument("--jobs", type=int, default=3); a.add_argument("--one", help=argparse.SUPPRESS)
+    a.add_argument("ids", nargs="*"); a.add_argument("--all", action="store_true"); a.add_argument("--watch", action="store_true"); a.add_argument("--sheets", action="store_true"); a.add_argument("--ways", action="store_true"); a.add_argument("--jobs", type=int, default=3); a.add_argument("--one", help=argparse.SUPPRESS)
     a = a.parse_args()
-    if a.one: return one(a.one)
+    if a.one: return one(a.one, a.ways)
     W.low(); places = everything(); ids = ["drone-" + i if re.fullmatch(r"\d{4}", i) else i for i in a.ids]
     if wrong := [i for i in ids if i not in places]: sys.exit(f"not known, or not lined up: {', '.join(wrong)}")
     failed = {i: q for i, q in load(os.path.join(OUT, "overview.json")).get("notDone", {}).items() if i in places}
     def go(some):
         for i in some: failed.pop(i, None)
-        failed.update(work(some, a.jobs)); join(list(places), failed)
+        failed.update(work(some, a.jobs, ["--ways"] if a.ways else [])); join(list(places), failed)
     if a.sheets: return join(list(places), failed)
     if not a.watch: return go(ids or (list(places) if a.all else fresh(places)))
     while True:

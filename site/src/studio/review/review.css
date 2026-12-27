@@ -1,8 +1,32 @@
 /* The review: one bar in the same corner for every scan, and a box beside the spot that is pointed out. */
 .studio .review { position: fixed; right: 0; bottom: 0; z-index: 3; width: var(--side); display: grid; gap: 8px; padding: 12px 20px max(16px, env(safe-area-inset-bottom)); background: #343a54; box-shadow: 0 -6px 20px #0003; }
 .panel { bottom: var(--review, 0px); }
-.review .verdict { grid-template-columns: 1fr 1fr 1fr; }
-.review .verdict button { min-height: 48px; background: #1b1f30; }
+.review .verdict { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.studio .review .verdict button { min-height: 54px; padding: 4px 2px; font-size: 16px; background: #1b1f30; }
+.studio .review .verdict [aria-disabled] { color: #a4a5b3; }
+.review .verdict small { font-size: 13px; }
+/* The letter that does the same. */
+.studio kbd { display: inline-block; min-width: 18px; margin-left: 7px; padding: 1px 4px; border-radius: 5px; background: #ffffff1c; color: inherit; opacity: .8; font: 500 12px/1.25 var(--sans); text-align: center; text-decoration: none; }
+.studio .go kbd, .studio [aria-pressed='true'] kbd { background: #0000001f; }
+.review .verdict kbd { display: block; width: 20px; margin: 3px auto 0; }
+.review .queue { position: relative; display: flex; align-items: center; gap: 4px; padding-bottom: 7px; background: linear-gradient(#ffffff24, #ffffff24) bottom / 100% 4px no-repeat; }
+.review .queue p { flex: 1; text-align: center; font-size: 16px; font-variant-numeric: tabular-nums; }
+.review .queue b { font-weight: 500; }
+.review .queue > i { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--keep); transition: width .3s; }
+.review .step svg { flex: none; }
+.studio .review .step { display: flex; align-items: center; flex: none; min-width: 40px; justify-content: center; padding: 6px 4px; border-color: transparent; background: none; }
+.studio .review .step:hover { background: #ffffff12; }
+.review .step kbd { margin: 0 3px; }
+.review .choices { position: absolute; left: -8px; right: -8px; bottom: calc(100% + 14px); z-index: 5; display: grid; gap: 10px; padding: 14px 16px; border-radius: 14px; background: var(--panel); box-shadow: 0 0 0 1px #ffffff2e, 0 10px 40px #000a; }
+.review .choices label { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.review .choices input { flex: none; width: 20px; height: 20px; accent-color: var(--amber); }
+.review .why-not { display: flex; flex-wrap: wrap; gap: 5px; }
+.studio .review .why-not button { flex: 1 0 auto; min-height: 32px; padding: 3px 8px; border-radius: 16px; font-size: 15px; line-height: 1.1; }
+.review .why-not kbd { margin: 0 5px 0 -2px; min-width: 14px; padding: 0 3px; }
+.studio .review .why-not [aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #1b1f30; font-weight: 500; }
+.studio .review .opinion { min-height: 30px; margin: -4px 0; padding: 0; border: 0; background: none; font-size: 15px; line-height: 1.3; text-align: left; color: #c9c4bf; justify-self: start; }
+.studio .review .opinion button { min-height: 30px; margin-left: 8px; padding: 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
+.review .asides { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
 .review .soft { font-size: 15px; }
 .studio .point { min-height: 50px; display: flex; align-items: center; justify-content: center; gap: 8px; }
 .studio .point[aria-pressed='true'] { box-shadow: 0 0 0 3px #1b1f30, 0 0 0 5px var(--amber); }
@@ -34,8 +58,26 @@
 
 /* ---- which ones the board shows */
 .board > .choice { max-width: 430px; margin-top: 14px; }
+.begin { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0 4px; padding: 14px 18px; border-radius: 14px; background: var(--panel); }
+.begin p { flex: 1 0 100%; color: #c9c4bf; }
+.begin strong { margin-right: 6px; font-weight: 500; color: var(--ink); }
+.top-bar .go small { margin-left: 8px; }
 .board > .onward { margin: 4px 0 14px; }
 .board > .compare-next { margin-right: 10px; }
+
+/* ---- all that was decided */
+.studio .decisions { margin: auto; width: min(680px, calc(100vw - 24px)); max-height: calc(100dvh - 40px); padding: 20px 24px; border: 0; border-radius: 18px; background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px #ffffff2e, 0 10px 40px #000a; }
+.studio .decisions[open] { display: flex; flex-direction: column; gap: 12px; }
+.decisions::backdrop { background: #101628b0; }
+.studio .decisions header { position: static; display: flex; align-items: center; justify-content: space-between; text-shadow: none; }
+.decisions .pair { grid-template-columns: auto 1fr; display: grid; align-items: center; gap: 14px; }
+.decisions .scrolls { min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; }
+.decisions summary { padding: 9px 2px; cursor: pointer; font: 400 20px/1.2 var(--serif); }
+.decisions summary b { margin-left: 8px; font: 500 16px var(--sans); color: #c9c4bf; }
+.decisions li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding-left: 18px; }
+.studio .decisions li button { min-height: 36px; padding: 4px 0; border: 0; background: none; text-align: left; text-decoration: underline; text-decoration-color: #ffffff40; text-underline-offset: 3px; }
+.decisions li small { color: #c9c4bf; }
+.studio .decisions textarea { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--deep); font-size: 14px; }
 
 /* ---- the words */
 .fault { position: fixed; left: 0; top: 0; z-index: 4; width: 372px; max-height: calc(100dvh - 24px); overflow: hidden; pointer-events: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 16px; border-radius: 16px; background: var(--panel); box-shadow: 0 0 0 1px #ffffff2e, 0 10px 40px #000a; }
@@ -59,12 +101,21 @@
 .said-list .see em { font-style: normal; color: var(--amber); }
 
 @media (max-width: 800px) {
-  .studio .review { left: 0; width: auto; grid-template-columns: 1fr 1fr 1fr 1.7fr; gap: 6px; padding: 8px 10px max(8px, env(safe-area-inset-bottom)); }
-  .review > * { grid-column: 1 / -1; }
-  .review .verdict { display: contents; }
-  .studio .review .verdict button, .studio .review .point { grid-column: auto; min-height: 52px; padding: 4px; font-size: 16px; line-height: 1.12; }
-  .studio .review .point { padding: 4px 6px; gap: 5px; white-space: normal; text-align: left; }
-  .studio .review .verdict small { display: none; }
+  .studio .review { left: 0; width: auto; gap: 6px; padding: 8px 10px max(8px, env(safe-area-inset-bottom)); }
+  .studio .review .verdict button { min-height: 48px; line-height: 1.12; white-space: normal; }
+  .studio .review .point { min-height: 44px; padding: 4px 6px; }
+  .review .queue { padding-bottom: 4px; }
+  .review .choices { left: 0; right: 0; }
+  /* Little room: whoever wants the first look has it under the three dots. */
+  .studio .review button.opinion, .top-bar .go small { display: none; }
+  .studio .review:has(.queue) .wrongs { display: block; }
+  /* Pulled up, the panel needs more than what the review leaves of its half. */
+  [data-low='false'] .studio:has(.queue) .panel { height: calc(82dvh - var(--review, 0px)); }
+  /* One row to push: they are only a help. */
+  .review .why-not { flex-wrap: nowrap; overflow-x: auto; margin: 0 -10px; padding: 1px 10px; scrollbar-width: none; touch-action: pan-x; }
+  .studio .review .why-not button { flex: none; min-height: 36px; padding: 3px 12px; }
+  .studio .review .opinion { min-height: 36px; }
+  .studio .decisions { padding: 14px 16px; }
   .review .state { margin: -6px 6px -4px; }
   .panel { height: calc(45dvh - var(--review, 0px)); }
   [data-low='true'] .panel { max-height: calc(60dvh - var(--review, 0px)); padding-bottom: 0; }
@@ -80,7 +131,7 @@
   .fault { inset: auto 0 0; width: auto; max-height: 62dvh; border-radius: 18px 18px 0 0; padding: 6px 14px max(12px, env(safe-area-inset-bottom)); gap: 6px; }
   .fault[data-at='top'] { inset: 0 0 auto; border-radius: 0 0 18px 18px; padding-top: max(6px, env(safe-area-inset-top)); }
   .say-it, .fields { gap: 9px; }
-  .studio .review .state.none { display: none; }
+  .studio .review .state.none, .review:not(:has(.queue)) .why-not { display: none; }
   .reasons { gap: 6px; }
   /* In the low panel one row to push, so that the field and its button stay in sight. */
   .panel .reasons { flex-wrap: nowrap; overflow-x: auto; margin: 0 -20px; padding: 0 20px; scrollbar-width: none; }
@@ -106,3 +157,6 @@
   .studio .fault textarea { min-height: 52px; height: 52px; }
   .studio .review .state.none { display: none; }
 }
+
+/* Fingers have no keys. */
+@media (pointer: coarse) { .studio kbd { display: none !important; } }

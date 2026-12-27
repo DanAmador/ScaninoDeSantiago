@@ -186,8 +186,13 @@ export const metres = (v: number) => { const a = Math.abs(v); return a < 10 ? `$
 export const deg = (r: number) => Math.round((r * 180) / Math.PI)
 export const rad = (d: number) => round((d * Math.PI) / 180, 4)
 
+/** The strip of versions. It is on the page before the page knows whether it is to be seen: until then it does not count. */
+export const strip = () => (document.body.dataset.comparing === 'true' ? document.querySelector('.compare .reel')?.getBoundingClientRect() : undefined)
 /** How much of the picture lies under the panel (on phones) or the bar below, in pixels. */
-export const floor = () => (matchMedia('(max-width: 800px)').matches ? innerHeight * 0.45 + 62 : 70)
+export function floor() {
+  const strip_ = strip()
+  return Math.max(matchMedia('(max-width: 800px)').matches ? innerHeight * 0.45 + 62 : 70, strip_?.height ? innerHeight - strip_.top + 6 : 0)
+}
 /** Where the camera looks, as a spot of the picture, -1 to 1 (on phones that is above its middle), and what lies there: the scan, else
  *  the land. */
 export function centre() {

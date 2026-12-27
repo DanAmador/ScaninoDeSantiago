@@ -1,4 +1,5 @@
-import type { PlaceNode, Route, Vec3 } from '../journey'
+import type { PlaceNode, Route } from '../journey'
+import { USUAL, between, open, seenBy } from './film'
 import type { Seat } from './seats'
 import { roundOf, wayOf } from './setup'
 import { type Track, from, laid, stepBack, track } from './track'
@@ -16,6 +17,10 @@ export interface Pose {
   pitch: number
   /** Metres the point looked at sits above the ground. */
   lift: number
+  /** Upright angle of the lens on a wide screen, how soft it is around what is looked at, and the fog of a low view: only where a path asks for it, see film.ts. */
+  lens?: number
+  blur?: number
+  fog?: number
 }
 /** What is known of a scan before the walk is laid out, in metres. */
 export interface Shape {
@@ -66,6 +71,8 @@ export interface Stop {
   chosen: boolean
   /** That view. */
   pose: Pose
+  /** Share of the way at which it is seen from its best side: whoever comes by a link, by "Next" or by a click stands there. */
+  best: number
   /** The largest distance on the way along it: from here on it is looked at. */
   full: number
   in: Edge
@@ -102,14 +109,23 @@ export interface Moment {
   land: number
 }
 
-/** Viewing distance far from any scan. */
-const HIGH = 4200
+/** The camera over the path, far from any scan: from how far it looks, how far ahead of the walker (as a share of that), and how it is
+ *  turned from the way ahead and tipped. The walker is in the lower middle and the path leads from there into the picture. An upright
+ *  screen is so narrow that the path would run out at its side: there it is higher, looks straight along it, and leaves room for the words. */
+const CRUISE = { wide: { high: 1800, ahead: 0.3, side: 0.2, pitch: 0.28 }, tall: { high: 2600, ahead: 0.12, side: 0.1, pitch: 0.32 } }
+type Cruise = (typeof CRUISE)['wide']
 /** Metres the camera rises for every metre walked away from a scan. */
 const SLOPE = 1.1
-/** Scrolling along a scan: the least, the most, and for everything that passes in the picture (Track.long). About seven turns of a
- *  wheel, or 500 pixels under a thumb, for a way that is no more than a look around. */
-const STAY = { least: 4000, most: 14000, base: 2800, long: 2800 }
-/** Scrolling in a second while the walk goes along a scan by itself. */
+/** Scrolling along a scan: the least, the most, and for everything that passes in the picture (Track.long). A notch of
+ *  the wheel is about 700. So the widest ways, nearly all round, take some 16 notches of 20 degrees each; a look around takes four. With
+ *  a hundred scans on the walk, more than that is work. */
+const STAY = { least: 4000, most: 11500, base: 2400, long: 1400 }
+/** How much of the picture may pass in a second (see stir), however wildly somebody scrolls. Along a scan 1 is a turn of one radian round
+ *  it: 45 degrees in a second, and 62 for a hand that goes on pushing, because that one wants to get on. On the way down to it and up again
+ *  the picture may turn by twice that, and slide or come nearer by RUSH: there everything streams towards one spot. */
+const DIZZY = [0.78, 1.08]
+const RUSH = 4.5
+/** Scrolling in a second while the walk goes along a scan by itself: some 22 seconds for nearly all the way round, 15 degrees in each. */
 export const PACE = 520
 /** Share of the height of the picture that a scan fills. */
 const FILL = 0.42
@@ -121,6 +137,21 @@ const TURN = 250
 const EASE = 900
 /** Share of the way along a scan that it goes on beyond its ends. */
 const BEYOND = 0.1
+
+/** The best side of a scan on a way that was chosen. That is its middle, unless one would look at the back of the thing there: a way all
+ *  round a statue passes its face near one end. */
+function bestOf({ at }: Track, az?: number) {
+  if (az === undefined) return 0.5
+  const off = (t: number) => {
+    const { eye, look } = at(t)
+    return Math.abs(turn(az, Math.atan2(eye[0] - look[0], eye[2] - look[2])))
+  }
+  if (off(0.5) < 0.8) return 0.5
+  // Not at the very ends: there the camera is still far away.
+  const spots = Array.from({ length: 31 }, (_, i) => 0.12 + (0.76 * i) / 30)
+  const best = spots.reduce((a, b) => (off(b) < off(a) ? b : a))
+  return off(best) < 0.8 ? best : 0.5
+}
 
 export const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t
@@ -142,11 +173,16 @@ export const most = (a: number, b: number, soft: number) => {
 export function mix(a: Pose, b: Pose, e: number, hop = 0): Pose {
   const dist = Math.exp(lerp(Math.log(a.dist), Math.log(b.dist), e) + hop)
   const along = Math.abs(Math.log(a.dist / b.dist)) > 0.5 && hop === 0 ? clamp((a.dist - dist) / (a.dist - b.dist), 0, 1) : hop > 0 ? smooth(0.12, 0.88, e) : e
-  return { x: lerp(a.x, b.x, along), z: lerp(a.z, b.z, along), dist, az: lean(a.az, b.az, e), pitch: lerp(a.pitch, b.pitch, e), lift: lerp(a.lift, b.lift, along) }
+  return { x: lerp(a.x, b.x, along), z: lerp(a.z, b.z, along), dist, az: lean(a.az, b.az, e), pitch: lerp(a.pitch, b.pitch, e), lift: lerp(a.lift, b.lift, along), ...glass(a, b, e) }
 }
+/** The lens between two poses. Two that say nothing of it go on saying nothing. */
+type Seen = Pick<Pose, 'lens' | 'blur' | 'fog'>
+const glass = (a: Seen, b: Seen, e: number) =>
+  a.lens === undefined && b.lens === undefined ? undefined : { lens: between(a.lens ?? USUAL, b.lens ?? USUAL, e), blur: lerp(a.blur ?? 0, b.blur ?? 0, e), fog: lerp(a.fog ?? 0, b.fog ?? 0, e) }
 
-/** Upright angle of the lens in degrees. Upright screens show a narrow strip, so close by it is a little wider there. */
-export const lens = (tall: boolean, near: number) => (tall ? lerp(42, 50, near) : 42)
+/** Upright angle of the lens in degrees. Upright screens show a narrow strip, so close by it is a little wider there. own: the lens that a
+ *  path asks for, as on a wide screen. */
+export const lens = (tall: boolean, near: number, own = USUAL) => seenBy(tall ? lerp(USUAL, 50, near) : USUAL, own)
 
 /** From how far a scan of this size fills its share of the picture, with land around it on every side. */
 export function distance(q: Shape, aspect: number) {
@@ -202,6 +238,8 @@ interface Line {
   gx: number[]
   gz: number[]
   turns: number[]
+  /** The same for the camera between the scans, which is nearer to the path and follows more of its bends. */
+  heads: number[]
 }
 const GLIDE = 200
 const known = new WeakMap<Route, Line>()
@@ -212,18 +250,17 @@ function lineOf(route: Route): Line {
   const [x, z] = [new Float64Array(n), new Float64Array(n)]
   for (let i = 0; i < n; i++) [x[i], z[i]] = calm(route, Math.min(route.length, i * STEP), STEP, 0, route.length)
   const glide = Array.from({ length: Math.ceil(route.length / GLIDE) + 1 }, (_, i) => route.glide(i * GLIDE))
-  const line = { x, z, gx: glide.map((g) => g[0]), gz: glide.map((g) => g[1]), turns: bearings(route) }
+  const line = { x, z, gx: glide.map((g) => g[0]), gz: glide.map((g) => g[1]), turns: bearings(route), heads: bearings(route, 800, 3800, 0, 7) }
   known.set(route, line)
   return line
 }
-function bearings(route: Route) {
+function bearings(route: Route, back = 2500, fore = 5500, side = 0.38, W = 8) {
   const out: number[] = []
   for (let s = 0; s <= route.length + TURN; s += TURN) {
-    const [a, b] = [route.glide(s - 2500), route.glide(s + 5500)]
-    const az = Math.atan2(-(b[0] - a[0]), -(b[1] - a[1])) + 0.38
+    const [a, b] = [route.glide(s - back), route.glide(s + fore)]
+    const az = Math.atan2(-(b[0] - a[0]), -(b[1] - a[1])) + side
     out.push(out.length ? out[out.length - 1] + turn(out[out.length - 1], az) : az)
   }
-  const W = 8
   for (let pass = 0; pass < 2; pass++) {
     const old = [...out]
     out.forEach((_, i) => {
@@ -255,7 +292,7 @@ interface Leg {
 }
 /** Metres of path for one of scrolling: from high up a turn of the wheel leads far. Lower down it brings the camera nearer
  *  by the same share each time, so that the way down to a scan is one even move. */
-const speed = (dist: number) => Math.min(2.1 * (dist / HIGH) ** 0.62, 0.0014 * dist)
+const speed = (dist: number, high: number) => Math.min(2.1 * (dist / high) ** 0.62, 0.0014 * dist)
 /** The most that the eye, or what it looks at, moves for one of scrolling, as a share of the distance between them. */
 const QUICK = 0.0019
 /** And at most, wherever it is. */
@@ -265,12 +302,18 @@ const eyeOf = (p: Pose) => {
   return [p.x + Math.sin(p.az) * c, p.z + Math.cos(p.az) * c, p.dist * Math.sin(p.pitch)]
 }
 /** How much two pictures differ, in the same measure. */
-const stir = (a: Pose, b: Pose) => {
+export const stir = (a: Pose, b: Pose) => {
   const [p, q] = [eyeOf(a), eyeOf(b)]
-  return Math.max(Math.hypot(a.x - b.x, a.z - b.z), Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])) / Math.min(a.dist, b.dist)
+  const wider = a.lens === b.lens ? 0 : Math.abs(open(a.lens ?? USUAL) - open(b.lens ?? USUAL))
+  return Math.max(wider, Math.max(Math.hypot(a.x - b.x, a.z - b.z), Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])) / Math.min(a.dist, b.dist))
 }
-/** How fast the walk may follow a wild turn of the wheel, in scrolling per second: everything on the way stays to be seen. */
-export const haste = (m: Moment) => lerp(clamp((2.6 * m.pose.dist) / speed(m.pose.dist), 1800, 9000), 2600, m.near)
+/** How fast the walk may follow a wild turn of the wheel, in scrolling per second: everything on the way stays to be seen. passes, turns: how
+ *  much passes in the picture here for one of scrolling, and how far it turns. eager: 1 for a hand that has been pushing on for a while. */
+export const haste = (m: Moment, passes = 0, turns = 0, eager = 0) => {
+  const calm = lerp(DIZZY[0], DIZZY[1], eager)
+  const free = lerp(clamp((2.6 * m.pose.dist) / speed(m.pose.dist, CRUISE.wide.high), 1800, 9000), lerp(2600, 3200, eager), m.near)
+  return Math.min(free, lerp(RUSH, calm, smooth(0.9, 1, m.near)) / Math.max(passes, 1e-6), lerp(2 * calm, calm, smooth(0.6, 1, m.near)) / Math.max(turns, 1e-6))
+}
 /** From rest to full speed over r: how far one has come at x, with speed 1 afterwards. */
 const start = (x: number, r: number) => {
   if (x >= r) return x - r / 2
@@ -312,11 +355,13 @@ export class Way {
   /** Reduced motion: the view holds still at a scan. */
   still = false
   private upright: boolean
+  private cruise: Cruise
   readonly aspect: number
 
   constructor(readonly route: Route, own: { p: PlaceNode; shape: Shape; seat?: Seat }[], aspect: number) {
     this.upright = aspect < 0.8
     this.aspect = aspect
+    this.cruise = CRUISE[this.upright ? 'tall' : 'wide']
     this.line = lineOf(route)
     const sorted = [...own].sort((a, b) => a.p.s - b.p.s)
     this.stops = sorted.map((q) => this.place(q, aspect))
@@ -346,7 +391,7 @@ export class Way {
         const own = leg.ss.map((s) => this.between(leg, s).pose)
         const slow = own.map((p, i) => {
           const [a, b] = [Math.max(0, i - 1), Math.min(own.length - 1, i + 1)]
-          const v = speed(this.height(leg, leg.ss[i]))
+          const v = speed(this.height(leg, leg.ss[i]), this.cruise.high)
           const most = stir(own[a], own[b]) / (leg.ss[b] - leg.ss[a]) / QUICK
           return Math.log(1 / v + 0.5 * (Math.hypot(1, (most - 1 / v) * v) + (most - 1 / v) * v - 1) / v)
         })
@@ -399,7 +444,7 @@ export class Way {
     const own = wayOf(p.scene)
     if (own) {
       const mid = roundOf(p.scene)?.c ?? shape.focus
-      const way = laid(own.eyes, own.looks ?? own.eyes.map(() => mid), stepBack(tall, p.scene?.setting))
+      const way = laid(own.eyes, own.looks ?? own.eyes.map(() => mid), stepBack(tall, p.scene?.setting), own.glass)
       if (way) return { track: way, chosen: true, seconds: own.seconds, metres: own.metres }
       console.warn('this path leads nowhere:', p.id)
     }
@@ -407,10 +452,10 @@ export class Way {
     return { track: track([at(-1, 1.08), at(0, 0.94), at(1, 1.08)], [shape.focus, shape.focus, shape.focus]), chosen: false }
   }
   /** Eye and point looked at as the numbers of a pose. Its x, z and lift are still those of the scan. */
-  private seen({ eye, look }: { eye: Vec3; look: Vec3 }): Pose {
+  private seen({ eye, look, lens, blur, fog }: ReturnType<Track['at']>): Pose {
     const [x, y, z] = eye.map((v, k) => v - look[k])
     const dist = Math.hypot(x, y, z)
-    return { x: look[0], z: look[2], lift: look[1], dist, az: Math.atan2(x, z), pitch: Math.asin(clamp(y / (dist || 1), -1, 1)) }
+    return { x: look[0], z: look[2], lift: look[1], dist, az: Math.atan2(x, z), pitch: Math.asin(clamp(y / (dist || 1), -1, 1)), ...(lens && { lens, blur, fog }) }
   }
 
   /** One stop, for a place as it is or as somebody is just trying it. */
@@ -452,7 +497,7 @@ export class Way {
     }
     const long = metres ?? (seconds ? seconds * PACE : STAY.base + STAY.long * track.long)
     return {
-      p, shape, seat, s: p.s, u0: 0, u1: 0, long: clamp(long, STAY.least / 2, STAY.most * (metres || seconds ? 4 : 1)), track, chosen,
+      p, shape, seat, s: p.s, u0: 0, u1: 0, long: clamp(long, STAY.least / 2, STAY.most * (metres || seconds ? 4 : 1)), track, chosen, best: chosen ? bestOf(track, shape.az) : 0.5,
       pose: chosen ? this.pose(v, 0.5) : { x, z, dist, az, pitch: shape.pitch, lift: shape.focus[1] }, full: track.far, in: edge(0), out: edge(1),
       spot, on, off: Math.hypot(spot.x - on[0], spot.z - on[1]),
     }
@@ -465,7 +510,7 @@ export class Way {
   /** Viewing distance on a leg: it rises with every step away from a scan, until it is as high as the camera travels. */
   private height(l: Leg, s: number) {
     const p = 4
-    let k = HIGH ** -p
+    let k = this.cruise.high ** -p
     if (l.a) k += (l.a.out.pose.dist + SLOPE * Math.abs(s - l.s0)) ** -p
     if (l.b) k += (l.b.in.pose.dist + SLOPE * Math.abs(s - l.s1)) ** -p
     return k ** (-1 / p)
@@ -480,11 +525,17 @@ export class Way {
   /** The camera over the path, where no scan is near. */
   private over(s: number, dist: number): Pose {
     const { x, z, gx, gz } = this.line
-    const high = smooth(Math.log(300), Math.log(2200), Math.log(dist))
+    const c = this.cruise
+    const high = smooth(Math.log(250), Math.log(950), Math.log(dist))
+    // It looks at a spot further on, once it has climbed away from a scan.
+    const on = (s + high * c.ahead * dist) / GLIDE
+    const [px, pz, at] = [spline(x, s / STEP), spline(z, s / STEP), s / GLIDE]
+    const dx = 0.6 * high * (spline(gx, at) - px) + spline(gx, on) - spline(gx, at)
+    const dz = 0.6 * high * (spline(gz, at) - pz) + spline(gz, on) - spline(gz, at)
     return {
-      x: lerp(spline(x, s / STEP), spline(gx, s / GLIDE), 0.6 * high), z: lerp(spline(z, s / STEP), spline(gz, s / GLIDE), 0.6 * high), dist,
-      az: this.course(s),
-      pitch: lerp(0.4, 0.33, high), lift: 1.2 * (1 - high),
+      x: px + dx, z: pz + dz, dist,
+      az: spline(this.line.heads, s / TURN) + c.side,
+      pitch: lerp(0.4, c.pitch, high), lift: 1.2 * (1 - high),
     }
   }
 
@@ -496,7 +547,7 @@ export class Way {
     const [x, z] = [at.x - pose.x, at.z - pose.z]
     // Metres to the right of the middle, and nearer than the point looked at.
     const [right, near] = [x * cos - z * sin, x * sin + z * cos]
-    const half = Math.tan((lens(this.upright, 0) * Math.PI) / 360) * this.aspect
+    const half = Math.tan((lens(this.upright, 0, pose.lens) * Math.PI) / 360) * this.aspect
     const wide = 0.55 * half * most(0.4 * pose.dist, pose.dist - near, 0.6 * pose.dist)
     const [r, n] = [k * beyond(right, -wide, wide), k * beyond(near, -1.5 * pose.dist, 0.2 * pose.dist)]
     pose.x += r * cos + n * sin
@@ -517,7 +568,7 @@ export class Way {
 
   /** The camera at a scan. t: how much of the way along it has passed; also a little before and after it. */
   at(v: Stop, t: number): Pose {
-    const q = this.pose(v, this.still ? 0.5 : t)
+    const q = this.pose(v, this.still ? v.best : t)
     q.lift += this.rise(v.p)
     return q
   }
@@ -556,10 +607,19 @@ export class Way {
       // Down over the roofs, not through them.
       pose.pitch = lerp(pose.pitch, at.pitch, q.near) + 0.12 * Math.sin(Math.PI * q.near) ** 2
       pose.lift = lerp(pose.lift, at.lift, q.near)
+      Object.assign(pose, glass(pose, at, q.near))
       land *= 1 - q.near
       if (!best || q.near > best.near) best = q
     }
     for (const q of ends) this.frame(pose, q.end, l.a && l.b ? 1 - smooth(0.3, 0.72, q.d / (l.s1 - l.s0)) : 1)
+    // The even line cuts the corners of the path, and a scan pulls the picture to itself already from afar. Together with looking ahead that could
+    // leave the walker below the picture. Lower down, on the way to the scan, it is the scan that counts.
+    const [px, pz] = [spline(this.line.x, s / STEP), spline(this.line.z, s / STEP)]
+    const most = (this.cruise.ahead + 0.1) * pose.dist
+    const back = (1 + (Math.hypot(pose.x - px, pose.z - pz) / most) ** 4) ** -0.25
+    const free = smooth(Math.log(0.3), Math.log(0.95), Math.log(pose.dist / this.cruise.high))
+    pose.x = px + (pose.x - px) * lerp(1, back, free)
+    pose.z = pz + (pose.z - pz) * lerp(1, back, free)
     for (const q of ends) close += q.own * this.close(q.v, pose.dist)
     return { pose, s, t: 0, by: best?.near ? best.v : undefined, near: best?.near ?? 0, close: Math.min(1, close), land }
   }

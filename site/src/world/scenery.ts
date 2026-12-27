@@ -91,6 +91,8 @@ export class Scenery {
     this.dress()
   }
 
+  /** The studio shows a scan without the land: no plants either. */
+  bare = false
   update(dt: number, scene: THREE.Scene, camera: THREE.Camera, rig: Rig, origin: { x: number; z: number }) {
     const { terrain, companion } = this
     const height = (x: number, z: number) => terrain.height(x, z)
@@ -110,7 +112,7 @@ export class Scenery {
     near.walk = rig.near
 
     const [far, dist] = [Math.abs(v.s - rig.s), rig.pose.dist]
-    if (far > LEAD + EARLY || dist > 4500 || rig.pose.lift > 1e4) {
+    if (far > LEAD + EARLY || dist > 4500 || rig.pose.lift > 1e4 || this.bare) {
       this.plants?.update(origin, camera.position, rig.pose, false)
       this.verge?.update(origin, rig.s, companion.feet, camera.position, false)
       return

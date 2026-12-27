@@ -110,6 +110,10 @@
 .tools > * { pointer-events: auto; }
 .tools .gap { flex: 1; pointer-events: none; }
 .studio .tools > button, .studio .tools .choice, .studio .unhide { background: #1b1f30ea; border-color: transparent; }
+.tools .only { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+/* It stands on the picture itself, which may be bright. */
+.studio .tools .only > kbd { margin-left: -4px; background: #1b2034d9; opacity: 1; }
+.studio .tools .only > .go { min-height: 46px; }
 .studio .tools > button { min-height: 46px; }
 .studio .tools > button[aria-pressed='true'] { background: #50556f; }
 .studio .unhide { position: fixed; right: 16px; top: 14px; z-index: 5; }
@@ -214,6 +218,8 @@
 .number { display: inline-block; min-width: 21px; padding: 2px 4px; border-radius: 6px; background: #4a5070; color: var(--ink); font: 500 13px/1.2 var(--sans); text-align: center; }
 .strip .number { position: absolute; left: 4px; top: 4px; background: #1b1f30d0; }
 .strip .none .number { inset: 0; margin: auto; width: fit-content; height: fit-content; background: none; font-size: 24px; color: #c9c4bf; }
+/* While all splats are gone through the number keys are the reasons. On phones there are no keys, and the slider goes by these numbers. */
+@media (min-width: 801px) { [data-queue='true'] .number { display: none; } }
 .studio .strip button:focus-visible { outline: 1px solid #fff; outline-offset: 1px; }
 .reel { position: relative; display: flex; min-width: 0; }
 .strip.after { mask-image: linear-gradient(90deg, #000 calc(100% - 76px), #0003); }
@@ -385,6 +391,8 @@ details.part { display: block; padding-bottom: 6px; }
   .tools .gap, .studio .tools .shape { display: none; }
   .studio .tools > button { white-space: nowrap; flex: none; }
   .tools .choice { flex: none; }
+  .tools .only { flex: none; flex-wrap: nowrap; gap: 5px; }
+  .studio .tools .only > .go { position: absolute; top: calc(100% + 8px); right: 8px; }
   .tools .remark { position: fixed; top: 64px; left: 14px; right: 14px; }
   .photobar { width: 100%; gap: 2px; padding: 4px; }
   .photobar > span { min-width: 0; font-size: 15px; }
@@ -416,4 +424,6 @@ html:has(.camino-studio) { touch-action: pan-x pan-y; }
 /* Under the picture lies one thing at a time: the versions while they are compared, else the bar of the handles. */
 body[data-comparing='false'] .compare > :is(.reel, .mix), body[data-comparing='true'] .picture > .bar:not(.film, .preview) { display: none; }
 body[data-comparing='false'] .advice { top: auto; bottom: 18px; }
+/* Above lies the small picture. */
+body[data-comparing='true'][data-peek='true'] .advice { display: none; }
 body[data-comparing='false'] .picture:has(.bar) .advice { bottom: 76px; }

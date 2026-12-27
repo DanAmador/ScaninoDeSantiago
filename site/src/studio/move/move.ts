@@ -4,6 +4,7 @@ import { REDUCED_MOTION } from '../../config'
 import { ground, here, site } from '../frame'
 import * as photos from '../photos'
 import { now, running, tell } from '../state'
+import { fitted } from '../handles/glass'
 import { Body, type Stand, back, middleOf } from './body'
 import { grip } from './grip'
 import { drawn, solid, take } from './handover'
@@ -48,7 +49,7 @@ export function keep(): Stand {
 export function backTo(s: Stand) {
   past = past.filter((q) => q !== s)
   count()
-  if (free()) go(s)
+  if (free()) go(s, true)
 }
 
 // ---- views of the whole place
@@ -56,14 +57,16 @@ const free = () => {
   if (now().camera === 'photo') photos.leave('free')
   return take(true)
 }
-function go(s: Stand) {
+function go(s: Stand, exact = false) {
   hand?.forget()
-  body.fly(s)
+  body.fly(s, undefined, exact)
 }
 const jump = (s: () => Stand) => {
   remember()
   if (free()) go(s())
 }
+/** Flies there, with the way back kept. */
+export const jumpTo = (eye: THREE.Vector3, at: THREE.Vector3) => jump(() => body.facing(eye, at))
 /** Far enough to have all of it in the picture, from this side. */
 function around(az: number, pitch: number, near = 1): Stand {
   const { mid, size } = scan.scope_()
@@ -76,7 +79,8 @@ function around(az: number, pitch: number, near = 1): Stand {
 /** The part of the picture that no panel covers (on phones one lies over the lower half): how much of it, and where its middle is, -1 to 1. */
 export function clear() {
   const g = site.gl!.domElement.getBoundingClientRect()
-  const [top, end] = matchMedia('(max-width: 800px)').matches ? [70, Math.min(g.bottom, innerHeight * 0.55 - 62) - g.top] : [0, g.height]
+  // On phones the small picture lies across the top.
+  const [top, end] = matchMedia('(max-width: 800px)').matches ? [Math.max(70, (document.querySelector('.peek')?.getBoundingClientRect().bottom ?? 0) + 6 - g.top), Math.min(g.bottom, innerHeight * 0.55 - 62) - g.top] : [0, g.height]
   return { free: (end - top) / g.height, up: 1 - (top + end) / g.height }
 }
 export const frameBall = (at: THREE.Vector3, r: number) => jump(() => {
@@ -132,7 +136,7 @@ export function hands(el: HTMLElement) {
   }
 }
 
-/** The drawn camera goes where the body is. The lens and the raised picture on upright screens stay those of the site. */
+/** The drawn camera goes where the body is. The raised picture on upright screens stays that of the site, the lens comes from glass.ts. */
 function put(cam: THREE.PerspectiveCamera) {
   cam.near = Math.min(2, Math.max(0.05, body.dist * 0.01))
   cam.far = 90000
@@ -163,6 +167,7 @@ export function wake(dt: number, cam: THREE.PerspectiveCamera, camera: 'visitor'
     if (since === 'free') body.rest()
     since = camera
   }
+  fitted(cam, dt)
   if (camera !== 'photo') body.lens.copy(cam.projectionMatrixInverse)
   if (camera === 'free') {
     const { mid, size } = scan.scope_()

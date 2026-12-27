@@ -1,5 +1,6 @@
 // Draws a .spz on the processor, no graphics card. node draw.mjs job.json
-// job: {spz, rotation, scale, offset, views:[{out,w,h, eye,at,up,fov | top:[x0,z0,x1,z1], ymin,ymax, box, depth}]}  world = metres east, up, south of the place
+// job: {spz, rotation, scale, offset, views:[{out,w,h, eye,at,up,fov | top:[x0,z0,x1,z1], ymin,ymax, box, round:[x,z,r], right, depth}]}  world = metres east, up, south of the place
+// round: only what lies within r of a spot, as the site cuts a scan. right: share of the width the picture is moved aside for the words.
 import fs from 'node:fs'; import zlib from 'node:zlib'
 const job = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
 const b = zlib.gunzipSync(fs.readFileSync(job.spz)), ver = b.readUInt32LE(4), n = b.readUInt32LE(8), deg = b[12], frac = b[13]
@@ -36,6 +37,7 @@ for (const v of job.views) {
   for (let i = 0; i < n; i++) {
     const x = P[i * 3], y = P[i * 3 + 1], s = P[i * 3 + 2]
     if (y < (v.ymin ?? -1e9) || y > (v.ymax ?? 1e9) || (v.box && (x < v.box[0] || s < v.box[1] || x > v.box[2] || s > v.box[3]))) continue
+    if (v.round && Math.hypot(x - v.round[0], s - v.round[1]) > v.round[2]) continue
     if (v.rmin && Math.hypot(x - v.eye[0], y - v.eye[1], s - v.eye[2]) < v.rmin) continue
     z[i] = top ? -y : (x - v.eye[0]) * R[6] + (y - v.eye[1]) * R[7] + (s - v.eye[2]) * R[8]
     if (top || z[i] > (v.near ?? .05)) id.push(i)
@@ -46,7 +48,7 @@ for (const v of job.views) {
     const e = top ? [0, 0, 0] : v.eye, x = P[i * 3] - e[0], y = P[i * 3 + 1] - e[1], s = P[i * 3 + 2] - e[2]
     let px, py, J
     if (top) { const k = w / (top[2] - top[0]); px = (x - top[0]) * k; py = (s - top[1]) * k; J = [k, 0, 0, 0, 0, k] }
-    else { const a = R[0] * x + R[1] * y + R[2] * s, c = R[3] * x + R[4] * y + R[5] * s, d = z[i], k = F / d; px = w / 2 + a * k; py = h / 2 + c * k; J = [0, 1, 2].map((q) => k * (R[q] - a / d * R[6 + q])).concat([0, 1, 2].map((q) => k * (R[3 + q] - c / d * R[6 + q]))) }
+    else { const a = R[0] * x + R[1] * y + R[2] * s, c = R[3] * x + R[4] * y + R[5] * s, d = z[i], k = F / d; px = w / 2 + (v.right ?? 0) * w + a * k; py = h / 2 + c * k; J = [0, 1, 2].map((q) => k * (R[q] - a / d * R[6 + q])).concat([0, 1, 2].map((q) => k * (R[3 + q] - c / d * R[6 + q]))) }
     if (px < -w || px > 2 * w || py < -h || py > 2 * h) continue
     const [a, c, d, f, g, k] = V.subarray(i * 6, i * 6 + 6)
     const q = (u, t) => J[u] * (a * J[t] + c * J[t + 1] + d * J[t + 2]) + J[u + 1] * (c * J[t] + f * J[t + 1] + g * J[t + 2]) + J[u + 2] * (d * J[t] + g * J[t + 1] + k * J[t + 2])

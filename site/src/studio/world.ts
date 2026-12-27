@@ -7,19 +7,20 @@ import { type Stage, api, onView } from '../world/Scene'
 import { U } from '../world/shared'
 import { moor } from '../world/shift'
 import { footing } from '../world/splats'
+import { ballOf } from '../world/setup'
 import { waters } from '../world/water/waters'
 import { API, type Change, type Entry, type Ground, type Row, type Scenes, type Stored } from './api'
 import * as camera from './camera'
 import { carry } from './carry'
 import * as clean from './clean/live'
-import { equal, favourites, order, refresh, useDesk } from './desk'
+import { favourites, order, refresh, useDesk } from './desk'
 import { ground, here, lay, live, site } from './frame'
-import { choose, is, put as use } from './handles/store'
+import { choose, is } from './handles/store'
 import type { Ask } from './order'
 import { cut, yields } from './handles/simple'
 import * as photos from './photos'
-import { type Bag, changes, own, put, rejoin } from './settings'
-import { now, running, tell, useStudio } from './state'
+import { type Bag, changes, equal, own, put, rejoin } from './settings'
+import { first as overview, now, running, tell, useStudio } from './state'
 import * as versions from './versions'
 import * as views from './views'
 
@@ -49,8 +50,12 @@ const assets = (id: string) => given.get(id)?.assets ?? []
 /** A version, cut to the square that visitors see. That is the file the site would get, so its size and look are honest. */
 const assetOf = (id: string, way: string) => {
   const a = assets(id).find((a) => a.way === way)
-  return a && { ...a, url: new URL(`${API}cut?id=${id}&way=${way}&at=${a.at}`, location.href).href }
+  if (!a) return
+  const url = new URL(`${API}cut?id=${id}&way=${way}&at=${a.at}`, location.href).href
+  return { ...a, url: inHand.get(url)?.url ?? url }
 }
+/** On phones: the files of the present and the next one of the review, by their address. Browsers there do not reliably keep files this large. */
+const inHand = new Map<string, { id: string; url: string }>()
 const online = (p?: Place) => p?.studio?.published?.assets.find((a) => a.type === 'splat')
 
 // ---- settings
@@ -62,7 +67,7 @@ export const base = (id: string): Entry => pick(given.get(id)?.studio?.base ?? g
 export function entry(id: string): Entry {
   const [b, own] = [base(id), peeked?.id === id ? peeked.entry : now().drafts[id] ?? now().saved[id]]
   const e = put({ ...b, scene: yields(b.scene, own?.scene) }, own) as Entry
-  return e.scene ? { ...e, scene: cut(e.scene, own?.scene) } : e
+  return e.scene ? { ...e, scene: cut(e.scene, own?.scene, now().id === id ? now().only : undefined) } : e
 }
 /** Shows a place for a moment as if this were chosen, without changing anything. Nothing: back to what is. */
 export function peek(id: string, as?: Entry) {
@@ -86,7 +91,7 @@ export const editable = (id: string) => !given.get(id)?.studio?.state || shown.g
 function dress(p: PlaceNode) {
   const e = entry(p.id)
   const shift = p.scene?.shift
-  const laid = (s?: typeof p.scene) => JSON.stringify([s?.clean?.reach, s?.clean?.middle, s?.clean?.soft, s?.shift, s?.water])
+  const laid = (s?: typeof p.scene) => JSON.stringify([s?.clean?.reach, s?.clean?.middle, s?.clean?.soft, ballOf(s), s?.shift, s?.water])
   // All that says where the walk comes down, from how far it looks and where Dan stands meanwhile.
   const walked = () => JSON.stringify([p.s, p.x, p.z, p.view, p.scene?.walk, p.scene?.path, p.scene?.sphere, p.scene?.shift, p.scene?.clean?.reach, p.scene?.clean?.middle, p.scene?.limits?.yaw, p.scene?.dan])
   const reach = p.scene?.clean?.reach
@@ -116,6 +121,23 @@ function berth(p: PlaceNode) {
   const T = world.terrain
   moor(p, (p.position[0] - T.origin[0]) * T.mPerLon, -(p.position[1] - T.origin[1]) * T.mPerLat, world.route, world.route.stages.findIndex((s) => s.id === p.stage))
 }
+/** Is what lies outside of the sphere cut away in the picture now? */
+export const cuts = (id: string) => !!ballOf(editable(id) ? entry(id).scene : world.byId.get(id)?.scene)
+/** What is online stays as it was published, but for that switch. */
+const asked = (id: string, s: Entry['scene']) => cut(s, s?.clean?.ball ? s : undefined, now().id === id ? now().only : undefined)
+/** Puts the settings of a place on it once more: the switch "Only inside the sphere" says something else for the open one. */
+function again(id?: string) {
+  const p = id ? world?.byId.get(id) : undefined
+  if (!p?.splat) return
+  if (editable(p.id)) return dress(p)
+  p.scene = asked(p.id, given.get(p.id)?.studio?.published?.scene)
+  if (site.stage) site.stage.splats.relay(p.id)
+}
+useStudio.subscribe((a, b) => {
+  if (a.only === b.only && a.id === b.id) return
+  if (a.id !== b.id && b.only !== undefined) again(b.id)
+  if (a.only !== b.only || a.only !== undefined) again(a.id)
+})
 function redraft(id: string, next: Entry | undefined, saved = now().saved[id] ?? {}) {
   // Whatever is changed now is what one wants to see.
   if (peeked?.id === id) peeked = undefined
@@ -129,7 +151,13 @@ function redraft(id: string, next: Entry | undefined, saved = now().saved[id] ??
   if (p && editable(id)) dress(p)
 }
 /** Changes how a place is shown, at once and only here. null takes a value away. */
-export const draft = (id: string, change: Omit<Change, 'id'>) => redraft(id, own(put(now().drafts[id] ?? now().saved[id], change), base(id)) as Entry)
+export function draft(id: string, change: Omit<Change, 'id'>) {
+  const next = put(now().drafts[id] ?? now().saved[id], change) as Entry
+  const mine = own(next, base(id))
+  // The worked-out sphere, taken as it is, says something: from then on it cuts.
+  const sphere = next.scene?.sphere
+  redraft(id, (sphere ? put(mine, { scene: { sphere } }) : mine) as Entry)
+}
 /** Back to what is saved. */
 export const undo = (id: string) => redraft(id, undefined)
 /** Something was saved, perhaps on another device. What was changed here since `from` stays changed. */
@@ -198,6 +226,18 @@ export async function save(id: string): Promise<string> {
   }
 }
 
+/** Takes back what was saved: on the laptop it is again as in `was`, and what was changed then is here once more, not saved. What was
+ *  changed since stays. '' when it is done. */
+export async function unsave(id: string, was: Entry, is: Entry): Promise<string> {
+  const mine = chosen(id)
+  redraft(id, rejoin(now().saved[id] ?? {}, is, was) as Entry)
+  const put_ = chosen(id)
+  const wrong = await save(id)
+  // Somebody may have pulled at something in this moment.
+  redraft(id, rejoin(mine, put_, chosen(id)) as Entry)
+  return wrong
+}
+
 // ---- versions
 /** Places that stand where all their versions stand, on the same ground, so that these can be compared. */
 const even = new Set<string>()
@@ -232,7 +272,7 @@ function seat(id: string, way: string, open = false) {
   if (editable(id) || from === g) dress(p)
   else {
     p.view = from.view
-    p.scene = from.scene
+    p.scene = asked(p.id, from.scene)
     berth(p)
   }
   if (!trained && p.splat && clean.needsOriginal(p, g.studio?.cleaned)) p.splat = { ...p.splat, source: 'run' }
@@ -395,7 +435,7 @@ export function sighted(done: boolean) {
   // Also when it is still on screen: the other one may be on its way.
   if (to && (to !== (now().way ?? ONLINE) || versions.holds(now().id!))) void look(to)
 }
-export const showWay = (w: string) => void look(w)
+export const showWay = (w: string) => { tell({ judging: true }); void look(w) }
 
 /** The version whose ground all others stand on: Claude's pick, or else the recommended one. */
 const footed = (row?: Row) => (row?.pick && row.ways.some((w) => w.way === row.pick!.way) ? row.pick.way : row?.way)
@@ -406,8 +446,8 @@ function gather(id: string) {
   const l = site.stage?.splats.live.get(id)
   if (even.has(id) && l?.ready && l.mesh && !versions.holds(id)) versions.join(id, l, source(id, shown.get(id)!))
 }
-/** Opens a place. Without a version, the one most worth seeing. */
-export async function open(id: string, way?: string) {
+/** Opens a place. Without a version, the one most worth seeing. again: the page itself was opened with it. */
+export async function open(id: string, way?: string, again = false) {
   const p = world.byId.get(id)
   const row = now().rows.find((r) => r.id === id)
   way ??= opening(row)
@@ -416,7 +456,7 @@ export async function open(id: string, way?: string) {
   const before = now()
   if (before.id && before.id !== id) back(before.id)
   photos.clear()
-  tell({ screen: 'place', id, way, blind: undefined, camera: 'visitor', raw: false, shot: -1, pointing: false, mark: useDesk.getState().marks[id] })
+  tell({ screen: 'place', ...(before.screen !== 'place' && { from: before.screen }), id, way, blind: undefined, camera: 'visitor', raw: false, shot: -1, pointing: false, mark: useDesk.getState().marks[id] })
   address(way)
   const to = way ?? ONLINE
   const old = shown.get(id)
@@ -424,14 +464,68 @@ export async function open(id: string, way?: string) {
   const ready = old === to && p.splat && !get().failed[id] && (even.has(id) || !given.get(id)?.studio?.state)
   const { stage } = site
   if (!stage) return void (first = { id, way })
-  const known = views.last(id)
-  enter(p, !!known || before.screen !== 'map' || Math.hypot(stage.rig.pose.x - p.x, stage.rig.pose.z - p.z) > 40000)
+  // Only a reload finds the view one had. Whoever opens it sees the whole path first.
+  const known = again ? views.last(id) : undefined
+  enter(p, true)
   if (known) views.restore(p, known)
-  else void lend(p)
+  else overview.open?.(id)
   if (given.get(id)?.studio?.state || now().rows.some((r) => r.id === id && !r.phone)) void photos.hang(id)
   // Another device may have saved something meanwhile.
   stored().then((of) => settled(id, of(id)), () => {})
   if (!ready) await bring(id, to)
+}
+/** The next one of the review (review/queue.ts). */
+let then: { id: string; stop: AbortController; asked?: boolean } | undefined
+/** This one is looked at next: it is fetched while the present one is on screen. */
+export function soon(id?: string) {
+  if (then?.id === id) return
+  then?.stop.abort()
+  then = id ? { id, stop: new AbortController() } : undefined
+  for (const [k, f] of inHand)
+    if (f.id !== id && f.id !== now().id) {
+      URL.revokeObjectURL(f.url)
+      delete world.info[f.url]
+      inHand.delete(k)
+    }
+}
+/** Asked every frame. The present one comes first: nothing is fetched until all of it is here and one has begun to look at it. */
+function fetching(): string | undefined {
+  const { id } = now()
+  if (!then || then.id === id || !get().ready || live()?.ready !== true || whose !== id) return
+  const { held, coming } = versions.useVersions.getState()
+  if (!then.asked && (coming || Object.values(held).some((h) => h.state === 'loading') || performance.now() - came < 1200)) return
+  if (!then.asked) {
+    then.asked = true
+    void ready_(then).catch(() => {})
+  }
+  // A phone has no room for two: there only its file is fetched.
+  return PHONE || !world.byId.get(then.id)?.splat ? undefined : then.id
+}
+/** Since when the present one stands, and which one that is. Nothing yet: 0. */
+let came = 0
+let whose = ''
+export const arrived = () => (whose === now().id ? came : 0)
+async function ready_({ id, stop }: NonNullable<typeof then>) {
+  const row = now().rows.find((r) => r.id === id)
+  const way = opening(row)
+  // The phone scans stream, and their first piece is small.
+  if (!way || way === ONLINE || !given.get(id)?.studio?.state) return
+  // Finished since the page was opened: open() asks for the places again then.
+  if (assetOf(id, way)?.at !== row!.ways.find((w) => w.way === way)?.at) return
+  await measure(id, way)
+  if (stop.signal.aborted || now().id === id) return
+  if (!PHONE) {
+    if (shown.get(id) !== way && !site.stage?.splats.live.has(id)) seat(id, way, true)
+    return
+  }
+  const { url } = assetOf(id, way)!
+  if (inHand.has(url) || url.startsWith('blob:')) return
+  const r = await fetch(url, { signal: stop.signal, priority: 'low' } as RequestInit)
+  const file = r.ok && (await r.blob())
+  if (!file || stop.signal.aborted) return
+  const at = URL.createObjectURL(file)
+  world.info[at] = world.info[url]
+  inHand.set(url, { id, url: at })
 }
 /** On phones a place that is left gets the light file of the site again. */
 function back(id: string) {
@@ -469,23 +563,6 @@ function enter(p: PlaceNode, cut = false) {
   if (was || cut) rig['back'] = { mode: 'free', pose: { ...rig.pose, x: p.x, z: p.z, dist: 9000, pitch: 0.9, lift: 0 } }
   if (cut) f.t = 1
 }
-/** Where nobody has chosen a view yet, one comes in by the arrival view that the night suggests, if there is one: by itself the walk
- *  may look from behind a hill. It belongs to opening the place, so whoever has moved meanwhile is left alone. */
-async function lend(p: PlaceNode) {
-  lent = undefined
-  use({ lent: undefined })
-  const own = () => { const e = entry(p.id); return !!e.scene?.walk || !!e.view?.fixed || !!e.scene?.path }
-  if (own()) return
-  const flight = site.stage!.rig['flight']
-  const { ready } = await import('./handles/ready')
-  const part = (await Promise.race([ready(p.id, p.transform, p.s), wait(2500).then(() => undefined)]))?.tips.find((t) => t.key === 'arrive')?.part
-  const { rig } = site.stage!
-  if (!part || now().id !== p.id || now().camera !== 'visitor' || own() || (rig['flight'] && rig['flight'] !== flight)) return
-  lent = () => { const e = put(entry(p.id), part) as Entry; return rig.berth({ ...p, view: e.view, scene: e.scene }) }
-  if (rig['flight']) rig['flight'].to = lent
-  use({ lent: p.id })
-}
-let lent: (() => ReturnType<Stage['rig']['berth']>) | undefined
 /** Flies to what a visitor sees first. A camera path starts to play. */
 export const arrive = (p: PlaceNode) => enter(p)
 
@@ -507,6 +584,8 @@ function drawing(w: Stage, raw: boolean, board: boolean) {
     ;(scene as THREE.Scene).background = hide ? RAW : null
   }
   const { splats } = w
+  // Trees and grass without land would hang in the air.
+  w.scenery.bare = raw
   splats.fog = !raw
   // Walking through it freely, nothing makes way for the eye.
   splats.front = now().camera === 'visitor'
@@ -518,6 +597,7 @@ function drawing(w: Stage, raw: boolean, board: boolean) {
     const m = l.mesh
     if (!m) continue
     const own = l.place.id === id
+    const cut = m.objectModifiers?.[0] ?? l.cut!.modifier
     // Versions side by side are looked after in versions.ts, and only the one online shows its raw self with the same file.
     const many = own && versions.holds(id!)
     if (!many) m.visible = !board && (!raw || own)
@@ -526,8 +606,8 @@ function drawing(w: Stage, raw: boolean, board: boolean) {
     if (many) versions.wear(modifier, plain, all && !PHONE)
     if (many && now().way) continue
     // Every change costs a new shader, so only when something differs.
-    if (m.objectModifiers?.[0] !== (bare ? undefined : modifier)) {
-      m.objectModifiers = bare ? [] : [modifier]
+    if (m.objectModifiers?.[1] !== (bare ? undefined : modifier)) {
+      m.objectModifiers = bare ? [cut] : [cut, modifier]
       m.updateGenerator()
     }
     // Floaters are looked for in the original: the light file of the site has other points.
@@ -569,7 +649,10 @@ function view(w: Stage, cam: THREE.PerspectiveCamera, dt: number, gl: THREE.WebG
     world_.onAfterRender = (gl) => versions.taken(gl, world_)
     camera.canvas(gl.domElement)
     w.rig.margin = 0
-    if (first) void open(first.id, first.way)
+    const ahead = w.rig.ahead.bind(w.rig)
+    // While the way in and out is played, the next one along the way stands there in time, as for visitors.
+    w.rig.ahead = () => (now().screen === 'place' && !running.on ? fetching() : ahead())
+    if (first) void open(first.id, first.way, true)
     first = undefined
   }
   let p = here()
@@ -583,15 +666,11 @@ function view(w: Stage, cam: THREE.PerspectiveCamera, dt: number, gl: THREE.WebG
     lay(p, U.uExag.value)
     const l = live()
     // Versions change without rising out of the ground each time.
+    if (l?.ready && whose !== p.id) [whose, came] = [p.id, performance.now()]
     if (l?.ready) {
       l.form = 1
       if (!running.on) l.land = l.slow = 1
       gather(p.id)
-    }
-    // Until the scan stands on its own ground, its height is not known.
-    if (lent && !w.rig['flight']) {
-      if (now().camera === 'visitor') w.rig.pose = { ...(w.rig.goal = lent()) }
-      if (now().camera !== 'visitor' || (l?.ready && l.land > 0.98)) lent = undefined
     }
     // Only for whoever looks as a visitor does: the words stand on the left there.
     w.rig.margin += (+(now().guest && now().camera === 'visitor') - w.rig.margin) * (1 - Math.exp(-dt * 6))

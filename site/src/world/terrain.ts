@@ -530,9 +530,10 @@ const within = (c: Square, x: number, z: number) => x > c.x + 0.03 * c.size && z
 /** Height h, `off` metres out at sea, after the shoreline took from it: the same sum as in the shader. */
 const sinks = (h: number, off: number, open: number) => h + (Math.min(h, Math.max(0, -off - 6) + 200 * (1 - smooth(-70, -45, off))) - h) * open
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1], [1, 1], [-1, -1]]
-/** A square of n by n values at a point of it, 0 to 1 both ways, evenly between them. */
+/** A square of n by n values at a point of it, 0 to 1 both ways, evenly between them. Beyond the middle of the outermost ones they go on
+ *  as they are: past them there is nothing to read, and a height that is no number takes the camera with it. */
 const read = (d: ArrayLike<number>, n: number, q: number, r: number) => {
-  const u = q * n - 0.5, v = r * n - 0.5
+  const u = Math.min(n - 1.001, Math.max(0, q * n - 0.5)), v = Math.min(n - 1.001, Math.max(0, r * n - 0.5))
   const i = Math.floor(u), j = Math.floor(v)
   const f = u - i, g = v - j, k = j * n + i
   return (d[k] * (1 - f) + d[k + 1] * f) * (1 - g) + (d[k + n] * (1 - f) + d[k + n + 1] * f) * g
@@ -1361,6 +1362,10 @@ export class Terrain {
     const p = this.patches.get(id)
     if (!p) return
     this.patches.delete(id)
+    // The hole in the land under it closes with it. Its slot is only given out afresh in the next picture, and until then one looked
+    // through the land into the sky.
+    const slot = p.mesh.material.uniforms.uSelf.value
+    if (slot >= 0) U.uCut.value[slot].w = 0
     this.group.remove(p.mesh)
     p.mesh.geometry.dispose()
     p.mesh.material.uniforms.uPatch.value.dispose()

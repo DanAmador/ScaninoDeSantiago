@@ -265,11 +265,11 @@ export class Body implements Stand {
   letGo() {
     this.grip = undefined
   }
-  /** Over there without a cut. */
-  fly(to: Stand, secs = 0.75) {
+  /** Over there without a cut. exact: somebody stood there before, so it is allowed, also below the usual height above the ground. */
+  fly(to: Stand, secs = 0.75, exact = false) {
     this.rest()
-    to = { ...to, at: to.at.clone(), pitch: clamp(to.pitch, ...TILT) }
-    to.at.y = Math.max(to.at.y, this.place.floor(to.at))
+    to = { ...to, at: to.at.clone(), pitch: exact ? to.pitch : clamp(to.pitch, ...TILT) }
+    if (!exact) to.at.y = Math.max(to.at.y, this.place.floor(to.at))
     if (this.still) return this.set(to)
     this.trip = { from: this.copy(), to, t: 0, secs }
   }

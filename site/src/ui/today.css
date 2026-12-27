@@ -1,0 +1,87 @@
+/* The day line, the days on the height strip, and the sign while somebody explores. Loaded after ui.css. */
+.today { display: flex; align-items: center; gap: 4px; width: max-content; max-width: 100%; margin-left: -12px; }
+.today button { display: flex; align-items: center; gap: 2px; white-space: nowrap; color: var(--soft); font-variant-numeric: tabular-nums; }
+.today button:hover { color: var(--amber); }
+.today button:disabled { visibility: hidden; }
+.today button:first-child:disabled { display: none; }
+.today svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.today .which { position: relative; display: grid; justify-items: start; align-content: center; gap: 0; padding: 2px 12px 7px; line-height: 1.25; text-align: left; color: var(--ink); min-width: 0; }
+.today .which b { font: 500 19px/1.25 var(--serif); }
+.today .which .date, .today .which .far { margin-left: 12px; color: var(--soft); }
+.today .leads { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.today .which:hover .leads, .today .which:hover b { color: var(--amber); }
+/* How much of the day has been walked. */
+.today i { position: absolute; left: 12px; right: 12px; bottom: 1px; height: 2px; border-radius: 1px; background: linear-gradient(90deg, var(--amber) calc(var(--far) * 100%), #f4e8d640 0); }
+.today:first-child:last-child { margin-top: 0; }
+.today + .bar { padding-top: 24px; }
+
+.strip { position: absolute; inset: -4px 0 0; pointer-events: auto; cursor: pointer; touch-action: none; }
+.timeline input { pointer-events: none; }
+.strip > span { position: absolute; top: 4px; bottom: 0; padding-left: 5px; border-left: 1px solid #f4e8d680; font-size: 12px; line-height: 1.1; color: var(--soft); text-shadow: 0 0 4px #101628, 0 0 2px #101628; pointer-events: none; transition: background 0.2s; }
+.strip > span:first-child { border-left-color: transparent; }
+.strip > .now { background: #f4e8d62e; color: var(--ink); font-weight: 500; }
+.strip > .over { background: #f4e8d63d; }
+.strip .tip { bottom: 74px; z-index: 1; pointer-events: none; white-space: nowrap; }
+.timeline line { stroke-width: 1; }
+
+.sign { position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 24px); transform: translateX(-50%); max-width: calc(100% - 40px); padding: 8px 20px; border-radius: 22px; background: #161d30d9; text-shadow: none; color: #f4e8d6cc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: rise 0.4s both; }
+.sign b { font: 500 19px/1.2 var(--serif); color: var(--amber); }
+.ui section.place .acts .explore.on { background: var(--amber); color: #161d30; font-weight: 500; }
+.ui section.place .acts .explore.on:hover { background: #ffd29d; }
+/* What belongs to the walk steps back, but can be reached. */
+.exploring .bar, .exploring .today { opacity: 0.35; transition: opacity 0.4s; }
+.exploring .bar:is(:hover, :focus-within), .exploring .today:is(:hover, :focus-within) { opacity: 1; }
+.playing .today button:not(.which) { opacity: 0; transition: opacity 1.5s 2.5s; }
+
+@media (min-width: 701px) {
+  .now { bottom: 176px; }
+  section.place { bottom: 172px; }
+  .today + .bar { margin-top: 0; }
+  .ui::after { height: 190px; }
+  .ui:not(.overview) .hint { position: absolute; right: 0; top: 14px; margin: 0; }
+}
+@media (max-width: 700px) {
+  /* A row of its own above the strip, as wide as the screen: the days beside it lie under the thumbs. */
+  .today { width: 100%; justify-content: space-between; margin: 0 -8px; width: calc(100% + 16px); }
+  .today button > span:not(.leads) { display: contents; }
+  .today button:not(.which) > span { display: none; }
+  .today button:not(.which) { min-width: 48px; justify-content: center; font-size: 18px; color: var(--ink); }
+  .today button:first-child:disabled { display: flex; }
+  .today .which { flex: 0 1 auto; justify-items: center; text-align: center; font-size: 15px; }
+  .today .which > span:first-child { display: block; white-space: nowrap; }
+  .today .which b { font-size: 18px; }
+  .today .which .date { margin-left: 8px; }
+  .today .which .far { display: none; }
+  .today + .bar { padding-top: 20px; }
+  .bar .timeline { height: 36px; }
+  .strip > span { padding-left: 0; border-left-color: #f4e8d64d; font-size: 0; }
+  /* Over the day line, which says the same about where one is. */
+  .strip .tip { bottom: 54px; }
+  .ui::after { height: 230px; }
+  /* Only what matters on the way: the path has the picture. */
+  .now .facts { display: none; }
+  .now, .free .now { bottom: calc(env(safe-area-inset-bottom) + 188px); }
+  .path .now p { margin-top: -2px; }
+  section.place { bottom: calc(env(safe-area-inset-bottom) + 172px); }
+  .place section.place { bottom: calc(env(safe-area-inset-bottom) + 200px); }
+  section.place::before { bottom: calc(env(safe-area-inset-bottom) * -1 - 200px); }
+  .path .zoom { display: none; }
+  .free .zoom { bottom: calc(env(safe-area-inset-bottom) + 190px); }
+  .hint { text-align: center; }
+  .path .hint { position: absolute; bottom: 100%; left: 0; margin: 0; text-align: left; }
+  .path .hint ~ .today { margin-top: 0; }
+  .return { bottom: auto; top: calc(env(safe-area-inset-top) + 76px); }
+  .opening { bottom: calc(env(safe-area-inset-bottom) + 180px); }
+}
+@media (max-height: 480px) {
+  .today .leads, .today .far { display: none; }
+  .now, section.place { bottom: calc(env(safe-area-inset-bottom) + 122px); }
+  .today + .bar { padding-top: 18px; }
+}
+/* The narrowest phones: all buttons in one row, or a second one pushes the day line up over those of the scan. */
+@media (max-width: 350px) {
+  .bar { flex-wrap: wrap; gap: 0; }
+  .play, .step { width: 44px; }
+  .play { margin-left: -12px; }
+  .bar button:not(.play) { padding: 0 6px; white-space: nowrap; }
+}

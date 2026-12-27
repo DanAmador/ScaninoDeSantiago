@@ -4,7 +4,7 @@ import { lookOf, moved, swung } from '../../world/water/settings'
 import { waters } from '../../world/water/waters'
 import type { Entry } from '../api'
 import type { Part } from './history'
-import { type Grip, type Seg, add as addKinds, along, flat, side } from './kinds'
+import { type Grip, type Seg, add as addKinds, along, flat, kind, side } from './kinds'
 import { type Ctx, V, amid, metres, round, wind } from './look'
 import { is, put as tell } from './store'
 import { type Dial, type Item, add as addLines } from './table'
@@ -109,6 +109,10 @@ addKinds({
   spot: (c) => { const w = listOf(c)[pondOf(c)]; return w && hold(c, lies(c, w)) },
   lines: (c, e) => { const w = listOf(c, e)[pondOf(c)]; return w ? ringsOf(lies(c, w, e)) : [] },
   faint: (c) => listOf(c).flatMap((w, k) => (k === pondOf(c) ? [] : ringsOf(lies(c, w)))),
+  calm: {
+    lines: (c) => listOf(c).flatMap((w) => ringsOf(lies(c, w))),
+    grips: (c) => kind('water')!.grips!(c).filter((g) => g.id === 'middle').map((g) => ({ ...g, word: 'Water' })),
+  },
   presses: (c) => listOf(c).flatMap((w, k) => (k === pondOf(c) ? [] : [{ id: 'pond' + k, at: hold(c, lies(c, w)), icon: 'dot' as const, name: `Water ${k + 1}`, go: () => tell({ pond: k }) }])),
   grips: (c) => {
     const i = pondOf(c)

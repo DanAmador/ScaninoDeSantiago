@@ -11,7 +11,7 @@ export interface Handles {
   /** The group of the panel that is open, and the setting that was chosen. Only that one can be dragged. */
   group?: Group
   key?: string
-  /** Everything over the picture is put away. */
+  /** Everything over the picture is put away, the small one too, for a clean look at the splat. It stays so from scan to scan and after a reload. */
   hidden: boolean
   tips: Tip[]
   /** What the night found out about the place. Nothing until it is here. */
@@ -30,15 +30,22 @@ export interface Handles {
   /** The chosen dot of the path, and whether it is the spot looked at instead. The chosen water. */
   dot: number
   aim: boolean
+  /** Where on the path it was pressed last, as a share of the way: a dot can be put there. */
+  at?: number
   pond: number
   /** "More" is open: everything one hardly ever needs. */
   rest: boolean
   /** Opened from "Next to check": this part opens as soon as the scan is here. */
   want?: Name
-  /** The place that was opened with an arrival view nobody has chosen yet. */
-  lent?: string
 }
-export const useHandles = create<Handles>(() => ({ hidden: false, tips: [], preview: false, before: false, dragging: false, away: false, more: false, dot: 0, aim: false, pond: 0, rest: false }))
+const HIDDEN = 'camino-studio-clean'
+const hidden = (() => { try { return localStorage.getItem(HIDDEN) === 'true' } catch { return false } })()
+/** All of it away, or back again. */
+export function hide(on = !is().hidden) {
+  put({ hidden: on })
+  try { localStorage.setItem(HIDDEN, String(on)) } catch { /* Everything is there again next time. */ }
+}
+export const useHandles = create<Handles>(() => ({ hidden, tips: [], preview: false, before: false, dragging: false, away: false, more: false, dot: 0, aim: false, pond: 0, rest: false }))
 export const is = useHandles.getState
 export const put = useHandles.setState
 /** Chooses a setting, and opens its group. Nothing: lets go of it. */
@@ -47,7 +54,7 @@ export function choose(key?: string, group?: Group) {
 }
 export const open = (group?: Group) => put({ group, key: undefined, more: false })
 /** Opens one of the five parts; nothing: closes them. */
-export const part = (key?: Name) => put({ key, group: key && 'simple', more: false, dot: 0, aim: false, pond: 0, want: undefined })
+export const part = (key?: Name) => put({ key, group: key && 'simple', more: false, dot: 0, aim: false, at: undefined, pond: 0, want: undefined })
 
 /** "Before": without what was not saved yet, or without anything chosen. */
 export function before(on: boolean) {

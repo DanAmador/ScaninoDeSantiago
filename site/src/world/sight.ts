@@ -1,5 +1,6 @@
 import type { SplatMesh } from '@sparkjsdev/spark'
 import * as THREE from 'three'
+import { outside } from './ball'
 
 // What a scan holds along a line of sight and around a spot, read from the points as Spark keeps them. Everything here runs
 // through all points that are drawn, some milliseconds, so it is for single presses and not for every frame.
@@ -34,7 +35,7 @@ export function points(m: SplatMesh): Points | undefined {
 
 /** All 65536 half numbers, worked out once somebody presses. */
 let halves: Float32Array | undefined
-const floats = () => (halves ??= Float32Array.from({ length: 65536 }, (_, i) => THREE.DataUtils.fromHalfFloat(i)))
+export const floats = () => (halves ??= Float32Array.from({ length: 65536 }, (_, i) => THREE.DataUtils.fromHalfFloat(i)))
 /** Spark draws a point out to here, squared and in units of its size. */
 const EDGE = 6.5
 const sizes = (e: Encoding) => Float32Array.from({ length: 256 }, (_, i) => (i ? Math.exp(e.lnScaleMin + ((i - 1) * (e.lnScaleMax - e.lnScaleMin)) / 254) : 0))
@@ -52,8 +53,9 @@ function turnOf(code: number, out: THREE.Quaternion) {
 }
 
 /** How much light comes through from `eye` to each of the spots, 0 to 1. All in the splat's own axes. What lies within `room` of a
- *  spot is not in its way: that is the thing itself, and what it stands on. `most`: points larger than this are not drawn. */
-export function through(p: Points, eye: THREE.Vector3, spots: THREE.Vector3[], room: number, most = Infinity): number[] {
+ *  spot is not in its way: that is the thing itself, and what it stands on. `most`: points larger than this are not drawn,
+ *  nor those outside of `ball`. */
+export function through(p: Points, eye: THREE.Vector3, spots: THREE.Vector3[], room: number, most = Infinity, ball?: THREE.Vector4): number[] {
   const size = sizes(p.enc)
   const { list, drawn, n } = p
   const rays = spots.map((s) => {
@@ -79,6 +81,7 @@ export function through(p: Points, eye: THREE.Vector3, spots: THREE.Vector3[], r
     const x = float[w1 & 65535] - ex
     const y = float[w1 >>> 16] - ey
     const z = float[w2 & 65535] - ez
+    if (ball && outside(ball, x + ex, y + ey, z + ez)) continue
     const along = x * mx + y * my + z * mz
     if (along < -spread || along > far + spread) continue
     const wide = 2.55 * big + spread
@@ -103,8 +106,8 @@ export function through(p: Points, eye: THREE.Vector3, spots: THREE.Vector3[], r
 }
 
 /** How far from `eye` in the direction `d` (length 1) the scan stands in the way: where half of the light is gone. All in the
- *  splat's own axes. */
-export function hit(p: Points, eye: THREE.Vector3, d: THREE.Vector3, most = Infinity): number | undefined {
+ *  splat's own axes. ball: outside of it nothing is drawn, see ball.ts. */
+export function hit(p: Points, eye: THREE.Vector3, d: THREE.Vector3, most = Infinity, ball?: THREE.Vector4): number | undefined {
   const size = sizes(p.enc)
   const { list, drawn, n } = p
   const float = floats()
@@ -118,6 +121,7 @@ export function hit(p: Points, eye: THREE.Vector3, d: THREE.Vector3, most = Infi
     const x = float[list[k + 1] & 65535] - eye.x
     const y = float[list[k + 1] >>> 16] - eye.y
     const z = float[list[k + 2] & 65535] - eye.z
+    if (ball && outside(ball, x + eye.x, y + eye.y, z + eye.z)) continue
     const t = x * d.x + y * d.y + z * d.z
     if (t <= 0) continue
     // Taken as a ball between its smallest and its largest size: close enough to know where a finger points.

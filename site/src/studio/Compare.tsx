@@ -3,6 +3,7 @@ import { REDUCED_MOTION } from '../config'
 import { API, type Row, type Way } from './api'
 import { type Item, choices, decided, favourites, fresh, judge, order, rank, reference, retired, wayLine, wayName, wayNumber } from './desk'
 import { type Ask, moved } from './order'
+import { useQueue } from './review/queue'
 import { comparing, now, tell, useStudio } from './state'
 import { again, blink, divide, hold, peek, useVersions } from './versions'
 import { ONLINE, blind, early, open as visit, pair, showWay, sighted } from './world'
@@ -62,7 +63,8 @@ export function Strip({ item, children }: { item: Item; children: ReactNode }) {
       const range = on.matches?.('input[type=range]')
       // The slider between two versions moves with Shift and the arrows; without Shift they choose a version, as everywhere.
       const own = range && (!on.closest('.mix') || e.shiftKey)
-      const n = e.key >= '1' && e.key <= '9' ? +e.key : 0
+      // While all splats are gone through the numbers say what is wrong, see review/Review.tsx.
+      const n = (two || !useQueue.getState().on) && e.key >= '1' && e.key <= '9' ? +e.key : 0
       const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
       const by = n ? (two ? list[n - 1] : list.find((w) => wayNumber(row, w) === n)) : undefined
       if (by) pickWay(by)

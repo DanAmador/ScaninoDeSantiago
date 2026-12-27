@@ -11,20 +11,26 @@ import { enter, everyCamera, hop, leave, nearest, openComment } from './photos'
 import { type Part as Tab, now, tell, useStudio } from './state'
 import { Mark } from './Mark'
 import { Say, useAway } from './review/Review'
+import { go, useQueue, walk } from './review/queue'
 import { advice } from './move/Views'
 import { drop } from './handles/history'
 import type { About as Found } from './handles/about'
-import { isPart } from './handles/parts'
+import { ctx } from './handles/look'
+import { ABOUT, isPart } from './handles/parts'
+import { cutTo, offered, onlyIn } from './handles/sphere'
+import { aboutOf } from './status/known'
 import { ready } from './handles/ready'
 import { useHandles } from './handles/store'
 import { says } from './handles/table'
-import { ONLINE, editable, open, save, setRaw, show, useWork } from './world'
+import { ONLINE, cuts, editable, open, save, setRaw, show, useWork } from './world'
 
 const ALL: [Tab, string][] = [['versions', 'Versions'], ['look', 'Look'], ['photos', 'Photos'], ['comments', 'Comments'], ['facts', 'Facts']]
 
 /** Everything about one place, beside its picture. */
-export function Panel({ world, p, item, list, compare }: { world: World; p: PlaceNode; item: Item; list: Item[]; compare?: Item }) {
+export function Panel({ world, p, item, list, all, compare }: { world: World; p: PlaceNode; item: Item; list: Item[]; all: Item[]; compare?: Item }) {
+  const queue = useQueue((q) => q.on)
   const { row } = item
+  const from = useStudio((q) => q.from)
   const TABS = row && row.ways.length + +item.live > 1 ? ALL : ALL.slice(1)
   const chosen = useStudio((q) => q.part)
   const up = useStudio((q) => q.up)
@@ -68,11 +74,13 @@ export function Panel({ world, p, item, list, compare }: { world: World; p: Plac
   }
 
   const i = list.findIndex((q) => q.id === p.id)
-  const step = (d: number) => {
+  const step = (d: 1 | -1) => {
+    // While all are being reviewed the arrows go the same way as there.
+    if (queue) return go(walk(all), d)
     const to = list[i < 0 ? 0 : (i + d + list.length) % list.length]
     if (to) void open(to.id)
   }
-  const alone = !list.some((q) => q.id !== p.id)
+  const alone = !queue && !list.some((q) => q.id !== p.id)
   const keys = (e: Press) => {
     const at = TABS.findIndex(([t]) => t === tab)
     const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
@@ -85,15 +93,15 @@ export function Panel({ world, p, item, list, compare }: { world: World; p: Plac
     <aside className='panel' aria-label={item.name} ref={el}>
       <div className='top' ref={top}>
         <nav>
-          <button className='back' onClick={toMap} aria-label='Back to the map'><Arrow /><span>Back to the map</span></button>
+          <button className='back' onClick={from === 'board' ? toBoard : toMap} aria-label={from === 'board' ? 'Back to all splats' : 'Back to the map'}><Arrow /><span>{from === 'board' ? 'Back to all splats' : 'Back to the map'}</span></button>
           <button className='turn' disabled={alone} onClick={() => step(-1)} aria-label='Previous splat' title='Previous splat'><Arrow /></button>
           <button className='turn' disabled={alone} onClick={() => step(1)} aria-label='Next splat' title='Next splat'><Arrow right /></button>
-          {tab === 'versions' && <button className='pull' aria-expanded={up} onClick={() => { if (up) el.current?.scrollTo({ top: 0 }); tell({ up: !up }) }}>{up ? 'Less' : 'More'}</button>}
+          {(queue || tab === 'versions') && <button className='pull' aria-expanded={up} onClick={() => { if (up) el.current?.scrollTo({ top: 0 }); tell({ up: !up }) }}>{up ? 'Less' : 'More'}</button>}
         </nav>
         <h2 ref={title} tabIndex={-1}>{item.name}</h2>
         <p className='why'><Mark group={item.group} live={item.live} phone={item.phone} />{about(item)}</p>
         {moved && <p className='tell'>This splat was placed again after its view was saved. Please look at it once more.</p>}
-        {compare && !unsorted(row) && row && !item.phone && <button className='onward' onClick={() => void open(compare.id)}>Next to compare: {compare.name}</button>}
+        {!queue && compare && !unsorted(row) && row && !item.phone && <button className='onward' onClick={() => void open(compare.id)}>Next to compare: {compare.name}</button>}
         {row && !item.phone && <Showing item={item} way={way} />}
       </div>
       <div className='tabs' role='tablist' aria-label='About this splat' onKeyDown={keys}>
@@ -112,6 +120,8 @@ export function Panel({ world, p, item, list, compare }: { world: World; p: Plac
   )
 }
 
+/** Back to the row one came from, see Status.tsx. */
+const toBoard = () => tell({ screen: 'board' })
 /** Back to where the map was left. After a link the walk itself stands in this scan: then the whole route is the map. */
 function toMap() {
   tell({ screen: 'map' })
@@ -227,7 +237,7 @@ function Comments({ item }: { item: Item }) {
           <li key={c.n} className={c.solved ? 'done' : ''}>
             <button className='see' onClick={() => void openComment(c)}>
               <span>{i}. {!!c.reasons?.length && <em>{sayOf({ text: '', reasons: c.reasons })}{c.text && '. '}</em>}{c.text}</span>
-              <small>{c.way !== (way ?? ONLINE) ? `About "${wayName(c.way)}"` : c.photo ? 'On a photo' : c.spot ? 'On the splat' : 'About this view'}, press to see it</small>
+              <small>{c.way !== (way ?? ONLINE) ? `About "${wayName(c.way)}"` : c.photo ? 'On a photo' : c.spot ? 'On the splat' : aboutOf(c) ? `About ${c.part ? ABOUT[c.part].name.toLowerCase() : 'the whole scan'}` : 'About this view'}{(c.view || c.part || c.spot || c.photo) && ', press to see it'}</small>
             </button>
             <button className='tick' aria-pressed={!!c.solved} aria-label={c.solved ? 'Solved, press to open it again' : 'Mark as solved'} title={c.solved ? 'Solved, press to open it again' : 'Mark as solved'} onClick={() => void send(() => note({ id, way: c.way, solve: c.n, on: !c.solved }))}>✓</button>
             <Remove onRemove={() => void send(() => note({ id, way: c.way, remove: c.n }))} />
@@ -353,6 +363,7 @@ function ofFlight(a: About): Line[] {
 // ---- on the picture
 export function Tools({ item }: { item: Item }) {
   const { raw, camera, guest, shape } = useStudio()
+  const inside = cuts(item.id)
   const own = !!item.row && !item.phone
   const [open_, fold] = useState(false)
   return (
@@ -366,6 +377,11 @@ export function Tools({ item }: { item: Item }) {
             {camera !== 'photo' && <Choice name='Camera' value={guest ? 'visitor' : 'free'} options={[['free', 'Move freely'], ['visitor', 'Limits of a visitor']]} onChange={(v) => (v === 'free' ? toFree() : toVisitor(true))} />}
           </div>
         )}
+      </div>
+      <div className='only'>
+        <Choice name='How much of the splat' value={inside ? 'in' : 'all'} options={[['in', 'Only inside the sphere', 'Sphere'], ['all', 'Everything', 'All']]} onChange={(v) => onlyIn(v === 'in')} />
+        <kbd aria-hidden>B</kbd>
+        {offered(item.id) && <button className='go' onClick={() => { const c = ctx(); if (c) cutTo(c) }}>Cut to this sphere</button>}
       </div>
       <span className='gap' />
       <button className='shape' aria-pressed={shape === 'phone'} onClick={() => tell({ shape: shape === 'phone' ? 'wide' : 'phone' })}>Phone shape</button>
@@ -401,7 +417,7 @@ export function Loading({ item }: { item: Item }) {
     )
   if (camera === 'photo' || blind) return null
   // With one of the five parts open a press in the picture belongs to it.
-  return <p className='advice'>{part === 'path' ? advice(guest).replace('mark a spot', 'add a dot on the line') : isPart(part) ? advice(guest).replace(/, (click|tap) to mark a spot/, '') : advice(guest)}</p>
+  return <p className='advice'>{part === 'path' ? advice(guest).replace('to mark a spot', 'the line to go there') : isPart(part) ? advice(guest).replace(/, (click|tap) to mark a spot/, '') : advice(guest)}</p>
 }
 
 /** Numbers on the picture, one for each open comment. photos.ts puts them in their places. */

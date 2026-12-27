@@ -1,6 +1,7 @@
 import type { Vec3 } from '../journey'
-import { type Me, type Sphere, type Track, looks, points, trackOf } from './five'
+import { type Me, type Sphere, type Track, glassOf, looks, points, trackOf } from './five'
 import { spun } from './shift'
+import type { Glass } from './track'
 import type { Water } from './water/settings'
 
 /** How a place is shown: places[].scene in journey.json, chosen in the studio. A missing value means the usual picture.
@@ -54,6 +55,8 @@ export interface Setup {
     /** The middle of that circle, metres east and south of the place, and how soft its edge is: share of its radius. The middle for drone scans only. */
     middle?: [number, number]
     soft?: number
+    /** The sphere of this place cuts, see ball.ts: Dan chose it. Written down beside reach, never saved. The camera goes by reach and middle. */
+    ball?: boolean
     haze?: number
     /** Metres. Points larger than this are hidden. */
     largest?: number
@@ -148,19 +151,23 @@ export function coming(s: Setup | undefined, ds: number) {
 /** The older kind of camera path, given as views. */
 export const pathOf = (s?: Setup) => (s?.move === 'path' && s.path?.keys && s.path.keys.length > 1 ? { seconds: 12, ...s.path, keys: s.path.keys } : undefined)
 const point = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
-/** The sphere of this place as it lies now, turned and made larger with it. It cuts nothing by itself: what is shown of a scan ends
- *  where `clean` or its own measures say, and whoever writes down a sphere that Dan chose puts it there as well (parts.py, five.ts). */
+/** The sphere of this place as it lies now, turned and made larger with it. It cuts nothing by itself: whoever writes down a sphere
+ *  that Dan chose says so in `clean` as well (parts.py, five.ts). */
 export function roundOf(s?: Setup) {
   const q = s?.sphere
   return q && point(q.c) && q.r > 0 ? { c: moved(q.c, s), r: q.r * (s!.shift?.size ?? 1) } : undefined
 }
+/** The ball outside of which nothing of the scan is drawn, metres from the place as it lies now. */
+export const ballOf = (s?: Setup) => (s?.clean?.ball ? roundOf(s) : undefined)
+/** That ball was only worked out, and the switch of the studio lays it on: then it takes away from what is shown and never adds to it. */
+export const takes = (s?: Setup) => !!ballOf(s) && s?.clean?.reach === undefined
 /** The parts are written down as the scan was measured, before somebody turned it or made it larger by hand. */
 const moved = (v: Vec3, s?: Setup) => (s?.shift?.turn || s?.shift?.size ? spun(v, s.shift.turn, s.shift.size) : v)
 /** The way of the camera along this place as it lies now: chosen as a path, or in one of the older ways. */
-export function wayOf(s?: Setup): { eyes: Vec3[]; looks?: Vec3[]; seconds?: number; metres?: number } | undefined {
+export function wayOf(s?: Setup): { eyes: Vec3[]; looks?: Vec3[]; glass?: Glass[]; seconds?: number; metres?: number } | undefined {
   const t = trackOf(s)
   if (!t || !points(t).every(point)) return
   const to = t.look && looks(t, t.in)
-  return { eyes: points(t).map((v) => moved(v, s)), looks: to?.every(point) ? to.map((v) => moved(v, s)) : undefined, seconds: t.seconds, metres: t.metres }
+  return { eyes: points(t).map((v) => moved(v, s)), looks: to?.every(point) ? to.map((v) => moved(v, s)) : undefined, glass: glassOf(t), seconds: t.seconds, metres: t.metres }
 }
-export { fogOf } from './five'
+export { fogOf, said } from './five'

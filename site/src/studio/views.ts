@@ -8,7 +8,7 @@ import { now, tell } from './state'
 
 // Where the camera stood in each place, and a few places worth standing at.
 
-const KEPT = 'camino-studio-cameras'
+const KEPT = 'camino-studio-stands'
 /** visitor: the site's own camera, from the place. free: from and to, in metres from the place. */
 type View = { camera: 'visitor'; pose: Pose } | { camera: 'free'; eye: Vec3; look: Vec3 }
 const known: Record<string, View> = (() => {
@@ -71,7 +71,9 @@ function cells() {
   const image = l?.fx.mask.value.image as { data: Uint8Array; width: number } | undefined
   const patch = l && site.world!.info[l.place.splat?.url ?? '']?.patch
   if (!image || !patch || image.width !== patch.n) return
-  const { data, width: n } = image
+  const { width: n } = image
+  // Only what its sphere leaves, or the views would look at nothing.
+  const data = l.plan ?? image.data
   const at = (i: number) => new THREE.Vector3(((i % n) + 0.5 - n / 2) * patch.cell, 0, (Math.floor(i / n) + 0.5 - n / 2) * patch.cell)
   return { data, n, at }
 }

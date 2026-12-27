@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import type { Change, Entry } from '../api'
-import { equal } from '../desk'
-import { rejoin } from '../settings'
+import { equal, rejoin } from '../settings'
 import { now } from '../state'
 import { chosen, draft, restore, undo as fresh } from '../world'
 import { is } from './store'

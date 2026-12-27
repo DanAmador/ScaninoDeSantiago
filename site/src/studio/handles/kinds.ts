@@ -20,7 +20,7 @@ export interface Seg {
   pts: THREE.Vector3[]
   loop?: boolean
 }
-export type Icon = 'move' | 'turn' | 'up' | 'across' | 'along' | 'camera' | 'look' | 'sun' | 'person' | 'eye' | 'size' | 'in' | 'out' | 'dot' | 'bin'
+export type Icon = 'move' | 'turn' | 'up' | 'across' | 'along' | 'camera' | 'look' | 'sun' | 'person' | 'eye' | 'size' | 'in' | 'out' | 'dot' | 'bin' | 'fog'
 export interface Ray {
   o: THREE.Vector3
   d: THREE.Vector3
@@ -70,6 +70,8 @@ export interface Kind {
   faint?: (c: Ctx) => Seg[]
   grips?: (c: Ctx) => Grip[]
   presses?: (c: Ctx) => Press[]
+  /** How it is there while it is not the open one: a few thin lines, and only the handles one needs first. Their `id` is that of the full ones. */
+  calm?: { lines: (c: Ctx) => Seg[]; grips: (c: Ctx) => Grip[] }
   /** Says nothing of its own at present: only seen when it is chosen. */
   idle?: (c: Ctx) => boolean
   tags?: (c: Ctx) => { at: THREE.Vector3; text: string }[]
@@ -85,7 +87,7 @@ const UP = new THREE.Vector3(0, 1, 0)
 /** From which side the camera looks: grips on rings stand beside it, not behind the scan. Set when something is chosen. */
 /** Something that moves along without the signs being drawn anew: the camera of the film. */
 export const moving: { at?: THREE.Vector3 } = {}
-export const side = { az: 0, far: Infinity }
+export const side = { az: 0, far: Infinity, /** The camera looks steeply down or up. */ steep: false, /** To which side of the sphere its handle stands: where it is in the picture. */ rim: 0 }
 const dir = (az: number, r = 1) => new THREE.Vector3(Math.sin(az) * r, 0, Math.cos(az) * r)
 /** Where a ray meets the level at height y. Not beyond `far`, or a hand near the horizon would throw things out of the world. */
 export function flat({ o, d }: Ray, y: number, far = 4000) {

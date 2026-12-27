@@ -4,6 +4,8 @@ simple.py works them out and writes them into pipeline/simple.json, each with th
 them under what the owner saved, for build_journey.py and progress.py. Plain Python, nothing to install."""
 import json, math, os
 
+import filmed
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILE = os.environ.get("CAMINO_SIMPLE") or os.path.join(HERE, "simple.json")
 SOON = {"at": None, "data": {}}
@@ -83,23 +85,36 @@ def older(scene, auto):
     return out
 
 
+def shot(id, f):
+    """The parts with their way as the film camera goes it (film.json). Its low spots were found in the axes of its own seat."""
+    film = filmed.found().get(id)
+    if not film: return f["scene"]
+    if film["seat"] == f["seat"]: return filmed.lay(f["scene"], film)
+    return seated(filmed.lay(seated(f["scene"], f["seat"], film["seat"]), film), film["seat"], f["seat"])
+
+
 def lay(p, saved=None):
     """Puts the parts into p["scene"]. What was saved in the studio wins, said in the old way or in the new. Changes p.
     To be called when the saved settings lie on the place already; saved: only those (scenes.json), as they count now."""
     own, scene = (saved or {}).get("scene") or {}, p.get("scene") or {}
     f, now, auto = found().get(p["id"]), p.get("transform"), {}
     # Splats of the first line-ups lie in other axes: nothing of this fits them.
-    if f and now and not (p["id"].startswith("drone-") and p.get("fitted", {}).get("lineup") != 2): auto = seated(f["scene"], f["seat"], now)
+    if f and now and not (p["id"].startswith("drone-") and p.get("fitted", {}).get("lineup") != 2):
+        # A way that the owner drew, or looked at and found right, is never filmed another way.
+        theirs = own.get("path") or own.get("walk") or "path" in (own.get("checked") or [])
+        auto = seated(f["scene"] if theirs else shot(p["id"], f), f["seat"], now)
     was = older(own, auto)
     for k in ("sphere", "path", "me", "fog", "water"):
         mine = own.get(k)
         if mine is not None and not (k == "path" and "in" not in mine): scene[k] = mine; continue
         v = was.get(k, auto.get(k))
         if v is None: continue
+        # Nobody asked for none: then the fog that a film view brings with it counts (airOf in site/src/world/five.ts).
+        if k == "fog" and not v and k not in was and scene.get("path", {}).get("fog"): scene.pop(k, None); continue
         # An old camera path goes on working beside the new one: the names do not meet.
-        scene[k] = {**scene.get("path", {}), **v} if k == "path" else v
-    # The site cuts a scan by clean.reach. A sphere the owner chose says the same; one that was only worked out leaves it alone.
+        scene[k] = {**{q: x for q, x in scene.get("path", {}).items() if q not in ("lens", "blur", "fog")}, **v} if k == "path" else v
+    # clean.ball: the site cuts the scan by this sphere (ball.ts), and the camera goes by reach and middle. One that was only worked out leaves it alone.
     if own.get("sphere"):
-        s, hand = own["sphere"], scene.get("shift") or {}; c = spun(s["c"], hand); scene["clean"] = {**scene.get("clean", {}), "reach": s["r"] * (hand.get("size") or 1), "middle": [c[0], c[2]]}
+        s, hand = own["sphere"], scene.get("shift") or {}; c = spun(s["c"], hand); scene["clean"] = {**scene.get("clean", {}), "reach": s["r"] * (hand.get("size") or 1), "middle": [c[0], c[2]], "ball": True}
     if scene: p["scene"] = scene
     return p

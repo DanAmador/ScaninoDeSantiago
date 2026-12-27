@@ -357,7 +357,7 @@ def splats():
         # A verdict is about the version that was on screen. If a newer one is recommended now, the place needs another look.
         stale = verdict in ("keep", "redo") and way["at"] > mine.get("judged", {}).get("at", 0)
         rows.append({"id": id, "name": NAMES[id], "ways": ways, "way": way["way"], "position": where["position"], "transform": where["transform"], "view": where["view"], "verdict": verdict, "judged": mine.get("judged"),
-                     "group": "look" if stale or not verdict else verdict, "stale": stale, "comments": mine.get("comments", [])})
+                     "group": "look" if stale or not verdict else verdict, "stale": stale, "comments": mine.get("comments", []), "again": os.path.isdir(os.path.join(PREP, id, "images"))})
     return sorted(rows, key=lambda p: -p["ways"][-1]["at"])
 
 
@@ -403,13 +403,25 @@ def scans():
     return seen_scans["scans"]
 
 
+# The phone's own recordings that are on this computer, and which scan each of them shows (join_phone.py). Luma never gave the others back.
+TAKES = os.environ.get("CAMINO_TAKES") or os.path.join(WORK_LAB, "..", "phone-train", "places.json")
+FILMS = os.environ.get("CAMINO_FILMS") or os.path.join(WORK_LAB, "..", "phone-videos-repaired")
+OWN = {"phone-negreira-fountain": "luma-a-vaca"}  # trained under another name, see own_scans.json
+
+
+def recorded():
+    """The phone scans that can be trained again: their pictures are here."""
+    try: return {OWN.get(id, id) for id, p in read(TAKES).items() if any(glob.glob(os.path.join(FILMS, r + "*", "frames", "*")) for r in p.get("recordings", []))}
+    except (OSError, ValueError, AttributeError, TypeError): return set()
+
+
 def phones():
-    """The phone scans with what was said about them, in the form of splats(). off: the site was built without it."""
-    said, rows = notes(), []
+    """The phone scans with what was said about them, in the form of splats(). off: the site was built without it. again: it can be trained again."""
+    said, rows, films = notes(), [], recorded()
     for id, (name, file, on) in scans().items():
         mine = said.get(id, {}); verdict = mine.get("verdict", ""); at = int(os.path.getmtime(file)) if file and os.path.exists(file) else 0
         stale = verdict in ("keep", "redo") and at > (mine.get("judged") or {}).get("at", 0)  # it was cleaned or made again since
-        rows.append({"id": id, "name": name, "at": at, "off": not on, "verdict": verdict, "judged": mine.get("judged"), "group": "look" if stale or not verdict else verdict, "stale": stale, "comments": mine.get("comments", [])})
+        rows.append({"id": id, "name": name, "at": at, "off": not on, "verdict": verdict, "judged": mine.get("judged"), "group": "look" if stale or not verdict else verdict, "stale": stale, "comments": mine.get("comments", []), "again": id in films})
     return rows
 
 
@@ -508,10 +520,35 @@ def reasons(v):
     return [x for x in REASONS if x in v]
 
 
+def decision(b, way, was):
+    """What is stored beside a verdict: about which version, when, and for "redo" how ("clean": keep the splat and tidy it, "train": train it again;
+    older ones do not say) and why (the same words as in comments). ago: it was made so many seconds before it could be sent.
+    back: "Undo" puts back a decision with the time it was made, so that a version finished since still asks for another look."""
+    now = time.time(); made = now - number(0, 1e8)(b.get("ago", 0), "ago")
+    # Said on a device that could not reach this page, and by now decided again on another one: the later one counts.
+    if "ago" in b and was.get("at", 0) > made + 2: raise No("Another device has decided about this splat since. That later decision stays.")
+    at = int(min(number(1, 1e11)(b["back"], "back"), now)) if b.get("back") else int(made)
+    out = {"way": way, "at": at, "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(at))}
+    if b["verdict"] == "redo" and b.get("how") is not None:
+        if b["how"] not in ("clean", "train"): raise ValueError("not a way to redo")
+        out["how"] = b["how"]
+    if b["verdict"] and b.get("reasons"): out["reasons"] = reasons(b["reasons"])
+    return out
+
+
+# What a comment can be about besides a spot, and what the computer worked out for each scan (site/src/world/five.ts, simple.py).
+PARTS = ("sphere", "path", "me", "water", "fog")
+
+
 def checked(b):
     """A new comment as it will be stored. Everything that came from outside is looked at here, before any file is touched."""
     at = lambda v: [round(x, 3) for x in row(*[number(-1e6, 1e6)] * 3)(v, "a spot")]
-    c = {"text": (b.get("text") or "").encode("utf8", "replace").decode().strip()[:2000], "view": {k: at(b["view"][k]) for k in ("from", "to")}, "when": time.strftime("%Y-%m-%d %H:%M")}
+    c = {"text": (b.get("text") or "").encode("utf8", "replace").decode().strip()[:2000], "when": time.strftime("%Y-%m-%d %H:%M")}
+    # Written from the list of all scans it is about the scan as a whole: then there is no view of it.
+    if "view" in b: c["view"] = {k: at(b["view"][k]) for k in ("from", "to")}
+    if b.get("part") is not None:
+        if b["part"] not in PARTS: raise ValueError("not a part")
+        c["part"] = b["part"]
     if b.get("reasons"): c["reasons"] = reasons(b["reasons"])
     if b.get("spot"): c["spot"] = at(b["spot"])
     if b.get("photo"):
@@ -539,7 +576,9 @@ def comment(b):
         all_ = notes(); mine = all_.setdefault(id, {"verdict": "", "comments": []})
         if b.get("verdict") in ("", "keep", "redo", "out"):
             if b["verdict"] and not phone and not os.path.exists(os.path.join(PREP, id, "runs", way + ".spz")): raise No("This version is no longer there.")
-            mine["verdict"], mine["judged"] = b["verdict"], {"way": way, "at": int(time.time()), "when": time.strftime("%Y-%m-%d %H:%M")}
+            try: mine["judged"] = decision(b, way, mine.get("judged") or {})
+            except (ValueError, KeyError, TypeError, OverflowError, OSError): raise No("This decision came with something that cannot be right.") from None
+            mine["verdict"] = b["verdict"]
         elif new:
             # Sent again because the answer was lost on the way: it is here already.
             if "key" in new and any(c.get("key") == new["key"] for c in mine["comments"]): return
@@ -555,7 +594,45 @@ def comment(b):
         put_down(NOTES, all_)
 
 
+# What Claude thought of each splat at first sight, to compare with one's own opinion. Only read here, and only sent when somebody asks for it.
+OPINIONS = os.environ.get("CAMINO_OPINIONS") or os.path.join(PREP, "first-opinions.json")
+
+
+def opinions():
+    """{id: {grade, reason}}. The file may be missing, or be a list, or groups by id, or have those one level down."""
+    try: said = read(OPINIONS)
+    except (OSError, ValueError, RecursionError): return {}
+    names, out = {**{n.lower(): id for id, (n, *_) in scans().items()}, **{n.lower(): id for id, n in NAMES.items()}}, {}
+    text = lambda v: " ".join(str(v).split())[:300] if isinstance(v, (str, int, float)) and not isinstance(v, bool) else ""
+    def take(id, x):
+        if not isinstance(x, dict): x = {"grade": x}
+        id = str(x.get("id") or id or ""); id = id if id in NAMES or id in scans() else names.get(str(x.get("name") or id).lower())
+        grade, reason = (next((t for k in keys if (t := text(x.get(k)))), "") for keys in (("grade", "verdict", "opinion"), ("reason", "why", "note", "text")))
+        if id and (grade or reason): out[id] = {"grade": grade, "reason": reason}
+    def walk(v, deep=0):
+        if isinstance(v, list): [take(None, x) for x in v if isinstance(x, dict)]
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                if k in NAMES or k in scans() or str(k).lower() in names: take(k, x)
+                elif isinstance(x, (list, dict)) and deep < 2: walk(x, deep + 1)
+    walk(said)
+    return out
+
+
 WORK = os.path.dirname(PREP)
+# How the five parts of each scan were worked out, and how sure that is: written by simple.py. Only read here.
+FOUND = os.path.join(os.environ.get("CAMINO_SIMPLE_WORK") or os.path.join(WORK, "simple-parts"), "overview.json")
+
+
+def found():
+    """{id: {from, sure, doubts, ask}}. The file may be missing, and more may stand in it: only what is known goes out."""
+    try: said = read(FOUND)["places"]
+    except (OSError, ValueError, RecursionError, KeyError, TypeError): return {}
+    text = lambda v: [str(x)[:400] for x in v][:9] if isinstance(v, list) else []
+    of = lambda v, sort: {k: v[k] for k in PARTS if isinstance(v.get(k), sort) and not isinstance(v[k], bool)} if isinstance(v, dict) else {}
+    return {id: {"from": {k: x[:400] for k, x in of(p.get("from"), str).items()}, "sure": of(p.get("sure"), (int, float)), "doubts": text(p.get("doubts")), "ask": text(p.get("ask"))} for id, p in said.items() if isinstance(p, dict)} if isinstance(said, dict) else {}
+
+
 SITE = os.environ.get("CAMINO_SITE")  # a built site folder (dist), shown at /camino/
 WALK = os.environ.get("CAMINO_WALK")  # the site as visitors get it (dist), shown at /walk/ with the scans of preview.py
 PREVIEW = os.environ.get("CAMINO_PREVIEW") or os.path.join(WORK, "preview")
@@ -927,6 +1004,10 @@ def looks(v, at):  # one spot for the whole path, or one for each of its points
     return many(SPOT, 2, 5)(v, at) if isinstance(v, list) and v and isinstance(v[0], list) else SPOT(v, at)
 
 
+def each(rule):  # one number for the whole path, or one for each of its points
+    return lambda v, at: many(rule, 2, 5)(v, at) if isinstance(v, list) else rule(v, at)
+
+
 LOOK_FROM = {"azimuth": number(-TURN, TURN), "pitch": number(-1.5, 1.5), "distance": number(.1, 5000), "focus": SPOT, "turn": number(-3.1416, 3.1416)}
 STAND = {k: LOOK_FROM[k] for k in ("azimuth", "pitch", "distance", "focus")}
 RULES = {
@@ -938,7 +1019,7 @@ RULES = {
         "setting": choice("outdoor", "indoor", "covered"), "move": choice("orbit", "path"),
         "limits": group({"yaw": row(number(-TURN, TURN), number(0, 3.1416)), "pitch": row(number(-1.5, 1.5), number(-1.5, 1.5), rising=True), "distance": row(number(.1, 5000), number(.1, 5000), rising=True)}),
         "path": group({"seconds": number(1, 600), "loop": choice("none", "repeat", "pingpong"), "keys": keys,
-                       "in": SPOT, "via": many(SPOT, 0, 3), "out": SPOT, "look": looks, "metres": number(1, 5000)}),
+                       "in": SPOT, "via": many(SPOT, 0, 3), "out": SPOT, "look": looks, "metres": number(1, 5000), "lens": each(number(20, 90)), "blur": each(number(0, 1)), "fog": each(number(0, 1))}),
         "sphere": group({"c": SPOT, "r": number(.2, 5000)}, ("c", "r")), "me": group({"at": SPOT, "from": choice("recording", "seen", "guess"), "sure": number(0, 1)}, ("at", "from", "sure")),
         "fog": number(0, 1),
         "look": group({"exposure": number(-3, 3), "warmth": number(-1, 1), "saturation": number(0, 2), "contrast": number(.5, 2), "haze": number(0, 1), "vignette": number(0, 1), "sight": number(5, 5000), "hour": number(0, 24)}),
@@ -989,6 +1070,8 @@ def settings(b, host):
             if ("in" in way) != ("out" in way): raise ValueError("scene.path needs both in and out")
             if "in" not in way and not {"seconds", "keys"} <= way.keys(): raise ValueError("scene.path needs both seconds and keys")
             if "in" in way and way.get("look") and isinstance(way["look"][0], list) and len(way["look"]) != 2 + len(way.get("via", [])): raise ValueError("scene.path.look needs one spot for each point of the path")
+            for k in ("lens", "blur", "fog"):
+                if isinstance(way.get(k), list) and len(way[k]) != 2 + len(way.get("via", [])): raise ValueError(f"scene.path.{k} needs one number for each point of the path")
         if scene.get("move") == "path" and "keys" not in scene.get("path", {}): raise ValueError("scene.move is path, but there is no path yet")
         if mine.keys() & RULES.keys():
             # Where the scan stood then. look: it was placed again, and none of its views and points has been chosen anew since.
@@ -1094,6 +1177,8 @@ class Page(BaseHTTPRequestHandler):
         elif u.path == "/view": self.file(os.path.join(HERE, os.environ.get("PROGRESS_VIEW") or "viewer.html"), "text/html; charset=utf-8")
         elif u.path == "/splats": self.reply(json.dumps(compared(measured(splats()))).encode(), "application/json")
         elif u.path == "/phones": self.told(phones)
+        elif u.path == "/opinions": self.told(opinions)
+        elif u.path == "/found": self.told(found)
         elif u.path == "/ground" and id in NAMES and re.fullmatch(r"[\w-]{1,80}", q.get("way", "")): self.ground(id, q["way"])
         elif u.path == "/ground.bin" and id in NAMES and re.fullmatch(r"[\w-]{1,80}", q.get("way", "")) and re.fullmatch(r"[0-9]{1,12}-[0-9a-f]{8}", q.get("v", "")):
             self.file(os.path.join(GROUNDS, f"{id}-{q['way']}-{q['v']}", "patch.bin"), "application/octet-stream", "max-age=31536000, immutable")

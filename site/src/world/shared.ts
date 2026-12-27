@@ -34,6 +34,9 @@ export const U = {
   uHole: { value: slots(() => 0) },
   /** Soft fog chosen for a scan: amount, and in metres where it starts and how deep it is. */
   uMurk: { value: new THREE.Vector3(0, 1, 1) },
+  /** A film view of a scan, see film.ts: metres from the eye to what is sharp, and before and behind that; how soft it gets beyond, as a
+   *  share of the height of the picture; and how far what lies right before the lens goes. */
+  uFocus: { value: new THREE.Vector4(1, 1, 0, 0) },
   /** 1 while an indoor scan is looked at closely: no land and no sky around it, only a dark tone of its floor. */
   uRoom: { value: 0 },
 }
@@ -57,6 +60,7 @@ uniform vec3 uSun, uAir[9], uLook[5], uGround;
 uniform vec4 uPlace[SLOTS];
 uniform vec3 uPlaceColor[SLOTS];
 uniform vec3 uMurk;
+uniform vec4 uFocus;
 uniform float uRoom;
 ${GRADED}
 // The sky and all haze. Its bright side follows the real sun.
@@ -89,6 +93,11 @@ float hash12(vec2 p) {
   q += dot(q, q.yzx + 33.33);
   return fract((q.x + q.y) * q.z);
 }
+// How soft a film view is at this depth, as a share of the height of the picture. What lies before the focus gets soft faster, as in a
+// real lens, but not without end: the largest points cost the most.
+float soft(float z) { return uFocus.z * min(max(abs(z - uFocus.x) - uFocus.y, 0.0) / max(z, 0.05), 2.5); }
+// What is right before a low lens would be a haze over the picture: near points go, the larger the sooner.
+float closeBy(float z, float size) { return max(1.0 - smoothstep(0.35, 0.9, z), smoothstep(0.22, 0.6, size / max(z, 0.05)) * (1.0 - smoothstep(0.35, 0.7, z / uFocus.x))); }
 float murk(float d) { return uMurk.x <= 0.0 ? 0.0 : uMurk.x * (1.0 - exp(-2.3 * max(0.0, d - uMurk.y) / uMurk.z)); }
 float haze(float d, float h) {
   float f = 1.0 - exp(-pow(d * uFog, 1.25));

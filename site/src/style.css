@@ -10,6 +10,9 @@
 * { box-sizing: border-box; margin: 0; }
 html, body, #root { height: 100%; overflow: hidden; background: var(--night); color: var(--ink); font: 400 17px/1.4 var(--sans); }
 canvas { display: block; touch-action: none; cursor: grab; }
+/* A slide that begins on a button or a name walks too (world/slide.ts). Without this the browser takes the finger for itself after a moment.
+   The page with all days and the credits have to scroll. */
+.ui button:not(dialog *, details *), .labels button { touch-action: none; }
 canvas:active { cursor: grabbing; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 10px 8px; }
 button:hover { color: var(--amber); }
@@ -123,6 +126,11 @@ section.place .soft { margin-top: 8px; font-size: 15px; }
 .title { position: absolute; left: 50%; top: 15vh; transform: translateX(-50%); width: min(90vw, 900px); text-align: center; animation: title 5.5s both; }
 .title h2 { font-size: clamp(32px, 4.4vw, 60px); margin: 2px 0 6px; }
 .title p { font-size: 19px; }
+/* A day that begins beside a scan: the scan has the picture. On a dark ground of its own, for it may lie over anything. */
+.title.brief { animation-duration: 2.5s; top: 10vh; width: max-content; max-width: calc(100% - 40px); padding: 8px 26px 10px; border-radius: 18px; background: #161d30c7; text-shadow: none; }
+.ui.sky .title.brief { color: var(--ink); text-shadow: none; }
+.title.brief h2 { font-size: clamp(24px, 2.6vw, 36px); }
+.title.brief p { font-size: 16px; }
 .ui.sky .title { color: #16242f; text-shadow: 0 0 18px #eef3f2, 0 0 4px #eef3f2a0; }
 /* The last line reaches down over the land, so it is always light, like the names of places. */
 .title p:last-child, .ui.sky .title p:last-child { color: #f4e8d6; font-weight: 500; text-shadow: 0 0 12px #101628, 0 0 5px #101628, 0 1px 3px #101628; }
@@ -137,7 +145,8 @@ section.place .soft { margin-top: 8px; font-size: 15px; }
 .labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
 .labels button { position: absolute; left: 0; top: 0; pointer-events: auto; padding: 4px 10px; display: grid; justify-items: center; opacity: 0; visibility: hidden; transition: opacity 0.5s; text-shadow: 0 0 12px #101628, 0 1px 3px #101628; white-space: nowrap; }
 .labels b { font: 500 19px/1.2 var(--serif); }
-.labels small { font-size: 14px; color: var(--amber); }
+.labels small { margin-top: 2px; padding: 0 9px 1px; border-radius: 10px; background: #161d30c7; font-size: 14px; color: var(--amber); text-shadow: none; font-variant-numeric: tabular-nums; }
+.labels small:empty { display: none; }
 .notice, .plain { padding: 40px; }
 
 @media (max-width: 700px) {
@@ -156,6 +165,7 @@ section.place .soft { margin-top: 8px; font-size: 15px; }
   .zoom { right: 8px; top: 42%; }
   .zoom input { display: none; }
   .title { top: 17vh; }
+  .title.brief { top: 13vh; }
   .facts { gap: 2px 18px; }
   .facts dd { font-size: 16px; }
   .credit { right: 20px; top: 18px; max-width: 200px; }

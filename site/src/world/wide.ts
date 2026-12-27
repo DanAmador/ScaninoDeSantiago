@@ -1,4 +1,5 @@
-import type { PlaceNode, SplatInfo } from '../journey'
+import type { PlaceNode, SplatInfo, Vec3 } from '../journey'
+import { ballOf, takes } from './setup'
 import { measured } from './shapes'
 import { spun } from './shift'
 import { smooth } from './way'
@@ -82,6 +83,8 @@ export const TOP = 12
 /** How far a phone scan is shown, if that is further than its subject. "Show only up to" of the studio wins over everything measured. */
 export function shownOf(p: PlaceNode, info?: SplatInfo): Shown | undefined {
   if (!info?.around || !p.transform || p.transformCertain !== false) return
+  const ball = ballOf(p.scene)
+  if (ball) return within(p, info, ball)
   const { wide = {}, top, end, tall = 0 } = p.stand ?? {}
   const { turn = 0, size = 1 } = p.scene?.shift ?? {}
   const chosen = p.scene?.clean?.reach
@@ -113,6 +116,44 @@ export function shownOf(p: PlaceNode, info?: SplatInfo): Shown | undefined {
     soft: p.scene?.clean?.soft ?? wide.soft ?? 0.3, top: (end?.[1] ?? wide.top ?? top ?? high) * size, low: (end?.[1] ?? (chosen === undefined && !wide.r ? top ?? wide.top ?? high : wide.top ?? top ?? high)) * size, over: (wide.over ?? wide.top ?? high) * size,
     even: wide.even ?? 0.5, aside: wide.aside ?? 1, blur: wide.blur ?? (indoor ? [3, 6] : [0.6, 1.4]), sky: wide.sky ?? (indoor ? 0 : 0.8), wood: wide.wood ?? 0.5,
   }
+}
+
+/** The ball of the sphere cuts the points by itself, see ball.ts. So all is as without it: how far a scan is good was measured for each
+ *  direction, and beyond that there are blurs and bare ground. Only a ball that Dan made larger than the furthest of that shows more, with
+ *  room for the rim to break up outside of it. */
+function within(p: PlaceNode, info: SplatInfo, { c, r }: { c: Vec3; r: number }): Shown | undefined {
+  const { reach: _r, middle: _m, ball: _b, ...clean } = p.scene!.clean!
+  const without = (reach?: number, middle?: [number, number]) => shownOf({ ...p, scene: { ...p.scene, clean: { ...clean, reach, middle } } }, info)
+  const plain = without()
+  const { edge, focus } = measured(p, info)
+  const { turn, size = 1 } = p.scene?.shift ?? {}
+  const [x, , z] = spun(focus, turn, size)
+  const [dx, dz] = [c[0] - x, c[2] - z]
+  if (takes(p.scene) || Math.hypot(dx, dz) + r <= 1.05 * edge * size) return plain
+  const more = without(r * 1.6, [c[0], c[2]])
+  if (!plain || !more) return plain ?? more
+  const all = (f: (a: number) => number) => Array.from({ length: 64 }, (_, i) => f((i / 64) * TURN))
+  const further = (own: (a: number) => number) => (a: number) => {
+    const along = dx * Math.sin(a) + dz * Math.cos(a)
+    const to = along + Math.sqrt(Math.max(0, along ** 2 + r ** 2 - dx ** 2 - dz ** 2))
+    return own(a) + Math.max(0, more.r(a) - own(a)) * smooth(plain.most, 1.3 * plain.most, to)
+  }
+  const [to, close] = [further(plain.r), further(plain.close)]
+  const [walk, near] = [all(to), all(close)]
+  return { ...plain, r: to, close, most: Math.max(...walk), mean: walk.reduce((a, b) => a + b) / 64, far: Math.max(...near), broad: near.reduce((a, b) => a + b) / 64 }
+}
+
+/** The land round a scan makes room for it only where the ball of its sphere meets the ground. at: the middle of the subject. */
+export function narrowed(s: Shown, at: { x: number; z: number }, { c, r }: { c: Vec3; r: number }): Shown {
+  const [dx, dz] = [c[0] - at.x, c[2] - at.z]
+  const wide = Math.max(0, r ** 2 - c[1] ** 2)
+  const round = (a: number) => {
+    const along = dx * Math.sin(a) + dz * Math.cos(a)
+    return Math.max(0, along + Math.sqrt(Math.max(0, along ** 2 + wide - dx ** 2 - dz ** 2)))
+  }
+  const [to, close] = [(a: number) => Math.min(s.r(a), round(a)), (a: number) => Math.min(s.close(a), round(a))]
+  const mean = (f: (a: number) => number) => Array.from({ length: 64 }, (_, i) => f((i / 64) * TURN)).reduce((a, b) => a + b) / 64
+  return { ...s, r: to, close, mean: mean(to), broad: mean(close) }
 }
 
 /** Metres from the middle of the subject to which a scan is shown while its surroundings come (open: 0 to 1) or go again. */

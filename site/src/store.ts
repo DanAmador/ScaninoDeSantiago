@@ -23,7 +23,7 @@ interface State {
   zoom: number
   stagesOpen: boolean
   /** The day being announced. A new object for every showing. */
-  title?: { stage: number }
+  title?: { stage: number; /** When somebody went to this day: it is shown for its time, whatever stands there. */ asked?: number; /** The day begins beside a scan: smaller and sooner gone. */ brief?: boolean }
   /** A short message that goes away by itself. */
   notice?: string
   /** Dan was found here just now. A new object every time. */

@@ -109,7 +109,7 @@ scenery.set('way', (c) => {
 })
 
 // ---- playing it
-export const useRun = create<{ on: boolean; t: number; total: number; playing: boolean; through: boolean; parts: { t: number; name: string }[] }>(() => ({ on: false, t: 0, total: 0, playing: false, through: false, parts: [] }))
+export const useRun = create<{ on: boolean; t: number; total: number; playing: boolean; through: boolean; speed: number; parts: { t: number; name: string }[] }>(() => ({ on: false, t: 0, total: 0, playing: false, through: false, speed: 1, parts: [] }))
 const run = useRun.getState
 const say = useRun.setState
 /** Where the camera of the film is now, for its sign in the scene. */
@@ -155,7 +155,11 @@ function at(t: number): Frame {
   const k = clamp(t * RATE, 0, frames.length - 1)
   const i = Math.floor(k)
   const [a, b] = [frames[i], frames[Math.min(i + 1, frames.length - 1)]]
-  return i === k ? a : { ...a, pose: mix(a.pose, b.pose, k - i), form: lerp(a.form, b.form, k - i) }
+  if (a.mode !== 'path') return i === k ? a : { ...a, pose: mix(a.pose, b.pose, k - i), form: lerp(a.form, b.form, k - i) }
+  // Asked for again at this moment, as the walk does: beside another scan the land rises and sinks with it on the way, and from the
+  // heights of the beginning the camera would go under the ground.
+  const u = lerp(a.u, b.u, k - i)
+  return { ...a, u, pose: { ...site.stage!.rig.picture(u).pose }, form: lerp(a.form, b.form, k - i) }
 }
 function put(f: Frame) {
   const { rig } = site.stage!
@@ -171,6 +175,15 @@ function put(f: Frame) {
 export function scrub(t: number) {
   soon = false
   say({ t: clamp(t, 0, run().total), playing: false })
+}
+/** Where the walk is scrolled to at this moment of the film, and back. */
+export const scrolled = (t: number) => (film ? at(t).u : 0)
+export function momentOf(u: number) {
+  const f = film?.frames ?? []
+  let [a, b] = [0, f.length - 1]
+  while (b - a > 1) { const m = (a + b) >> 1; f[m].u <= u ? (a = m) : (b = m) }
+  const [x, y] = [f[a], f[b]]
+  return !x || !y ? 0 : (a + (y.u > x.u ? clamp((u - x.u) / (y.u - x.u), 0, 1) : 0) * (b - a)) / RATE
 }
 export function play() {
   const q = run()
@@ -210,7 +223,7 @@ after.add((dt) => {
   if (soon && !(now().camera === 'free' && body.moving)) { soon = false; return say({ playing: true }) }
   let { t } = q
   if (q.playing) {
-    t = Math.min(q.total, t + Math.min(dt, 0.1))
+    t = Math.min(q.total, t + Math.min(dt, 0.1) * q.speed)
     say({ t, playing: t < q.total })
   }
   put(at(t))

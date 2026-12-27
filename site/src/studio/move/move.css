@@ -32,3 +32,5 @@ html:has(.camino-studio), .camino-studio { overscroll-behavior: none; }
   .views .help { right: 0; top: 50px; max-height: calc(100dvh - 200px); z-index: 2; }
 }
 @media (max-width: 800px) { .views .help { max-height: 36dvh; } }
+/* The small picture takes the place below the bar, so this goes into it. */
+@media (max-width: 800px) { [data-peek='true'] .views { top: max(8px, env(safe-area-inset-top)); right: 62px; z-index: 7; } }

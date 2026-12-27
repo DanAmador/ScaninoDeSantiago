@@ -409,8 +409,9 @@ export class Towns {
   private heightIn(X: number, Z: number) {
     return ([x, z]: P2) => this.terrain.height(X + x, Z + z)
   }
-  /** Some houses are needed out of the way: those on the ground of a phone scan, and those between the eye and what it looks at. */
-  part(grounds: { x: number; z: number; r: number; on: number; spots?: Spots; open?: number }[], eye?: THREE.Vector3Like, at?: THREE.Vector3Like, wide = 0) {
+  /** Some houses are needed out of the way: those on the ground of a phone scan, and those between the eye and what it
+   *  looks at. A large church stays, but not in a room that was scanned: its wall would stand in the arches. */
+  part(grounds: { x: number; z: number; r: number; on: number; spots?: Spots; open?: number; room?: boolean }[], eye?: THREE.Vector3Like, at?: THREE.Vector3Like, wide = 0) {
     for (const g of this.gone.values()) g.want = 0
     const give = (h: House, on: number) => {
       const g = this.gone.get(h)
@@ -423,10 +424,10 @@ export class Towns {
         give(h, on)
       }
     }
-    for (const { x, z, r, on, spots, open = 0 } of grounds) {
+    for (const { x, z, r, on, spots, open = 0, room } of grounds) {
       if (on <= 0) continue
       if (spots) {
-        for (const [h, from] of this.standing(spots)) if (from <= open && !h.stays) give(h, on)
+        for (const [h, from] of this.standing(spots)) if (from <= open && (!h.stays || (room && open > 0.02))) give(h, on)
       } else for (let a = -r; a <= r; a += 2) for (let b = -r; b <= r; b += 2) if (a * a + b * b <= r * r) ask(x + a, z + b, -1e3, on)
     }
     if (eye && at) {

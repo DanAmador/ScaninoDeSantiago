@@ -7,6 +7,7 @@ import { get, set, useStore } from '../store'
 import { foundAt, plays, tally } from '../world/hidden'
 import { api, rigRef } from '../world/Scene'
 import { Days } from './Days'
+import { Strip, Today } from './Today'
 import { closeDays, followAddress, openDays, say, share } from './address'
 import { chapter, clock, day, nearby } from './words'
 
@@ -26,6 +27,9 @@ export function Interface({ world }: { world: World }) {
   const placeTz = timeZoneAt(place?.position[1] ?? lat)
   // Beside a scan, or looking at it closely.
   const inside = !!place && (mode === 'place' || mode === 'path')
+  const known = useKnown(km, mode === 'path')
+  /** When exploring began: a double click on its button must not end it at once. */
+  const since = useRef(0)
 
   useEffect(() => followAddress(world), [world])
   useTakeOver()
@@ -44,7 +48,7 @@ export function Interface({ world }: { world: World }) {
   }
 
   return (
-    <div className={`ui ${mode} ${inside ? 'inside' : ''} ${brightSky && !inside ? 'sky' : ''} ${playing ? 'playing' : ''} ${ready ? '' : 'early'}`}>
+    <div className={`ui ${mode} ${inside ? 'inside' : ''} ${brightSky && !inside ? 'sky' : ''} ${playing ? 'playing' : ''} ${ready ? '' : 'early'} ${mode === 'place' && !__STUDIO__ ? 'exploring' : ''}`}>
       <p className='sr' role='status'>{notice ?? (inside ? `${place.name}, ${day(place.when, placeTz)}` : title && mode === 'path' ? `Day ${title.stage + 1}, ${chapter(world, title.stage)}` : '')}</p>
       <header>
         <h1>{journey.title}</h1>
@@ -76,7 +80,7 @@ export function Interface({ world }: { world: World }) {
         <section key={place.id} className='place'>
           <h2>{place.name}</h2>
           <p>
-            {place.date ? `${day(place.date, placeTz)}, ${clock(Date.parse(place.date), placeTz)}` : ''}
+            {place.date ? `${otherDay(place, (route.stages.find((q) => q.id === place.stage) ?? st).start, placeTz)}${day(place.date, placeTz)}, ${clock(Date.parse(place.date), placeTz)}` : ''}
             {place.date && place.dateCertain === false ? ' (date uncertain)' : ''}
           </p>
           {failed[place.id] ? <p>This scan could not be loaded.</p> : pct !== undefined && pct < 1 && <p className='soft wait'>Gathering the points… {Math.round(pct * 100)}%</p>}
@@ -88,8 +92,19 @@ export function Interface({ world }: { world: World }) {
           <p className='soft'>{place.id.startsWith('drone') ? `Filmed from the air. ${place.fitted?.by === 'map' ? 'Fitted to the map.' : 'Placed by the drone’s GPS.'}` : place.fitted?.by === 'map' ? 'Scanned by phone. Fitted to the map.' : 'Scanned by phone. Placed by GPS; size and direction are estimated.'}</p>
           {plays(place) && foundAt(place.id) && <p className='met'><svg viewBox='0 0 20 20' aria-hidden><path d='M10 16 3 9M10 16 5.5 5M10 16V3M10 16l4.5-11M10 16l7-7M7 17.5h6' /></svg>You found me here</p>}
           <div className='acts'>
-            {mode === 'place' ? <button className='explore' onClick={() => rig()?.leave()}>Back to the walk</button> : !failed[place.id] && <button className='explore' disabled={!ready || loading[place.id] !== 1} onClick={() => rig()?.explore(place)}>Explore freely</button>}
-            <button onClick={() => void share(`${place.name}, ${journey.title}`, place.id)}>Share</button>
+            {mode === 'place' ? (
+              <>
+                {/* Not while a double click on "Explore freely" is still going on. */}
+                <button className='explore on' onClick={() => performance.now() - since.current > 600 && rig()?.walkOn()}>Walk on</button>
+                <button onClick={() => performance.now() - since.current > 600 && rig()?.leave()}>Back to the walk</button>
+              </>
+            ) : !failed[place.id] && <button className='explore' disabled={!ready || loading[place.id] !== 1} onClick={(e) => {
+              since.current = performance.now()
+              // After a mouse the keys belong to the picture again.
+              if (e.detail) e.currentTarget.blur()
+              rig()?.explore(place)
+            }}>Explore freely</button>}
+            {mode !== 'place' && <button onClick={() => void share(`${place.name}, ${journey.title}`, place.id)}>Share</button>}
             {/* For whoever cannot point at things: seen only when the keyboard comes to it, and the same at every scan. */}
             {!failed[place.id] && <button className='ask' onClick={() => { if (!api.ask(place.id)) say('Not here.') }}>Is Dan here?</button>}
           </div>
@@ -99,9 +114,7 @@ export function Interface({ world }: { world: World }) {
       {!inside && mode !== 'overview' && (
         <section className='now'>
           <h2>{nearby(world, here.stage, here.index)}</h2>
-          <p>
-            {day(time || st.start, tz)}, {clock(time || Date.parse(st.start), tz)}
-          </p>
+          <p>{clock(time || Date.parse(st.start), tz)}</p>
           {missed && mode === 'path' && <p>The scan here could not be loaded.</p>}
           <Facts items={[
             ['Walked', `${km.toFixed(1)} of ${total} km`],
@@ -111,13 +124,15 @@ export function Interface({ world }: { world: World }) {
           ]} />
         </section>
       )}
-      {!inside && mode === 'path' && title && <Title key={title.stage} world={world} stage={title.stage} />}
+      {(!inside || title?.asked) && mode === 'path' && title && <Title key={`${title.stage} ${title.asked}`} world={world} stage={title.stage} brief={title.brief} />}
 
       {notice && <p className='notice-line' aria-hidden>{notice}</p>}
 
+      {mode === 'place' && place && !__STUDIO__ && <p className='sign'>Exploring <b>{place.name}</b></p>}
+
       {mode === 'free' && (
         <button className='return' onClick={() => rig()?.toPath()}>
-          Return to the path
+          Back to the path
         </button>
       )}
 
@@ -134,7 +149,8 @@ export function Interface({ world }: { world: World }) {
       )}
 
       <footer>
-        {(!inside || mode === 'place') && <p className='hint'>{hint(mode)}</p>}
+        {(mode === 'place' || (!inside && !(mode === 'path' && known))) && <p className='hint'>{hint(mode)}</p>}
+        {mode !== 'overview' && <Today world={world} />}
         <div className='bar'>
           <button className='play' onClick={() => rig()?.togglePlay()} aria-label={playing ? 'Pause' : 'Walk by itself'}>
             <svg viewBox='0 0 20 20' aria-hidden>
@@ -203,6 +219,18 @@ function useTakeOver() {
   }, [])
 }
 
+/** Whoever has walked a few kilometres knows how. */
+function useKnown(km: number, on: boolean) {
+  const from = useRef<number>(undefined)
+  const [known, know] = useState(false)
+  useEffect(() => {
+    if (known || !on) return
+    from.current ??= km
+    if (Math.abs(km - from.current) > 3) know(true)
+  }, [km, on, known])
+  return known
+}
+
 /** Keeps the screen on while watching. */
 function useAwake(playing: boolean) {
   useEffect(() => {
@@ -222,6 +250,12 @@ function useAwake(playing: boolean) {
   }, [playing])
 }
 
+/** The day line below names the day of the walk. A scan made on another one says so, or there would be two dates and no reason. */
+const otherDay = (p: PlaceNode, start: string, tz: string) => {
+  const [a, b] = [p.date!, start].map((t) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(t)))
+  return a === b ? '' : a > b ? 'Scanned later, on ' : 'Scanned earlier, on '
+}
+
 const degrees = (lat: number, lon: number) => `${Math.abs(lat).toFixed(4)}° ${lat < 0 ? 'S' : 'N'}, ${Math.abs(lon).toFixed(4)}° ${lon < 0 ? 'W' : 'E'}`
 
 function Facts({ items }: { items: [string, string][] }) {
@@ -238,10 +272,10 @@ function Facts({ items }: { items: [string, string][] }) {
 }
 
 /** Shown for a few seconds as a new day begins. */
-function Title({ world, stage }: { world: World; stage: number }) {
+function Title({ world, stage, brief }: { world: World; stage: number; brief?: boolean }) {
   const s = world.route.stages[stage]
   return (
-    <div className='title'>
+    <div className={brief ? 'title brief' : 'title'}>
       <p>Day {stage + 1}</p>
       <h2>{chapter(world, stage)}</h2>
       <p>
@@ -255,8 +289,8 @@ const hint = (mode: string) =>
   mode === 'place'
     ? PHONE ? 'One finger turns, two move and zoom, tap twice to go nearer' : 'Drag to turn, right-drag to move, scroll to zoom, double-click to go nearer, Esc for the walk'
     : PHONE
-      ? mode === 'free' ? 'Drag to move, pinch to zoom, twist to turn' : 'Slide up to walk, pinch to zoom'
-      : mode === 'free' ? 'Drag to move, right-drag to turn, scroll to zoom' : 'Scroll to walk from scan to scan, Shift and scroll to zoom, drag to leave the path'
+      ? mode === 'path' ? 'Slide up to walk, sideways to look around' : 'Slide up to walk, two fingers move the map'
+      : mode === 'path' ? 'Scroll to walk from scan to scan, drag to look around' : 'Scroll to walk, drag to move the map, right-drag to turn it'
 
 /** Scans whose marks would touch share one; clicking it goes through them in turn. */
 function Marks({ world, width }: { world: World; width: number }) {
@@ -330,11 +364,8 @@ function Timeline({ world }: { world: World }) {
     return { line: d + 'L1000 40Z', ticks: route.first.slice(1).map((i) => (route.s[i] / route.length) * 1000) }
   }, [route])
   const at = (s / route.length) * 1000
-  const stage = useStore((q) => q.stage)
-  const [day0, day1] = [route.stageStart(stage), route.first[stage + 1] === undefined ? route.length : route.stageStart(stage + 1)]
   return (
     <div className='timeline' ref={box}>
-      <u style={{ left: `${(day0 / route.length) * 100}%`, width: `${((day1 - day0) / route.length) * 100}%` }} />
       <svg viewBox='0 0 1000 40' preserveAspectRatio='none' aria-hidden>
         <clipPath id='walked'>
           <rect x='0' y='0' width={Math.max(0, at)} height='40' />
@@ -342,13 +373,15 @@ function Timeline({ world }: { world: World }) {
         <path d={line} className='ahead' />
         <path d={line} className='walked' clipPath='url(#walked)' />
         {ticks.map((t) => (
-          <line key={t} x1={t} x2={t} y1='36' y2='40' />
+          <line key={t} x1={t} x2={t} y1='4' y2='40' />
         ))}
       </svg>
       <i style={{ left: `${at / 10}%` }} />
+      {/* For the keyboard and for screen readers. Pointers and fingers are the business of Strip. */}
       <input
         type='range'
         aria-label='Position along the walk'
+        aria-valuetext={`Day ${route.at(s).stage + 1}, ${Math.round(route.at(s).km)} of ${Math.round(route.km[route.km.length - 1])} km`}
         min={0}
         max={Math.round(route.length)}
         step={100}
@@ -358,6 +391,7 @@ function Timeline({ world }: { world: World }) {
           rigRef.current?.scrub(+e.target.value)
         }}
       />
+      <Strip world={world} width={width} />
       <Marks world={world} width={width} />
     </div>
   )

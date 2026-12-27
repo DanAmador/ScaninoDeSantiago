@@ -3,6 +3,8 @@ import { PHONE, REDUCED_MOTION } from '../config'
 import type { PlaceNode, Spot, World } from '../journey'
 import { type Mode, get, set } from '../store'
 import { Explorer, aimOf, glide, poseOf } from './explore'
+import { USUAL, angle, between as widened, open } from './film'
+import { Glance } from './glance'
 import { over } from './over'
 import { plays } from './hidden'
 import { seatOf } from './seats'
@@ -10,7 +12,7 @@ import { PITCH } from './setup'
 import { shapeOf, sphereOf } from './shapes'
 import { carried } from './shift'
 import { type Footing, walk } from './splats'
-import { type Mark, type Moment, PACE, type Pose, type Stop, Way, clamp, haste, lens, lerp, mix, most, smooth, turn } from './way'
+import { type Mark, type Moment, PACE, type Pose, type Stop, Way, clamp, haste, lens, lerp, mix, most, smooth, stir, turn } from './way'
 
 export { type Pose, mix }
 interface Flight {
@@ -30,13 +32,17 @@ interface Flight {
 }
 
 /** How far the wheel can get ahead of the walk: high above the land, and at a scan. */
-const AHEAD = [3000, 1800]
+const AHEAD = [3000, 1300]
+/** Scrolling before and behind a spot between which it is measured how much passes in the picture there. */
+const FELT = 40
 /** How quickly the walk follows the hand. */
 const FOLLOW = 7
 /** The same while the walk plays by itself. */
 export const STROLL = 5
 /** Seconds without a push after which the next one is a new one. For whoever wants no motion: one push, one scan. */
 const PAUSE = 0.25
+/** Scrolling that "Walk on" does by itself. */
+const AWAY = 1500
 /** The closer view of the studio, outdoors: how near it starts, as a share of the distance on the walk. */
 const CLOSER = 0.7
 /** Scrolling between two spots at which the houses in the way are looked for. */
@@ -75,8 +81,12 @@ export class Rig {
   private pushed = -1e9
   /** How fast u goes. */
   private rush = 0
+  /** 1 once somebody has kept pushing further than the walk follows for a while: it lets them through a little quicker. */
+  private eager = 0
   /** The last direction somebody pushed the walk in, for whoever wants no motion. */
   private dir = 0
+  /** This push has led back to the path, and does nothing more. */
+  private idle = false
   /** How much of a scan has formed, and the ground it stands on. */
   formed: (p: PlaceNode) => number = () => 0
   base: (p: PlaceNode) => number = () => 0
@@ -90,18 +100,25 @@ export class Rig {
   private turnOf = 0
   /** What is left of a change that nobody made by scrolling: land or houses that came late, another screen, other settings. It
    *  dies away, and then the picture is again exactly the one of this spot of the walk. */
-  private left?: { x: number; z: number; dist: number; az: number; pitch: number; lift: number; near: number }
+  private left?: { x: number; z: number; dist: number; az: number; pitch: number; lift: number; near: number; lens: number; blur: number; fog: number }
   speed = 0
   /** How near the camera is to the scan it is at: 1 when it has come down to it, or closer. */
   near = 0
   /** 0 on the walk, 1 while somebody explores and may come lower. */
   private low = 0
+  /** A short look around, on top of the walk's camera. */
+  readonly glance = new Glance(REDUCED_MOTION)
   /** The hand of whoever explores, and the height its scan stood on. */
   private hand?: Explorer
   private stood = 0
   /** How far below the ground of the map lay what was looked at as exploring began. */
   private sunk = 0
   private wrote?: Pose
+  /** The lens exploring began with: it stays, or the scan would change its size under the hand. Blur and fog go: they look at anything. */
+  private kept?: { lens?: number; blur: number; fog: number }
+  /** What the picture is sharp at, for film.ts and the shaders: metres from the eye, and before and behind that; how soft it gets beyond,
+   *  how much of a film view it is at all, 0 to 1, and how much fog that brings. The studio writes its own here. */
+  focus = { dist: 1, half: 1, blur: 0, film: 0, fog: 0 }
   /** 1 on the walk, where the horizon is in the picture. */
   private tilt = 0
   /** What is left of a change of `near` where the camera did not fly. */
@@ -153,7 +170,11 @@ export class Rig {
     const same = (u: number) => {
       const mark = old.mark(u)
       // A scan that has left the walk: stay on that piece of the path.
-      return mark.id && !this.stops.some((v) => v.p.id === mark.id) ? this.way.of(old.look(u).s) : this.way.spot(mark)
+      const { s } = old.look(u)
+      const to = mark.id && !this.stops.some((v) => v.p.id === mark.id) ? this.way.of(s) : this.way.spot(mark)
+      // The same share of a piece is not quite the same metre: whoever stands where a day begins must not end up in the day before.
+      const day = this.world.route.at(s).stage
+      return this.dayAt(to) < day ? this.dawn(day) : to
     }
     // Its limits may be others now.
     this.hand = undefined
@@ -173,12 +194,13 @@ export class Rig {
   /** Where the walk comes down to a scan. */
   berth(p: PlaceNode): Pose {
     const v = this.stopFor(p)
-    return { ...v.pose, lift: v.pose.lift + this.base(p) - this.ground(v.pose.x, v.pose.z) }
+    const pose = v.best === 0.5 ? v.pose : this.way.at(v, v.best)
+    return { ...pose, lift: (v.best === 0.5 ? pose.lift + this.base(p) : pose.lift) - this.ground(pose.x, pose.z) }
   }
   /** From how far the walk looks at it. Nothing, if it does not come by. */
   private beside = (p: PlaceNode) => (this.stopOf(p) ? this.stopFor(p).full : undefined)
   /** Where in a stay you stand when you come by a link or a click. */
-  private mid = (v: Stop) => (v.u0 + v.u1) / 2
+  private mid = (v: Stop) => lerp(v.u0, v.u1, v.best)
 
   /** When it was scanned. If the walk came past on another day, only the hour is kept. */
   private hour(p: PlaceNode) {
@@ -254,10 +276,12 @@ export class Rig {
    *  of the houses. The nearer the scan, the less because of houses: there the few in between step aside. */
   private survey(k: number): [number, number] {
     const { pose, near, land, by } = this.way.look(clamp(k * CELL, 0, this.end))
-    const high = this.ground(pose.x, pose.z)
+    // From high up it follows the land as a whole, not each hump of it.
+    const r = 0.15 * pose.dist * land
+    const high = [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].reduce((n, [x, z]) => n + this.ground(pose.x + x, pose.z + z) / 5, 0)
     pose.lift += land * high - high
     const eye = pose.dist * Math.cos(pose.pitch)
-    const floor = this.ground(pose.x + Math.sin(pose.az) * eye, pose.z + Math.cos(pose.az) * eye) + 1.3 * this.least(pose.dist, by?.chosen ? near : 0)
+    const floor = this.ground(pose.x + Math.sin(pose.az) * eye, pose.z + Math.cos(pose.az) * eye) + (by?.chosen ? 1.3 - 0.3 * near : 1.3) * this.least(pose.dist, by?.chosen ? near : 0)
     const up = Math.asin(clamp((floor - high - pose.lift) / pose.dist, -1, 0.95)) - pose.pitch
     return [high, Math.max(0, up, near > 0.95 ? 0 : over(pose, this.ground, this.roof) * (1 - smooth(0.35, 0.95, near)))]
   }
@@ -312,9 +336,13 @@ export class Rig {
     }
   }
 
-  /** Not so near that the land around is lost. Indoors there is none. */
+  /** Not so near that the land around is lost (indoors there is none), and never further off than the walk itself, unless somebody chose
+   *  that. It counts from the middle of the way along the scan, where the camera is nearest: from the ends of a way that goes round it,
+   *  twice as far off, "closer" would lead away. */
   private outside(p: PlaceNode, dist: number, share: number) {
-    return p.scene?.setting === 'indoor' ? dist : Math.max(dist, share * (this.beside(p) ?? 0))
+    const walk = this.stopOf(p) && this.stopFor(p).pose.dist
+    if (walk && !this.view(p)?.fixed) dist = Math.min(dist, walk)
+    return p.scene?.setting === 'indoor' ? dist : Math.max(dist, share * (walk ?? 0))
   }
   /** From how far a scan is looked at on the walk. */
   full = (p: PlaceNode) => this.beside(p) ?? this.foot(p).entry * 2
@@ -325,13 +353,25 @@ export class Rig {
     const { yaw, pitch, distance } = p.scene?.limits ?? {}
     const { r } = this.sphere(p)
     const near = distance?.[0] ?? Math.max(0.25, 0.12 * r)
-    return {
-      near,
-      far: Math.max(distance?.[1] ?? Math.max(2.6 * r, 1.6 * (this.beside(p) ?? 0)), near * 1.5),
-      // A window is only worth seeing from the side that was filmed.
-      yaw: yaw ?? (p.display === 'window' && p.view?.azimuth !== undefined ? [p.view.azimuth, 1] : undefined),
-      pitch: pitch ?? PITCH,
+    // A window is only worth seeing from the side that was filmed.
+    const side = yaw ?? (p.display === 'window' && p.view?.azimuth !== undefined ? [p.view.azimuth, 1] as [number, number] : undefined)
+    const q = {
+      near, far: Math.max(distance?.[1] ?? Math.max(2.6 * r, 1.6 * (this.beside(p) ?? 0)), near * 1.5),
+      yaw: side && ([...side] as [number, number]), pitch: [...(pitch ?? PITCH)] as [number, number],
     }
+    // Whatever the walk shows of it can be explored as well.
+    const v = this.stopOf(p)
+    if (v?.chosen) for (let i = 0; i <= 24; i++) {
+      const { eye, look } = v.track.at(i / 24)
+      const [x, y, z] = eye.map((e, k) => e - look[k])
+      const dist = Math.hypot(x, y, z)
+      const up = Math.asin(y / dist)
+      q.near = Math.min(q.near, dist)
+      q.far = Math.max(q.far, dist)
+      q.pitch = [Math.min(q.pitch[0], up), Math.max(q.pitch[1], up)]
+      if (q.yaw) q.yaw[1] = Math.min(Math.PI, Math.max(q.yaw[1], Math.abs(turn(q.yaw[0], Math.atan2(x, z)))))
+    }
+    return q
   }
   /** What is shown of a scan and what exploring stays around, metres from the place. */
   sphere = (p: PlaceNode) => sphereOf(p, p.splat && this.world.info[p.splat.url])
@@ -393,9 +433,9 @@ export class Rig {
     this.fly(() => this.overview())
   }
   /** Opens the walk at one spot. A scan is seen from a little way before it, and then the camera comes down beside it. */
-  arrive({ place, s }: Spot) {
+  arrive({ place, s, day }: Spot) {
     const v = this.stopOf(place)
-    this.u = this.uGoal = v ? Math.max(0, v.u0 - 1400) : this.way.of(place?.s ?? s ?? 0)
+    this.u = this.uGoal = v ? Math.max(0, v.u0 - 1400) : day !== undefined ? this.dawn(day) : this.way.of(place?.s ?? s ?? 0)
     this.put()
     if (v) this.visit(v.p)
     else if (place) this.look(place)
@@ -404,8 +444,33 @@ export class Rig {
   jump(s: number) {
     this.go(this.way.of(clamp(s, 0, this.world.route.length)))
   }
+  /** Goes to the start of a day, and has it announced. */
+  toDay(i: number) {
+    const { stages } = this.world.route
+    if (!stages[i]) return
+    const u = this.dawn(i)
+    if (Math.abs(u - this.uGoal) > 1 || get().mode !== 'path') this.go(u)
+    if (this.told !== i) this.begun = { stage: i, brief: this.way.look(u).near > 0.3 }
+    this.told = i
+  }
+  /** Where a day begins. One metre in, or rounding could end in the day before; where that day ends at a scan, this one begins behind it. */
+  private dawn(i: number) {
+    let u = this.way.of(this.world.route.stageStart(i) + 1)
+    while (u < this.end && this.dayAt(u) < i) u += 50
+    return u
+  }
+  private dayAt = (u: number) => this.world.route.at(this.way.look(u).s).stage
+  /** The day before or after this one. */
+  day(d: 1 | -1) {
+    // Pressed twice, it goes on from the day it is on the way to.
+    this.toDay((this.flight ? (this.told ?? this.dayAt(this.uGoal)) : this.stage) + d)
+  }
+  /** The day somebody just asked for: Scene.tsx shows its title. */
+  begun?: { stage: number; brief: boolean }
+  private told?: number
   /** Fly to a point of the walk. */
   private go(u: number) {
+    this.told = undefined
     const quick = get().mode === 'place' && Math.abs(u - this.u) < 1
     this.u = this.uGoal = u
     this.rush = 0
@@ -454,6 +519,15 @@ export class Rig {
     const fresh = this.clock - this.pushed > PAUSE || dir !== this.dir
     this.pushed = this.clock
     this.dir = dir
+    this.glance.end(true)
+    // Off the path the first push only leads back to it: what is left of that push would carry one past the spot unseen.
+    if (get().mode !== 'path') {
+      if (get().ready) this.toPath()
+      this.idle = true
+      return
+    }
+    if (fresh || !this.flight) this.idle = false
+    if (this.idle) return
     if (REDUCED_MOTION) {
       // No gliding: one push, one scan.
       const p = fresh ? this.neighbour(dir as 1 | -1) : undefined
@@ -504,7 +578,7 @@ export class Rig {
     this.uGoal = Math.min(this.end, this.uGoal + (wait ? 0 : this.pace(this.uGoal, this.now.near)) * dt)
     if (this.uGoal >= this.end) set({ playing: false })
   }
-  /** How fast the walk goes by itself here, in scrolling a second: about eight seconds along a scan; the way down to it and up
+  /** How fast the walk goes by itself here, in scrolling a second: five to twenty-two seconds along a scan; the way down to it and up
    *  again take about four each. */
   pace(_: number, near: number) {
     return lerp(850, PACE, near)
@@ -551,6 +625,7 @@ export class Rig {
       pitch: [Math.min(q.pitch[0], pitch), Math.max(q.pitch[1], pitch)],
     }, REDUCED_MOTION)
     this.stood = base
+    this.kept = { lens: this.pose.lens, blur: this.pose.blur ?? 0, fog: this.pose.fog ?? 0 }
     this.sunk = Math.max(0, land - at.y)
     this.wrote = undefined
   }
@@ -598,11 +673,15 @@ export class Rig {
   toPath() {
     this.go(this.uGoal)
   }
+  /** From exploring back to the path, and a little way on towards the next scan. */
+  walkOn() {
+    const v = this.stopOf(this.world.byId.get(get().active ?? '')) ?? this.now.stop
+    this.go(v ? v.u1 : this.uGoal)
+    if (this.flight && !REDUCED_MOTION) this.flight.done = () => get().mode === 'path' && this.move(this.u + AWAY)
+  }
   free() {
-    const { mode, active } = get()
+    const { mode } = get()
     if (mode === 'place') return
-    // Looking around at a scan does not take you off the walk.
-    if (mode === 'path' && !this.flight && active && this.now.stop) return this.explore(this.now.stop.p)
     if (mode !== 'free') set({ mode: 'free', playing: false })
     if (this.flight) {
       this.flight = undefined
@@ -734,6 +813,14 @@ export class Rig {
       hand.update(dt)
       this.pose = poseOf(hand.now, ground(hand.now.x, hand.now.z))
       this.goal = this.wrote = poseOf(hand.goal, ground(hand.goal.x, hand.goal.z))
+      const { kept } = this
+      if (kept?.lens) {
+        const less = (v: number) => (REDUCED_MOTION || v < 1e-3 ? 0 : v * Math.exp(-3 * dt))
+        kept.blur = less(kept.blur)
+        kept.fog = less(kept.fog)
+        Object.assign(this.pose, kept)
+        this.goal.lens = kept.lens
+      }
     } else {
       const k = REDUCED_MOTION ? 1 : 1 - Math.exp(-dt * 9)
       const p = this.pose
@@ -744,9 +831,14 @@ export class Rig {
       p.az += turn(p.az, g.az) * k
       p.pitch = lerp(p.pitch, g.pitch, k)
       p.lift = lerp(p.lift, g.lift, k)
+      // Away from the walk and the scans everything is seen with the usual lens.
+      if (p.lens) Object.assign(p, Math.abs(p.lens - USUAL) < 0.05 ? { lens: undefined, blur: undefined, fog: undefined } : { lens: widened(p.lens, USUAL, k), blur: 0, fog: (p.fog ?? 0) * (1 - k) })
     }
 
-    const p = this.pose
+    // Not kept in the pose: the walk goes on from its own picture.
+    if (mode !== 'path' && mode !== 'overview') this.glance.end()
+    this.glance.update(dt)
+    const p = this.glance.over(this.pose, now.by && now.near > 0.5 ? this.bounds(now.by.p).yaw : undefined)
     const act = get().active
     const place = act ? this.world.byId.get(act) : undefined
     if (flown === undefined && !walking) {
@@ -779,7 +871,8 @@ export class Rig {
     camera.lookAt(p.x - origin.x, y + p.dist * 0.05 * (1 - Math.max(at, smooth(0, 1, this.low))) * smooth(0, 1, this.tilt), p.z - origin.z)
     // On upright screens the words fill the lower half, so the subject moves up, and the view widens.
     const tall = camera.aspect < 0.8
-    camera.fov = lens(tall, at)
+    camera.fov = lens(tall, at, p.lens)
+    this.focus = this.sharp(p, place)
     const W = camera.aspect * 1000
     // On wide ones they stand on the left. Whoever explores has the middle of the picture.
     const words = at * (1 - smooth(0, 1, this.low))
@@ -791,6 +884,14 @@ export class Rig {
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
     return ex
+  }
+
+  /** All of the subject is sharp, and a fifth of the way before and behind it. From further away than a house is high nothing gets soft:
+   *  a blurred land looks like a toy. */
+  private sharp({ dist, lens, blur = 0, fog = 0 }: Pose, p?: PlaceNode) {
+    const v = this.stopOf(p)
+    const close = v && lens ? smooth(0.5, 1, this.near) * (1 - smooth(25, 45, dist)) : 0
+    return { dist, half: Math.max(0.2 * dist, v ? Math.min(0.55 * v.shape.across, 0.5 * dist) : 0), blur: blur * close, film: close, fog: fog * close }
   }
 
   /** far: how far off the camera is, 1 as at the stop. */
@@ -807,7 +908,12 @@ export class Rig {
   private scroll(dt: number, playing: boolean) {
     if (REDUCED_MOTION) return void (this.u = this.uGoal)
     const [u, v] = glide(this.u, this.rush, this.uGoal, playing ? STROLL : FOLLOW, dt)
-    const top = haste(this.now) * dt
+    const far = Math.abs(this.uGoal - this.u) > 0.6 * lerp(AHEAD[0], AHEAD[1], this.now.near) && this.clock - this.pushed < PAUSE
+    this.eager = clamp(this.eager + (far ? dt / 1.2 : -dt / 0.6), 0, 1)
+    const [a, b] = [Math.max(0, this.u - FELT), Math.min(this.end, this.u + FELT)]
+    const [p, q] = [this.along(a), this.along(b)]
+    // Seen from high up a turn moves the eye little, and still turns the whole picture.
+    const top = haste(this.now, stir(p, q) / (b - a), Math.abs(turn(p.az, q.az)) / (b - a), smooth(0, 1, this.eager)) * dt
     const du = clamp(u - this.u, -top, top)
     this.rush = Math.abs(u - this.u) > top ? du / dt : v
     this.u = clamp(this.u + du, 0, this.end)
@@ -819,8 +925,8 @@ export class Rig {
   /** Keeps what lies between the last picture and the one that belongs here now. */
   private differ({ pose: b, close }: Moment) {
     const a = this.pose
-    const l = { x: a.x - b.x, z: a.z - b.z, dist: Math.log(a.dist / b.dist), az: turn(b.az, a.az), pitch: a.pitch - b.pitch, lift: a.lift - b.lift, near: this.near - close }
-    const much = Math.max((Math.abs(l.x) + Math.abs(l.z) + Math.abs(l.lift)) / b.dist, Math.abs(l.dist), Math.abs(l.az), Math.abs(l.pitch), Math.abs(l.near))
+    const l = { x: a.x - b.x, z: a.z - b.z, dist: Math.log(a.dist / b.dist), az: turn(b.az, a.az), pitch: a.pitch - b.pitch, lift: a.lift - b.lift, near: this.near - close, lens: a.lens === b.lens ? 0 : open(a.lens ?? USUAL) - open(b.lens ?? USUAL), blur: (a.blur ?? 0) - (b.blur ?? 0), fog: (a.fog ?? 0) - (b.fog ?? 0) }
+    const much = Math.max((Math.abs(l.x) + Math.abs(l.z) + Math.abs(l.lift)) / b.dist, Math.abs(l.dist), Math.abs(l.az), Math.abs(l.pitch), Math.abs(l.near), Math.abs(l.lens), Math.abs(l.blur), Math.abs(l.fog))
     this.left = much > 1e-4 ? l : undefined
   }
   private settle(dt: number) {
@@ -835,6 +941,9 @@ export class Rig {
     p.pitch += l.pitch * k
     p.lift += l.lift * k
     this.near += l.near * k
+    if (l.lens) p.lens = angle(open(p.lens ?? USUAL) + l.lens * k)
+    if (l.blur) p.blur = (p.blur ?? 0) + l.blur * k
+    if (l.fog) p.fog = (p.fog ?? 0) + l.fog * k
   }
   /** How large the scan somebody looks at is in the picture. */
   private nearness(p: Pose) {

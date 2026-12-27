@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { PlaceNode, World } from '../journey'
+import { outside } from '../world/ball'
 import type { Stage } from '../world/Scene'
 import { turned } from '../world/shift'
 import { surface } from './geo'
@@ -37,12 +38,17 @@ export function lay(p: PlaceNode, exag: number) {
 
 /** How far it is to the splat along a ray, in metres. loose: a single point counts too. */
 export function reach(ray: THREE.Raycaster, from: number, loose = false) {
-  const mesh = live()?.mesh
+  const l = live()
+  const mesh = l?.mesh
   if (!mesh?.parent) return
   mesh.updateWorldMatrix(true, false)
   const hits: THREE.Intersection[] = []
   mesh.raycast(ray, hits)
-  return surface(hits.map((h) => h.distance), from, loose)
+  // What the sphere cuts away is not there for a press either.
+  const ball = site.stage!.splats.ball(l!)
+  const at = new THREE.Vector3()
+  const seen = ball?.w ? hits.filter((h) => { mesh.worldToLocal(at.copy(h.point)); return !outside(ball, at.x, at.y, at.z) }) : hits
+  return surface(seen.map((h) => h.distance), from, loose)
 }
 /** Position on the picture from -1 to 1, for a raycaster. */
 export function ndc(e: { clientX: number; clientY: number }) {
