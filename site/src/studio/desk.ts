@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { PlaceNode, World } from '../journey'
 import { API, type Comment, type Entry, type Group, type How, type Later, type Note, type Reason, type Row, type Said, type Scan, type Verdict, type Way } from './api'
 import { type Order, orderOf } from './order'
+import { here } from './frame'
 import { type Mark, type Tab, now, tell, useStudio } from './state'
 import { equal } from './settings'
 
@@ -448,6 +449,10 @@ export function items(world: World, rows: Row[], later: Later[]): Item[] {
   })
   return [...ofRow, ...wait, ...rest.sort(along), ...rows.filter((r) => r.phone).sort(along).map(of)]
 }
+/** One that stands in no list, because it has no splat of its own and never will: still there for whoever has its address. */
+export const lone = (p: PlaceNode): Item => ({ id: p.id, name: p.name, group: 'later', why: 'Has no splat of its own', open: false, live: false, phone: phone(p.id), s: p.s })
+/** There is nothing to load: no version was trained, and none is on the site. Only known once the laptop has answered. */
+export const useNone = (id?: string) => useStudio((s) => s.rows.length > 0 && !!id && !s.rows.find((r) => r.id === id)?.ways.length && !here()?.splat)
 /** The line under a name. Nobody knows here which version is online, only that it is the one that was published last. */
 export const about = ({ row, live, group, why, phone }: Item) => why + (row && live && (!phone || group === 'out') ? (group === 'look' ? ', an older one is on the site' : group === 'out' ? '. Online until the site is published again' : '. Visitors see the one published last') : '')
 /** Is it among the cards of this group? */

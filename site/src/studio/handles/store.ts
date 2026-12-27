@@ -33,6 +33,10 @@ export interface Handles {
   /** Where on the path it was pressed last, as a share of the way: a dot can be put there. */
   at?: number
   pond: number
+  /** The next press on the scan says where the target of the chosen dot is. fresh: it was just made. */
+  placing?: 'new' | 'move'
+  /** What could not be done, or what else happened by it, said over the picture. undo: that can be taken back there. */
+  note?: { text: string; undo?: boolean }
   /** "More" is open: everything one hardly ever needs. */
   rest: boolean
   /** Opened from "Next to check": this part opens as soon as the scan is here. */
@@ -54,7 +58,7 @@ export function choose(key?: string, group?: Group) {
 }
 export const open = (group?: Group) => put({ group, key: undefined, more: false })
 /** Opens one of the five parts; nothing: closes them. */
-export const part = (key?: Name) => put({ key, group: key && 'simple', more: false, dot: 0, aim: false, at: undefined, pond: 0, want: undefined })
+export const part = (key?: Name) => put({ key, group: key && 'simple', more: false, dot: 0, aim: false, at: undefined, pond: 0, want: undefined, placing: undefined, note: undefined })
 
 /** "Before": without what was not saved yet, or without anything chosen. */
 export function before(on: boolean) {

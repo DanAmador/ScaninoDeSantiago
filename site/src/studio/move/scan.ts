@@ -7,7 +7,7 @@ import { floats, points } from '../../world/sight'
 import { ground, here, live, site } from '../frame'
 import { hides } from '../clean/live'
 import { now } from '../state'
-import { type Cloud, type V3, cast, crowd, touch, under, wall as solid } from './cloud'
+import { type Cloud, type V3, cast, crowd, touch, under, veil, wall as solid } from './cloud'
 
 // What the hand is on: the points of the splat on screen, and the land around it. Everything in metres from the place.
 
@@ -138,6 +138,11 @@ export function ray(x: number, y: number) {
   const o = r.ray.origin.clone().applyMatrix4(back)
   return { o, d: r.ray.direction.clone().applyMatrix4(back.setPosition(0, 0, 0)).normalize() }
 }
+/** Metres before the eye in which nothing is drawn for the moment (path/front.ts). What is not there can not be pressed. */
+export const front = { near: 0 }
+/** Meanwhile points around the thing itself that are larger than this, in metres, are not drawn either: one that has its middle beside the
+ *  eye would cover all of the picture. */
+export const BLUR = [0.6, 1.4]
 export const timing = { last: 0, worst: 0, n: 0 }
 /** The spot of the splat that is seen here, or of the land beside it. undefined: only sky. */
 export function spot(at: THREE.Vector2): THREE.Vector3 | undefined {
@@ -156,7 +161,7 @@ export function spot(at: THREE.Vector2): THREE.Vector3 | undefined {
     t = touch(
       known.cloud,
       (dx, dy) => ({ o: from, d: (dx || dy ? ray(at.x + (dx * 2) / H / cam.aspect, at.y - (dy * 2) / H).d : d.clone()).applyMatrix4(flat).toArray() as V3 }),
-      { near: Math.max(0.2, cam.near), // A small thing whose whole surroundings are looked at from far away can still be pressed.
+      { near: Math.max(0.2, cam.near, front.near), // A small thing whose whole surroundings are looked at from far away can still be pressed.
         far: Math.max(size * 14, 2 * o.distanceTo(mid)), ...rules(p) },
     )
   }
@@ -180,7 +185,7 @@ export function speck(at: THREE.Vector2): THREE.Vector3 | undefined {
     for (let k = 0; k < n; k++) {
       const a = (k / n) * Math.PI * 2
       const { o, d } = ray(at.x + (Math.cos(a) * r * 2) / gl.domElement.clientHeight / cam.aspect, at.y + (Math.sin(a) * r * 2) / gl.domElement.clientHeight)
-      const t = cast(known.cloud, o.clone().applyMatrix4(back).toArray() as V3, d.clone().applyMatrix4(flat).toArray() as V3, { near: Math.max(0.2, cam.near), far: scope().size * 14, ...rules(p), loose: true })
+      const t = cast(known.cloud, o.clone().applyMatrix4(back).toArray() as V3, d.clone().applyMatrix4(flat).toArray() as V3, { near: Math.max(0.2, cam.near, front.near), far: scope().size * 14, ...rules(p), loose: true })
       if (t !== undefined && t < near) [near, best] = [t, o.addScaledVector(d, t)]
     }
     if (best) return best
@@ -241,6 +246,32 @@ export function wall(a: THREE.Vector3, b: THREE.Vector3) {
   const n = Math.min(60, Math.ceil(long / (cloud.box.size * s * 0.5)))
   for (let i = 1; i <= n; i++) if (inside(a.clone().lerp(b, i / n))) return true
   return false
+}
+/** How much of what is at `to` is hidden from `from`, 0 to 1, by what stands between them: more than `near` metres before the eye, and no
+ *  nearer than `room` to the spot itself. */
+export function hidden(from: THREE.Vector3, to: THREE.Vector3, room: number, near = 0) {
+  const p = here()
+  const l = live()
+  const long = from.distanceTo(to)
+  if (!known || !p || !l || long - room <= near) return 0
+  const m = seat()
+  const back = m.clone().invert()
+  const d = to.clone().sub(from).divideScalar(long).applyMatrix4(back.clone().setPosition(0, 0, 0))
+  let { most, keep } = rules(p) as { most?: number; keep?: (x: number, y: number, z: number) => boolean }
+  if (!l.wide && !l.foot.metric) {
+    // Of a small one only the middle is drawn, and its large points small, see splats.ts.
+    const [{ origin, up, unitRadius }, own] = [l.foot, keep]
+    const edge = 0.9 * unitRadius * l.fx.crop.value
+    const rel = new THREE.Vector3()
+    keep = (x, y, z) => {
+      const high = rel.set(x, y, z).sub(origin).dot(up)
+      return Math.max(rel.addScaledVector(up, -high).length(), 0.45 * high) < edge && (!own || own(x, y, z))
+    }
+    most = 0.2 * unitRadius
+  }
+  // Blurs around a phone scan are not drawn, see splats.ts.
+  const big = l.wide ? Math.min(l.wide.blur[1], near ? BLUR[1] : Infinity) / m.getMaxScaleOnAxis() : most
+  return veil(known.cloud, from.clone().applyMatrix4(back).toArray() as V3, d.toArray() as V3, { near: 0.001, far: long - room, most: big, keep, free: near / m.getMaxScaleOnAxis() })
 }
 /** How much stands right around a spot, the ground left out: 1 is where it begins to be only a blur. */
 export function tight(v: THREE.Vector3) {

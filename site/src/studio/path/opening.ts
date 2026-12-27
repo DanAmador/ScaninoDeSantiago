@@ -3,7 +3,7 @@ import { lookFrom } from '../camera'
 import { shut } from '../../world/splats'
 import { live, site } from '../frame'
 import { type Ctx, V, beat, ctx, strip } from '../handles/look'
-import { pointsOf, lookAt, sphere, track } from '../handles/parts'
+import { pointsOf, lookAt, me, sphere, track } from '../handles/parts'
 import { ride } from '../handles/simple'
 import { useHandles } from '../handles/store'
 import { back } from '../move/body'
@@ -11,6 +11,7 @@ import { body, jumpTo } from '../move/move'
 import * as scan from '../move/scan'
 import { first, now } from '../state'
 import { after } from '../world'
+import { hang, leaveOut, useFront } from './front'
 import { type DOMRectLike, type Glass, type Room, beside, fit, onPicture } from './overlook'
 
 // How a scan opens: from a standpoint that shows the whole path, what it looks at, the sphere and the thing itself, in the part of the
@@ -46,11 +47,19 @@ function spots(c: Ctx) {
   // The thing itself is about as large as the lens takes in from the nearest spot of the way.
   const near = Math.min(...way.map((p) => p.distanceTo(at)))
   const r = Math.min(near * 0.36, s.r)
-  for (const [x, y, z] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]]) core.push(at.clone().add(new THREE.Vector3(x, y, z).multiplyScalar(r)))
+  const body = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]].map(([x, y, z]) => at.clone().add(new THREE.Vector3(x, y, z).multiplyScalar(r)))
+  core.push(...body)
   const ring = Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2; return new THREE.Vector3(m.x + Math.sin(a) * s.r, m.y, m.z + Math.cos(a) * s.r) })
-  return { way, looks, core, ring, at }
+  return { way, looks, core, ring, at, body, size: r }
 }
-interface Stand { eye: THREE.Vector3; look: THREE.Vector3; az: number; pitch: number; good: number }
+interface Stand { eye: THREE.Vector3; look: THREE.Vector3; az: number; pitch: number; good: number; /** Only good without what stands before the path: this far around the thing itself all stays. */ room?: number }
+/** How much of the thing itself is hidden from there, 0 to 1. near: metres before the eye that are left out. */
+function hidden(eye: THREE.Vector3, q: ReturnType<typeof spots>, near = 0) {
+  const side = new THREE.Vector3(eye.z - q.at.z, 0, q.at.x - eye.x).normalize().multiplyScalar(0.5 * q.size)
+  const up = new THREE.Vector3(0, 0.5 * q.size, 0)
+  const all = [q.at, q.at.clone().add(side), q.at.clone().sub(side), q.at.clone().add(up)]
+  return all.reduce((n, p) => n + scan.hidden(eye, p, q.size, near), 0) / all.length
+}
 /** Inside of a room, or between walls: from close behind the way and a little above it, where the scan is as sharp as for visitors. From
  *  farther off one would look at the back of its walls, or stand in what floats around it. */
 function within(c: Ctx, q: ReturnType<typeof spots>, own: number, glass: Glass, sure: boolean): Stand | undefined {
@@ -86,16 +95,68 @@ function within(c: Ctx, q: ReturnType<typeof spots>, own: number, glass: Glass, 
   list.sort((x, y) => y.good - x.good)
   return list[0] && aimed(list[0])
 }
-/** sure: the scan is here, so what stands in the way counts too. */
-export function best(c: Ctx, sure = scan.ready(), inside = c.e.scene?.setting === 'indoor' || shut(c.p)): Stand | undefined {
+/** From close behind the way, on the side the visitors look from, and without what stands before it. For scans of which one sees nothing but
+ *  what stands in front, or a blur, from anywhere the whole way can be seen. */
+function past(c: Ctx, q: ReturnType<typeof spots>, own: number, glass: Glass): Stand | undefined {
+  const { all, rooms } = free()
+  const near = q.way.map((p) => p.distanceTo(q.at)).sort((a, b) => a - b)[q.way.length >> 1]
+  // Where the pilgrim stood is taken in too where that is not far off, so that this mark can be dragged at once like the others.
+  const own_ = me(c)
+  const him = own_ && V(own_.at)
+  const list: Stand[] = []
+  for (const r of rooms) for (const too of him && him.distanceTo(q.at) < 2.5 * near ? [[him], []] : [[]]) {
+    const room = toRoom(r, all)
+    for (const by of [0, 0.15, -0.15, 0.35, -0.35, 0.6, -0.6, 0.9, -0.9]) for (const pitch of [0.16, 0.24, 0.32, 0.42, 0.54]) {
+      const az = own + by
+      const eye = fit([...q.way, ...q.body, ...too], az, pitch, room, glass)
+      const under = c.high(eye.x, eye.z) + 0.3 - eye.y
+      if (under > 0) eye.y += under
+      const seen = q.way.map((p) => onPicture(p, eye, az, pitch, glass))
+      const to = onPicture(q.at, eye, az, pitch, glass)
+      if (!to || seen.some((p) => !p)) continue
+      const flat = (p: THREE.Vector2) => new THREE.Vector2(p.x * glass.aspect, p.y)
+      const [a, line] = [flat(to), seen.map((p) => flat(p!))]
+      const long = Math.max(...line.map((p) => p.distanceTo(line[0])))
+      const apart = Math.min(...line.map((p) => p.distanceTo(a)))
+      // What it is about belongs in the middle, not to the edge.
+      const aside = Math.hypot((to.x - (room.left + room.right) / 2) * glass.aspect, to.y - (room.low + room.top) / 2)
+      // All of the way stays, and the thing itself with some room around it.
+      const far = eye.distanceTo(q.at)
+      const stays = 0.92 * Math.min(...q.way.map((p) => p.distanceTo(eye)), far - 1.3 * q.size)
+      // The nearer, the larger is the thing itself. Seen from as low as the visitors do, it is as sharp as for them.
+      list.push({ eye, look: q.at, az, pitch, room: far - stays, good: 0.35 * Math.min(long, 1) + 0.5 * Math.min(apart, 0.4) - 0.3 * aside - 2 * Math.max(0, aside - 0.45) - (0.12 * far) / near - 0.8 * Math.max(0, pitch - 0.24) - 0.2 * Math.abs(by) + (too.length ? 0.1 : 0) - (under > 0 ? 1 : 0) })
+    }
+  }
+  for (const s of list.sort((x, y) => y.good - x.good).slice(0, 24)) s.good -= 1.5 * hidden(s.eye, q, s.eye.distanceTo(q.at) - s.room!)
+  return list.slice(0, 24).sort((x, y) => y.good - x.good)[0]
+}
+/** Where to stand. sure: the scan is here, so what stands in the way counts too. */
+export function best(c: Ctx, sure = scan.ready()): Stand | undefined {
+  const s = open(c, sure)
+  if (!s || !sure || c.drone) return s
+  const q = spots(c)
+  const covered = hidden(s.eye, q)
+  if (covered < COVERED) return s
+  const { cam } = site
+  const near = past(c, q, Math.atan2(q.way[12].x - q.at.x, q.way[12].z - q.at.z), { half: Math.tan(THREE.MathUtils.degToRad(cam!.fov / 2)), aspect: cam!.aspect })
+  return near && hidden(near.eye, q, near.eye.distanceTo(q.at) - near.room!) < covered - 0.2 ? aimed(near) : s
+}
+/** From this share on the thing itself counts as not seen. */
+const COVERED = 0.5
+/** The side the visitors look from. */
+function facing(q: ReturnType<typeof spots>) {
+  const mean = q.way.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(q.way.length).sub(q.at)
+  return Math.hypot(mean.x, mean.z) > 0.15 * q.way[0].distanceTo(q.at) ? Math.atan2(mean.x, mean.z) : Math.atan2(q.way[0].x - q.at.x, q.way[0].z - q.at.z)
+}
+/** With all that stands there, sure or not. */
+function open(c: Ctx, sure = scan.ready(), inside = c.e.scene?.setting === 'indoor' || shut(c.p)): Stand | undefined {
   const { cam, gl } = site
   if (!cam || !gl) return
   const q = spots(c)
   const glass: Glass = { half: Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)), aspect: cam.aspect }
   const { all, rooms } = free()
   // Behind the way, so that it lies before the thing it looks at.
-  const mean = q.way.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(q.way.length).sub(q.at)
-  const own = Math.hypot(mean.x, mean.z) > 0.15 * q.way[0].distanceTo(q.at) ? Math.atan2(mean.x, mean.z) : Math.atan2(q.way[0].x - q.at.x, q.way[0].z - q.at.z)
+  const own = facing(q)
   if (inside) return within(c, q, own, glass, sure)
   const list: Stand[] = []
   for (const r of rooms) {
@@ -143,9 +204,13 @@ function aimed(s: Stand): Stand {
 export function overview() {
   const c = ctx()
   const s = c && best(c)
-  if (s) jumpTo(s.eye, s.look)
+  if (!s) return
+  jumpTo(s.eye, s.look)
+  before(c, s)
 }
 first.home = overview
+/** What stands before the path is not drawn, where it has to be so. */
+const before = (c: Ctx, s: Stand) => leaveOut(s.room === undefined ? undefined : { id: c.id, at: spots(c).at, room: s.room })
 const done = () => void (wanted = undefined)
 /** Opened just now: as soon as something is known of it, one stands there. */
 first.open = (id) => {
@@ -154,6 +219,7 @@ first.open = (id) => {
 }
 export const opening = () => !!wanted
 function step() {
+  hang()
   if (!wanted) return
   const { id, screen, camera, blind } = now()
   if (id !== wanted.id || screen !== 'place' || camera === 'photo' || blind || performance.now() - wanted.since > 60000) return done()
@@ -174,6 +240,7 @@ function step() {
     if (late) { if (s.eye.distanceTo(body.bound().at) > 0.12 * s.eye.distanceTo(s.look)) body.flyTo(s.eye, s.look) }
     else lookFrom(s.eye.toArray(), s.look.toArray())
     wanted.mine = true
+    before(c, s)
   }
   wanted.key = key
   if (sure && s) done()
@@ -182,4 +249,4 @@ after.add(step)
 // The hand on the picture ends it.
 for (const t of ['pointerdown', 'wheel'] as const) addEventListener(t, (e) => { if (wanted && (e.target as Element).closest?.('.glass, .views, .hands')) done() }, { capture: true, passive: true })
 addEventListener('keydown', (e) => { if (wanted && /^(Arrow|Key[WASDF])/.test(e.code) && (e.target as Element) === document.body) done() }, true)
-Object.assign(window, { opening: { best } })
+Object.assign(window, { opening: { best, open, spots, hidden, front: useFront } })

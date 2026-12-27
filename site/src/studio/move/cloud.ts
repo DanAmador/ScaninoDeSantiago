@@ -195,6 +195,8 @@ export interface Rules {
   most?: number
   /** False for points that are not drawn, because they lie beyond what is shown. */
   keep?: (x: number, y: number, z: number) => boolean
+  /** Points whose middle is nearer than this to the eye, in any direction, are not drawn. */
+  free?: number
   /** Specks count too. */
   loose?: boolean
 }
@@ -253,10 +255,33 @@ const REACH = Math.sqrt(EDGE)
  *  half of what is behind is covered. `d` may have any length; the answer counts in it. undefined: sky.
  *  found: how many of `near_` to look at, if they have been gathered already. */
 export function cast(c: Cloud, o: V3, d: V3, rules: Rules, found = gather(c, o, d, rules, 0)): number | undefined {
+  const m = meet(c, o, d, rules, found)
+  if (!m) return
+  const order = Uint32Array.from({ length: m }, (_, i) => i).sort((p, q) => hits[p * 2] - hits[q * 2])
+  let clear = 1
+  for (const i of order) {
+    const t = hits[i * 2]
+    clear *= 1 - hits[i * 2 + 1]
+    if (clear > 0.5) continue
+    const p: V3 = [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t]
+    const many = rules.loose ? -1 : crowd(c, p)
+    if (many < 0 || many >= c.box.solid * 2) return t
+    // A speck in the air: what is behind it counts.
+    clear = 1
+  }
+}
+/** How much of what lies behind `far` is covered by what stands before it, 0 to 1. Mist counts as well as walls. */
+export function veil(c: Cloud, o: V3, d: V3, rules: Rules): number {
+  const m = meet(c, o, d, rules, gather(c, o, d, rules, 0))
+  let clear = 1
+  for (let i = 0; i < m; i++) clear *= 1 - hits[i * 2 + 1]
+  return 1 - clear
+}
+/** Lays down in `hits` how far along the ray each point is met, and how much it covers there. This is how many. */
+function meet(c: Cloud, o: V3, d: V3, { near, far, keep, free = 0 }: Rules, found: number): number {
   const f = half()
   const size = sizesOf(c.enc)
   const { packed } = c
-  const { near, far, keep, loose } = rules
   const D = dot(d, d)
   const per = Math.sqrt(D)
   const boost = c.enc.lodOpacity ? 2 : 1
@@ -272,7 +297,7 @@ export function cast(c: Cloud, o: V3, d: V3, rules: Rules, found = gather(c, o, 
     const py = f[w1 >>> 16] - o[1]
     const pz = f[w2 & 65535] - o[2]
     const s = (px * d[0] + py * d[1] + pz * d[2]) / D
-    if (s < near || s > far) continue
+    if (s < near || s > far || (free && px * px + py * py + pz * pz < free * free)) continue
     const thin = THIN * s * per
     const wide = Math.max(big, thin)
     if (px * px + py * py + pz * pz - s * s * D > wide * wide * EDGE) continue
@@ -310,19 +335,7 @@ export function cast(c: Cloud, o: V3, d: V3, rules: Rules, found = gather(c, o, 
     hits[m * 2 + 1] = alpha
     m++
   }
-  if (!m) return
-  const order = Uint32Array.from({ length: m }, (_, i) => i).sort((p, q) => hits[p * 2] - hits[q * 2])
-  let clear = 1
-  for (const i of order) {
-    const t = hits[i * 2]
-    clear *= 1 - hits[i * 2 + 1]
-    if (clear > 0.5) continue
-    const p: V3 = [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t]
-    const many = loose ? -1 : crowd(c, p)
-    if (many < 0 || many >= c.box.solid * 2) return t
-    // A speck in the air: what is behind it counts.
-    clear = 1
-  }
+  return m
 }
 const known = new WeakMap<Encoding, Float32Array>()
 function sizesOf(e: Encoding) {

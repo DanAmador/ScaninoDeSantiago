@@ -588,7 +588,7 @@ function drawing(w: Stage, raw: boolean, board: boolean) {
   w.scenery.bare = raw
   splats.fog = !raw
   // Walking through it freely, nothing makes way for the eye.
-  splats.front = now().camera === 'visitor'
+  splats.front = now().camera === 'visitor' || !!splats.walked
   waters.bare = raw ? now().id : undefined
   const wide = Math.sqrt(raw ? 8 : 6.5)
   if (splats.spark.maxStdDev !== wide) splats.spark.maxStdDev = wide
@@ -639,6 +639,8 @@ function scatter() {
 // ---- every frame
 /** What else wants to be told once a frame, after the camera stands. */
 export const after = new Set<(dt: number, cam: THREE.PerspectiveCamera) => void>()
+/** Where the last picture was taken from. The walk's own camera takes `cam` before that. */
+const eyeOf = new THREE.Vector3(1e6, 0, 0)
 function view(w: Stage, cam: THREE.PerspectiveCamera, dt: number, gl: THREE.WebGLRenderer) {
   if (site.stage !== w) {
     Object.assign(site, { stage: w, cam, gl })
@@ -652,6 +654,13 @@ function view(w: Stage, cam: THREE.PerspectiveCamera, dt: number, gl: THREE.WebG
     const ahead = w.rig.ahead.bind(w.rig)
     // While the way in and out is played, the next one along the way stands there in time, as for visitors.
     w.rig.ahead = () => (now().screen === 'place' && !running.on ? fetching() : ahead())
+    // While the hand holds the camera the walk's own one rests at the scan. The houses that step aside are those before the eye one looks with.
+    const part = w.rig.part
+    w.rig.part = (eye, at, wide) => {
+      if (!eye || !at || !here() || now().camera === 'visitor') return part(eye, at, wide)
+      const far = eyeOf.distanceTo(at as THREE.Vector3)
+      part(far < 400 ? eyeOf : undefined, at, far)
+    }
     if (first) void open(first.id, first.way, true)
     first = undefined
   }
@@ -662,6 +671,8 @@ function view(w: Stage, cam: THREE.PerspectiveCamera, dt: number, gl: THREE.WebG
     p = undefined
   }
   ground.visible = !!p
+  // The small picture, drawn below, needs them in any case.
+  w.towns.group.visible = true
   if (p) {
     lay(p, U.uExag.value)
     const l = live()
@@ -678,6 +689,10 @@ function view(w: Stage, cam: THREE.PerspectiveCamera, dt: number, gl: THREE.WebG
     photos.step(cam)
     views.remember(p, !!l?.ready)
     for (const f of after) f(dt, cam)
+    eyeOf.set(cam.position.x + w.origin.x, cam.position.y, cam.position.z + w.origin.z)
+    // In a room all that is drawn around it has the one dark colour of the background. From outside of its walls a house would be a black
+    // wall before the scan and nothing else.
+    w.towns.group.visible = now().camera === 'visitor' || w.rig.room < 0.99
   }
   versions.step(dt, now().screen === 'board')
   // A photo over the splat is not the splat.

@@ -3,9 +3,9 @@ import type { Vec3 } from '../../journey'
 import { change } from '../handles/history'
 import type { Part } from '../handles/history'
 import { type Ctx, round } from '../handles/look'
-import { MOST, pathOf, sphere, track } from '../handles/parts'
+import { pathOf, sphere, targetOf, targets, track } from '../handles/parts'
 import { looks, points, ride } from '../handles/simple'
-import { put } from '../handles/store'
+import { is, put } from '../handles/store'
 import { wall } from '../move/scan'
 
 // Whole paths in one press. They are made of the same few dots as a path drawn by hand, so each can be dragged afterwards.
@@ -23,9 +23,12 @@ export interface Shape {
 }
 const D = Math.PI / 180
 const turn = (d: number) => ((d % 360) + 360) % 360
-/** What the path looks at now: the middle between all spots its dots look at. That is the place of interest. */
+/** What a whole path goes round: what it looks at now. Of several targets the one of the chosen dot; where each dot has a spot of its own, as
+ *  along a wall, the middle between them. */
 export function subject(c: Ctx): THREE.Vector3 {
   const l = looks(track(c), sphere(c).c)
+  const all = targets(c)
+  if (all.length > 1 && all.length < l.length) return new THREE.Vector3(...targetOf(c, Math.min(is().dot, l.length - 1), all).at)
   return l.reduce((a, p) => a.add(new THREE.Vector3(...p)), new THREE.Vector3()).divideScalar(l.length)
 }
 /** On a compass, from what is looked at. x is east, z south. */
@@ -84,8 +87,8 @@ export function dots(c: Pick<Ctx, 'high'>, m: THREE.Vector3, s: Shape, free?: Fr
     while (free && half > 4 && !past(half).every((p, _, l) => free(l[1], p))) half -= 2
     return past(half)
   }
-  // As many as there may be from half a circle on: with fewer the curve between them comes too near.
-  const n = Math.min(MOST + 1, Math.max(2, Math.ceil(s.round / 60)))
+  // From half a circle on three between are enough: with fewer the curve comes too near, and more are only more to drag.
+  const n = Math.min(4, Math.max(2, Math.ceil(s.round / 60)))
   const step = s.round / n
   return Array.from({ length: n + 1 }, (_, i) => {
     const deg = s.start + way * step * i

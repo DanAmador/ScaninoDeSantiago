@@ -20,7 +20,7 @@ import { goTo, usePeek } from '../path/second'
 import { tails } from '../path/visit'
 import './water'
 import './partLines'
-import { onLine } from './partKinds'
+import { onLine, placed } from './partKinds'
 import { NAMES, type Name, isPart, sphere, stateOf } from './parts'
 import { useRide } from './ride'
 import { type Item, all, changed, find, lines as itemsOf, usual } from './table'
@@ -41,7 +41,17 @@ const LAYERS = {
 }
 type Layer = keyof typeof LAYERS
 const drawn: LineSegments2[] = []
-function draw(layer: Layer, segs: Seg[], order: number, broken?: 'dashes' | 'dots') {
+/** The same line in the colour of a target. Few colours, so they are kept. */
+const inks = new Map<string, LineMaterial>()
+const tinted = (layer: Layer, tint: string) => {
+  const key = layer + tint
+  if (!inks.has(key)) { const [, m] = LAYERS[layer]; inks.set(key, ink(tint, m.linewidth, Math.max(m.opacity, 0.85))) }
+  return [LAYERS[layer][0], inks.get(key)!]
+}
+function draw(layer: Layer, all: Seg[], order: number, broken?: 'dashes' | 'dots') {
+  for (const tint of new Set(all.map((s) => s.tint))) stroke(layer, all.filter((s) => s.tint === tint), order, broken, tint)
+}
+function stroke(layer: Layer, segs: Seg[], order: number, broken?: 'dashes' | 'dots', tint?: string) {
   const p: number[] = []
   for (const s of segs) {
     const l = s.loop ? [...s.pts, s.pts[0]] : s.pts
@@ -49,7 +59,7 @@ function draw(layer: Layer, segs: Seg[], order: number, broken?: 'dashes' | 'dot
     else dash(l, p, broken === 'dots')
   }
   if (!p.length || p.some((v) => !Number.isFinite(v))) return
-  LAYERS[layer].forEach((pen, i) => {
+  ;(tint ? tinted(layer, tint) : LAYERS[layer]).forEach((pen, i) => {
     const m = new LineSegments2(new LineSegmentsGeometry().setPositions(p), pen)
     m.renderOrder = order + i
     m.frustumCulled = false
@@ -91,11 +101,13 @@ const ICONS: Record<Icon, string> = {
   sun: 'M10 6.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4',
   person: 'M10 2.6a2 2 0 1 0 0 4 2 2 0 0 0 0-4M10 7v6M6 9.6L10 8l4 1.6M7.4 18L10 13l2.6 5',
   eye: 'M1.8 10S5 4.8 10 4.8 18.2 10 18.2 10 15 15.2 10 15.2 1.8 10 1.8 10M10 7.7a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6',
+  aim: 'M1.5 11.5S4.4 7 8.6 7s7.1 4.5 7.1 4.5S12.8 16 8.6 16s-7.1-4.5-7.1-4.5M8.6 9.7a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6M16.3 1.5v6M13.3 4.5h6',
   size: 'M4 16L16 4M16 4h-4.5M16 4v4.5M4 16h4.5M4 16v-4.5',
   fog: 'M3 6.5c2.3-1.8 4.6 1.8 7 0s4.7-1.8 7 0M3 11c2.3-1.8 4.6 1.8 7 0s4.7-1.8 7 0M3 15.5c2.3-1.8 4.6 1.8 7 0s4.7-1.8 7 0',
   in: 'M6 4l9 6-9 6z', out: 'M5.5 5.5h9v9h-9z', dot: 'M10 7.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8', bin: 'M5 5l10 10M15 5L5 15',
 }
-const svg = (i: Icon) => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[i]}"/></svg>`
+const svg = (i: Icon, letter?: string) => (letter ? `<svg viewBox="0 0 20 20" aria-hidden="true" class="lettered"><path d="${ICONS[i]}" transform="translate(5 -.6) scale(.5)"/><text x="10" y="17.4">${letter}</text></svg>` : plain(i))
+const plain = (i: Icon) => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[i]}"/></svg>`
 
 interface Tag {
   el: HTMLElement
@@ -115,6 +127,10 @@ interface Tag {
   out?: boolean
   /** The number of a dot of the path. */
   dot?: number
+  /** It belongs to the chosen dot, and stands beside it where there is room. */
+  about?: boolean
+  /** There is no room for it. */
+  full?: boolean
   /** On which side of a button its word stands. */
   side?: string
   /** It may stand at any of these spots, wherever there is room. */
@@ -271,6 +287,8 @@ function around(c: Ctx, chosen?: string) {
     if (had?.key !== key) still.set(n, (had = { key, segs: calm.lines(c) }))
     const strong = n === 'path'
     draw(!strong ? 'calm' : chosen ? 'ghost' : 'main', had.segs, strong ? 22 : 18)
+    // What each dot looks at is seen before anything is pressed.
+    if (strong && !chosen) draw('faint', kind(n)!.faint!(c), 20)
     for (const g of calm.grips(c)) grip(n, g, strong && !chosen ? 'near' : 'quiet')
   }
   // How one comes in from the walk, and leaves again.
@@ -299,11 +317,19 @@ const going = new Map<string, () => void>()
 function press(of: string, p: Press) {
   const id = `press-${of}-${p.id}`
   going.set(id, p.go)
-  tag(id, 'grip', p.at, 4, () => {
-    const b = button('grip press', p.name, `${svg(p.icon)}<span class="what">${p.name}</span>`)
+  const t = tag(id, 'grip', p.at, 4, () => {
+    const b = button('grip press', p.name, '')
     b.addEventListener('click', () => going.get(id)?.())
     return b
   })
+  t.about = of === 'path'
+  // At the next dot the same button says something else.
+  if (t.text === p.name + p.tint) return
+  t.text = p.name + p.tint
+  t.el.setAttribute('aria-label', p.name)
+  t.el.innerHTML = `${svg(p.icon, p.letter)}<span class="what">${p.name}</span>`
+  t.el.classList.toggle('target', !!p.letter)
+  t.el.style.setProperty('--tint', p.tint ?? '')
 }
 
 // ---- taking hold
@@ -386,7 +412,7 @@ function grip(of: string, g: Grip, way: '' | 'near' | 'quiet' = '') {
   t.dot = of === 'path' && g.id.startsWith('dot') ? +g.id.slice(3) : undefined
   t.rank = way === 'quiet' ? 3.5 : 4
   const text = g.word ?? g.name
-  const now_ = text + !!g.word + !!g.picked + (g.picked === undefined)
+  const now_ = text + !!g.word + !!g.picked + (g.picked === undefined) + g.letter + g.tint
   if (t.text === now_) return
   t.text = now_
   t.el.lastElementChild!.textContent = text
@@ -395,7 +421,9 @@ function grip(of: string, g: Grip, way: '' | 'near' | 'quiet' = '') {
   // The last dot between may become "Out", and the other way round.
   t.el.classList.remove('round', 'square', 'diamond', 'in', 'pin')
   t.el.classList.add('form', g.form)
-  t.el.firstElementChild!.outerHTML = svg(g.icon)
+  t.el.firstElementChild!.outerHTML = svg(g.icon, g.letter)
+  if (g.tint) t.el.style.setProperty('--tint', g.tint)
+  if (g.letter) t.el.setAttribute('aria-label', g.name)
   t.el.classList.toggle('picked', !!g.picked)
   if (g.picked !== undefined) t.el.setAttribute('aria-pressed', String(g.picked))
   else t.el.removeAttribute('aria-pressed')
@@ -488,15 +516,14 @@ function nearestFree(pts: THREE.Vector3[]) {
   }
   return best
 }
-/** The nearest free spot for a button: its own, or beside those already there. */
-function aside(x: number, y: number, r: number): [number, number] {
-  const free = (dx: number, dy: number) => grips.every((b) => Math.hypot(b[0] - x - dx, (b[1] - y - dy) * (r + b[2] > 50 ? 0.75 : 0.9)) >= r + b[2])
+/** The nearest free spot for a button: its own, or beside those already there. ok: may it stand there, as far as the page is concerned? */
+function aside(x: number, y: number, r: number, ok: (x: number, y: number) => boolean = () => true): [number, number] | undefined {
+  const free = (dx: number, dy: number) => ok(x + dx, y + dy) && grips.every((b) => Math.hypot(b[0] - x - dx, (b[1] - y - dy) * (r + b[2] > 50 ? 0.75 : 0.9)) >= r + b[2])
   if (free(0, 0)) return [0, 0]
-  for (const far of [16, 30, 45, 60, 78, 98, 120]) for (const a of [0, 180, 90, 45, 135, 270, 315, 225]) {
+  for (const far of [16, 30, 45, 60, 78, 98, 120, 145, 172, 200, 230]) for (const a of [0, 180, 90, 45, 135, 270, 315, 225, 22, 158, 68, 112, 202, 338, 248, 292]) {
     const [dx, dy] = [Math.cos((a * Math.PI) / 180) * far, Math.sin((a * Math.PI) / 180) * far]
     if (free(dx, dy)) return [dx, dy]
   }
-  return [0, 0]
 }
 /** The dots of a path that is short in the picture, in the order in which they are passed: one beside the other along the line, or beside
  *  it where that is shorter than they are. A thin line leads from each to its own spot. Not where the way doubles back. */
@@ -580,18 +607,29 @@ function place(cam: THREE.PerspectiveCamera) {
   const above = over()
   const top = Math.max(66, document.querySelector('.tools')?.getBoundingClientRect().bottom ?? 0, (small && document.querySelector('.peek')?.getBoundingClientRect().bottom) || 0) - r.top
   const clear = (x: number, y: number) => x > 20 && x < r.width - 20 && y > top + 16 && y < r.height - floor() - 16 && !covering(x + r.left, y + r.top, above)
-  const all = list.filter((t) => t.kind === 'grip').sort((a, b) => +(b.el === held?.el) - +(a.el === held?.el) || b.rank - a.rank)
+  const open = (x: number, y: number) => x > 26 && x < r.width - 26 && y > top + 30 && y < r.height - floor() - 28 && !covering(x + r.left, y + r.top, above)
+  const all = list.filter((t) => t.kind === 'grip').sort((a, b) => +(b.el === held?.el) - +(a.el === held?.el) || +!!a.about - +!!b.about || b.rank - a.rank)
     .map((t) => { const [x, y] = spot(t); return { t, x, y, behind: v.z > 1 } })
   for (const q of all) q.t.out = !!q.t.edge && q.t.el !== held?.el && (q.behind || !clear(q.x, q.y))
   const dots = all.filter((q) => q.t.dot !== undefined).sort((a, b) => a.t.dot! - b.t.dot!)
-  const look = all.find((q) => q.t.dot === undefined && q.t.rank === 4)
+  const look = all.find((q) => q.t.el.classList.contains('diamond'))
   const row = dots.length > 1 && !dots.some((q) => q.behind || q.t.el === held?.el) && inOrder(dots, ROOM[+!!dots[0].t.small], look ? [look.x, look.y] : [r.width / 2, 0], clear)
   if (row) for (const { t, x, y } of dots) grips.push([x + t.off![0], y + t.off![1], ROOM[+!!t.small]])
   for (const q of all.filter((q) => !q.t.out && !(row && q.t.dot !== undefined))) {
     const { t, x, y } = q
     if (q.behind) continue
     const r = ROOM[+!!t.small]
-    if (t.el !== held?.el || !t.off) t.off = aside(x, y, r)
+    // Of the open path nothing lies under the small picture or the buttons above and below, where a finger would meet those: it stands beside them,
+    // with a line to its spot. What is out of the picture altogether stays there.
+    const inside = x > 0 && y > 0 && x < root!.clientWidth && y < root!.clientHeight - floor() + 60
+    if (t.el !== held?.el || !t.off) {
+      const ok = !t.small && inside ? open : undefined
+      const to = aside(x, y, r, ok)
+      // Where a phone has no room left, the presses beside the dot stay away: the card has the same ones, right under the picture.
+      t.full = !to && !!t.about && small
+      if (t.full) { t.off = [0, 0]; continue }
+      t.off = to ?? aside(x, y, 0.8 * r, ok) ?? [0, 0]
+    }
     grips.push([x + t.off[0], y + t.off[1], r])
   }
   for (const { t, x, y, behind } of all.filter((q) => q.t.out)) {
@@ -618,7 +656,7 @@ function place(cam: THREE.PerspectiveCamera) {
     const full = !!t.any && isPart(is().key) && (covered(x, y) || grips.some((g) => Math.abs(g[0] - x) < 90 && Math.abs(g[1] - y - 14) < 52))
     if (t.kind === 'grip' && t.off) { x += t.off[0]; y += t.off[1] }
     const behind = v.z > 1
-    let hide = t.out ? false : full || behind || x < -20 || y < -20 || x > r.width + 20 || y > r.height + 20
+    let hide = t.out ? false : full || t.full || behind || x < -20 || y < -20 || x > r.width + 20 || y > r.height + 20
     let tight = false
     far = false
     // The quiet ones do not stand under the bar.
@@ -706,7 +744,7 @@ function step(_: number, cam: THREE.PerspectiveCamera) {
   if (!held) side.far = 1.4 ** Math.round(Math.log(Math.max(0.5, v.copy(scan.scope().mid).applyMatrix4(ground.matrixWorld).distanceTo(site.cam!.position))) / Math.log(1.4))
   if (!held && !q.key && Math.abs(Math.sin((azimuth() - side.az) / 2)) > 0.25) side.az = azimuth()
   if (!held) side.steep = Math.abs(cam.getWorldDirection(v).y) > 0.8
-  const next = `${side.az.toFixed(2)}|${q.at}|${side.far}|${side.steep}|${beat()}|${q.key}|${q.group}|${q.more}|${q.dot}|${q.aim}|${q.pond}|${running.on}|${site.cam!.aspect < 0.8}|${s.shots.length}`
+  const next = `${side.az.toFixed(2)}|${q.at}|${side.far}|${side.steep}|${beat()}|${q.key}|${q.group}|${q.more}|${q.dot}|${q.aim}|${q.placing}|${q.pond}|${running.on}|${site.cam!.aspect < 0.8}|${s.shots.length}`
   // When the camera comes to rest, some handles look for a better place.
   const at = cam.matrixWorld.elements.reduce((a, x) => a + Math.abs(x), 0)
   if (Math.abs(at - rested.at) > 1e-3) rested = { at, still: false }
@@ -747,6 +785,7 @@ export function board(el: HTMLElement | null) {
 // A press beside the handles only lets go of the one that was chosen.
 presses.press = (e) => {
   if (!root || root.hidden) return false
+  if (e && placed(e)) return true
   const { key, group } = is()
   // On the line of the path it moves the visit there.
   const share = e && (!group || group === 'simple') ? onLine(e) : undefined
@@ -762,7 +801,7 @@ presses.press = (e) => {
   return true
 }
 // Another place: its own settings, nothing chosen.
-useStudio.subscribe((a, b) => { if (a.id !== b.id) { cancel(); peek(b.id!); put({ key: undefined, ...(isPart(is().key) && { group: undefined }), before: false, dot: 0, aim: false, at: undefined, pond: 0 }) } })
+useStudio.subscribe((a, b) => { if (a.id !== b.id) { cancel(); peek(b.id!); put({ key: undefined, ...(isPart(is().key) && { group: undefined }), before: false, dot: 0, aim: false, at: undefined, pond: 0, placing: undefined, note: undefined }) } })
 useHandles.subscribe((a, b) => { if (a.key !== b.key && a.key && site.cam) side.az = azimuth() })
 /** For tests. */
 export const seen = () => ({ tags: [...tags].map(([id, t]) => ({ id, hidden: t.el.hidden, out: !!t.out, at: t.at.toArray(), box: t.el.getBoundingClientRect().toJSON() as DOMRect })), lines: drawn.length, items: all().length })

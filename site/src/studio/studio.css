@@ -353,6 +353,9 @@ details.part { display: block; padding-bottom: 6px; }
   .advice { display: none; }
   [data-screen='place'][data-bare='false'] .silent { bottom: auto; top: 68px; }
   .loading { bottom: calc(var(--rise, 45dvh) + 130px); }
+  .advice.none { display: block; bottom: calc(var(--rise, 45dvh) + 62px) !important; left: 14px; right: auto; }
+  /* The small picture says it already. */
+  body:has(.peek) .advice.none { display: none; }
   /* The panel is low while versions are compared, and leaves the picture to them. Pulled up, it holds the list itself. */
   [data-low='true'] .panel { height: auto; max-height: 60dvh; padding-bottom: env(safe-area-inset-bottom); }
   [data-low='true'] .panel:not(.blind) :is(.tabs, .body, .why, .showing, .onward, .turn, .top > .soft) { display: none !important; }
@@ -424,6 +427,7 @@ html:has(.camino-studio) { touch-action: pan-x pan-y; }
 /* Under the picture lies one thing at a time: the versions while they are compared, else the bar of the handles. */
 body[data-comparing='false'] .compare > :is(.reel, .mix), body[data-comparing='true'] .picture > .bar:not(.film, .preview) { display: none; }
 body[data-comparing='false'] .advice { top: auto; bottom: 18px; }
+.advice.none { right: auto; padding: 8px 14px; border-radius: 10px; background: #1b1f30ee; text-shadow: none; pointer-events: none; }
 /* Above lies the small picture. */
 body[data-comparing='true'][data-peek='true'] .advice { display: none; }
 body[data-comparing='false'] .picture:has(.bar) .advice { bottom: 76px; }

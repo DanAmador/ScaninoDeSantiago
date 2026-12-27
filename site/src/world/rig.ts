@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { PHONE, REDUCED_MOTION } from '../config'
-import type { PlaceNode, Spot, World } from '../journey'
+import type { PlaceNode, Spot, Vec3, World } from '../journey'
 import { type Mode, get, set } from '../store'
 import { Explorer, aimOf, glide, poseOf } from './explore'
 import { USUAL, angle, between as widened, open } from './film'
@@ -12,7 +12,7 @@ import { PITCH } from './setup'
 import { shapeOf, sphereOf } from './shapes'
 import { carried } from './shift'
 import { type Footing, walk } from './splats'
-import { type Mark, type Moment, PACE, type Pose, type Stop, Way, clamp, haste, lens, lerp, mix, most, smooth, stir, turn } from './way'
+import { type Mark, type Moment, PACE, type Pose, type Stop, Way, clamp, haste, lens, lerp, mix, most, opened, smooth, stir, turn } from './way'
 
 export { type Pose, mix }
 interface Flight {
@@ -129,6 +129,8 @@ export class Rig {
   /** How far the surroundings of the phone scan the walk is at have come, 0 to 1, see wide.ts. Only its subject comes along the way:
    *  the rest opens once the camera is down, or it would pass through their torn backs. */
   open = 0
+  /** The scan that is opened before one is there, or after. */
+  opens?: string
   private flight?: Flight
   private back?: { mode: Mode; pose: Pose }
   private aspect = 1
@@ -608,6 +610,17 @@ export class Rig {
     set({ mode: 'place', active: p.id, playing: false, stagesOpen: false })
     if (away) return this.fly(() => (this.stopOf(p) ? this.berth(p) : this.at(p, this.pose.az)))
     this.take(p)
+    if (mode === 'path') this.face(p)
+  }
+  /** On the way from one thing to the next a path looks at nothing, and exploring would turn round a spot in the empty air: it goes on to the one
+   *  that is nearer to the middle of the picture. */
+  private face(p: PlaceNode) {
+    const { stop, t } = this.now
+    if (stop?.p !== p || !this.hand || !stop.track.rests || stop.track.rests(t)) return
+    const { eye, look } = stop.track.at(t)
+    const off = (q: Vec3) => { const [a, b] = [look, q].map((v) => v.map((x, k) => x - eye[k])); return -a.reduce((s, x, k) => s + x * b[k], 0) / Math.hypot(...a) / (Math.hypot(...b) || 1) }
+    const [x, y, z] = stop.track.spots!.reduce((a, b) => (off(b) < off(a) ? b : a))
+    this.hand.face({ x: p.x + x, y: this.stood + y, z: p.z + z })
   }
   private take(p: PlaceNode) {
     const { x, z, dist, az, pitch } = this.pose
@@ -618,7 +631,7 @@ export class Rig {
     const mid = { x: p.x + c[0], y: base + c[1], z: p.z + c[2] }
     // Wherever somebody starts, it is allowed there.
     this.hand = new Explorer(at, {
-      c: mid, r: Math.max(r, Math.hypot(at.x - mid.x, at.y - mid.y, at.z - mid.z) + 0.15 * dist),
+      c: mid, r: Math.max(r, Math.hypot(at.x - mid.x, at.y - mid.y, at.z - mid.z) + 0.15 * dist, ...(this.stopOf(p)?.track.spots ?? []).map((q) => Math.hypot(q[0] - c[0], q[1] - c[1], q[2] - c[2]))),
       // On a path that leads close by, one can still go nearer, unless somebody chose where it ends.
       near: Math.min(q.near, p.scene?.limits?.distance ? dist : 0.6 * dist), far: Math.max(q.far, dist * 1.02),
       yaw: q.yaw && [q.yaw[0], Math.max(q.yaw[1], Math.abs(turn(q.yaw[0], az)))],
@@ -849,7 +862,11 @@ export class Rig {
     }
     this.was = mode
     this.room = place?.scene?.setting === 'indoor' && mode === 'place' ? smooth(0.95, 0.7, p.dist / this.full(place)) * smooth(0.2, 0.7, this.formed(place)) : 0
-    this.open = this.unfold(place, place ? p.dist / this.full(place) : 1)
+    // Coming down to something off the middle of a scan, or leaving it, one is not at the scan yet and still has to see it.
+    const early = !place && mode === 'path' && !this.flight && now.by?.early.some(Boolean) ? now.by.p : undefined
+    const wide = place ?? early
+    this.opens = early?.id
+    this.open = this.unfold(wide, wide ? p.dist / this.full(wide) : 1)
 
     const ex = exagAt(p.dist)
     const y = ground(p.x, p.z) * ex + p.lift
@@ -900,8 +917,7 @@ export class Rig {
     if (!p || mode === 'free' || mode === 'overview') return 0
     if (mode === 'place') return 1 - smooth(1.6, 2.4, far)
     const v = this.stopOf(p)
-    const here = this.flight || !v ? 1 : smooth(v.u0 - 500, v.u0 + 100, this.u) * (1 - smooth(v.u1 - 100, v.u1 + 500, this.u))
-    return here * (1 - smooth(1.2, 1.7, far))
+    return opened(this.flight ? undefined : v, this.u, far)
   }
 
   /** The walk follows the hand: no jolt, no overshoot, and never faster than one can see. */

@@ -75,6 +75,11 @@ uniform vec3 uPatchTint;
 uniform vec4 uPatchLook;
 uniform float uMelt;
 uniform vec3 uDisc;
+// The squares that lie under this one: what they lend to the land goes on in it. Their colours with how far they reach, and for each: where this
+// square begins in it, its size, how far it has come; its colour settings; its disc; its melt.
+uniform int uUnders;
+uniform sampler2D uUnder0, uUnder1;
+uniform vec4 uUnderAt[2], uUnderLook[2], uUnderDisc[2];
 uniform vec2 uShift;
 uniform sampler2D uAreas;
 uniform vec4 uAreaBox;
@@ -173,6 +178,24 @@ vec3 ground(int id, vec2 p, float n2, float steep, float dist, float built, inou
   }
   return vec3(0.265, 0.310, 0.185);
 }
+/** Beside a metric capture the land takes on its ground, patch by patch. own: its colour here, vW: how far it reaches. */
+vec3 lend(vec3 col, vec4 own, float vW, vec4 look, float melt, vec3 disc, vec2 at, vec2 p, float n2, float zone, float isSea) {
+  own.rgb = graded(own.rgb, look);
+  float w = smoothstep(0.50, 0.88, vW + (n2 - 0.5) * 0.55 + (vnoise(p / 5.0, 997.0) - 0.5) * 0.35);
+  // The beach that is seen in the photographs is sand, also where the scan has only a guess at its colour.
+  w *= step(0.001, vW) * (1.0 - 0.85 * clamp(-zone, 0.0, 1.0) * (1.0 - isSea));
+  // What the drone saw of far fields through mist is pale and without colour. The land knows better there.
+  float faint = smoothstep(0.42, 0.60, dot(own.rgb, vec3(0.30, 0.55, 0.15))) * (1.0 - smoothstep(0.05, 0.16, max(own.r, max(own.g, own.b)) - min(own.r, min(own.g, own.b)))) * melt * (1.0 - smoothstep(0.90, 1.0, vW));
+  w *= 1.0 - faint;
+  // The surroundings of a phone scan come and go in a circle that opens, see wide.ts.
+  float open = disc.z > 0.0 ? 1.0 - smoothstep(0.75, 1.1, distance(at, disc.xy) / disc.z + (vnoise(p / 5.0, 997.0) - 0.5) * 0.2) : 1.0;
+  w *= open;
+  vec3 c = own.rgb * uPatchTint * (0.90 + 0.20 * vnoise(p / 1.5, 997.0));
+  // Further out only its tone lingers in the land, so that there is no line where the scan ends.
+  float bleed = smoothstep(0.0, 0.8, vW) * 0.35 * (1.0 - faint) * open;
+  col = mix(col, own.rgb * uPatchTint * mix(1.0, dot(col, vec3(0.333)) / max(dot(own.rgb, vec3(0.333)), 0.05), 0.5), bleed * (1.0 - w) * (1.0 - isSea));
+  return mix(col, c, w * (1.0 - isSea));
+}
 void main() {
   if (uFine < 0.5) {
     ivec2 c = ivec2(clamp(floor(vLocal / 4096.0), 0.0, 3.0));
@@ -182,12 +205,17 @@ void main() {
     vec2 a = abs(vWorld.xz - uCut[k].xy);
     if (uCut[k].w > 0.5 && max(a.x, a.y) < uCut[k].z) discard;
   }
-  // Where the squares of two phone scans meet, each keeps what is nearer to it (nearest() below).
-  else if (uSelf >= 0) for (int k = 0; k < SLOTS; k++) {
-    if (k == uSelf || uCut[k].w < 0.5 || max(uCut[k].w, uCut[uSelf].w) < 1.5) continue;
-    vec2 a = abs(vWorld.xz - uCut[k].xy) / uCut[k].z, b = abs(vWorld.xz - uCut[uSelf].xy) / uCut[uSelf].z;
-    if (max(a.x, a.y) < min(1.0, max(b.x, b.y))) discard;
+  // Where the squares of two scans meet, the one on top is drawn and only it, see stacked(). It carries on the heights of what it covers, so
+  // there is nothing to see through where it ends. Two squares never both make room: that left a hole.
+  else for (int k = 0; k < SLOTS; k++) {
+    vec2 a = abs(vWorld.xz - uCut[k].xy);
+    if (k > uSelf && uCut[k].w > 0.5 && max(a.x, a.y) < uCut[k].z) discard;
   }
+  // How far the ground of any scan reaches here.
+  float lent = vW;
+  vec4 under0 = vec4(0.0), under1 = vec4(0.0);
+  if (uUnders > 0) { under0 = texture2D(uUnder0, (vLocal + uUnderAt[0].xy) / uUnderAt[0].z); under0.a *= uUnderAt[0].w; lent = max(lent, under0.a); }
+  if (uUnders > 1) { under1 = texture2D(uUnder1, (vLocal + uUnderAt[1].xy) / uUnderAt[1].z); under1.a *= uUnderAt[1].w; lent = max(lent, under1.a); }
   vec3 toFrag = vWorld - cameraPosition;
   float dist = length(toFrag);
   vec3 dir = toFrag / dist;
@@ -321,7 +349,7 @@ void main() {
     // The surveyed water's edge: metres out to sea (+) or inland (-).
     float v = (textureLod(uCoast, qc, 0.0).r * 255.0 - 128.0) / 127.0;
     // Beside a scan its edge is known to the metre.
-    float loose = close * (uFine > 1.5 ? 1.0 - 0.75 * smoothstep(0.0, 0.4, vW) : 1.0);
+    float loose = close * (uFine > 1.5 ? 1.0 - 0.75 * smoothstep(0.0, 0.4, lent) : 1.0);
     float off = sign(v) * v * v * 400.0 + (n2 - 0.5) * 7.0 * loose + (vnoise(p / 8.0, 512.0) - 0.5) * 4.0 * loose;
     float px = max(fwidth(off), 0.6);
     float swash;
@@ -355,29 +383,13 @@ void main() {
     isSea = mix(isSea, there, surveyed);
   }
   // Where a scan shows a bank, there is one, whatever the map says.
-  if (uFine > 1.5) isSea *= 1.0 - smoothstep(0.02, 0.2, vW) * smoothstep(0.8, 2.0, vH);
+  if (uFine > 1.5) isSea *= 1.0 - smoothstep(0.02, 0.2, lent) * smoothstep(0.8, 2.0, vH);
   col = mix(col, sea, isSea);
   col += uAir[0] * (1.0 - surveyed) * 0.10 * 4.0 * isSea * (1.0 - isSea) * (1.0 - smoothstep(60000.0, 200000.0, dist));
 
-  // Beside a metric capture the land takes on its ground, patch by patch.
-  if (uFine > 1.5) {
-    vec4 own = texture2D(uPatch, vLocal / uSize);
-    own.rgb = graded(own.rgb, uPatchLook);
-    float w = smoothstep(0.50, 0.88, vW + (n2 - 0.5) * 0.55 + (vnoise(p / 5.0, 997.0) - 0.5) * 0.35);
-    // The beach that is seen in the photographs is sand, also where the scan has only a guess at its colour.
-    w *= step(0.001, vW) * (1.0 - 0.85 * clamp(-zone, 0.0, 1.0) * (1.0 - isSea));
-    // What the drone saw of far fields through mist is pale and without colour. The land knows better there.
-    float faint = smoothstep(0.42, 0.60, dot(own.rgb, vec3(0.30, 0.55, 0.15))) * (1.0 - smoothstep(0.05, 0.16, max(own.r, max(own.g, own.b)) - min(own.r, min(own.g, own.b)))) * uMelt * (1.0 - smoothstep(0.90, 1.0, vW));
-    w *= 1.0 - faint;
-    // The surroundings of a phone scan come and go in a circle that opens, see wide.ts.
-    float open = uDisc.z > 0.0 ? 1.0 - smoothstep(0.75, 1.1, distance(vLocal, uDisc.xy) / uDisc.z + (vnoise(p / 5.0, 997.0) - 0.5) * 0.2) : 1.0;
-    w *= open;
-    vec3 c = own.rgb * uPatchTint * (0.90 + 0.20 * vnoise(p / 1.5, 997.0));
-    // Further out only its tone lingers in the land, so that there is no line where the scan ends.
-    float bleed = smoothstep(0.0, 0.8, vW) * 0.35 * (1.0 - faint) * open;
-    col = mix(col, own.rgb * uPatchTint * mix(1.0, dot(col, vec3(0.333)) / max(dot(own.rgb, vec3(0.333)), 0.05), 0.5), bleed * (1.0 - w) * (1.0 - isSea));
-    col = mix(col, c, w * (1.0 - isSea));
-  }
+  if (uUnders > 0) col = lend(col, under0, under0.a, uUnderLook[0], uUnderDisc[0].w, uUnderDisc[0].xyz, vLocal + uUnderAt[0].xy, p, n2, zone, isSea);
+  if (uUnders > 1) col = lend(col, under1, under1.a, uUnderLook[1], uUnderDisc[1].w, uUnderDisc[1].xyz, vLocal + uUnderAt[1].xy, p, n2, zone, isSea);
+  if (uFine > 1.5) col = lend(col, texture2D(uPatch, vLocal / uSize), vW, uPatchLook, uMelt, uDisc, vLocal, p, n2, zone, isSea);
 
   // Light spilled by the path.
   float spill = clamp(uDist * 0.016, 45.0, 900.0);
@@ -426,7 +438,11 @@ interface Patch {
   n: number
   step: number
   own: Float32Array
-  /** Heights of the land without it, and with it. */
+  /** The map under its corners, its slope, and how much higher a corner of its rim lies so that the map nowhere looks out over it, see edge(). */
+  land: Float32Array
+  lean: Float32Array
+  lift?: Float32Array
+  /** Heights of what is drawn there without it (the map, or squares that lie under it), and with it. */
   from: Float32Array
   to: Float32Array
   /** How far the land follows its ground. */
@@ -441,6 +457,8 @@ interface Patch {
   up: number
   /** Metres that the land lies below the ground of the scan. */
   sink: number
+  /** The same for each corner of a drone scan: less towards its rim, see rim(). */
+  sinks?: Float32Array
   /** The surroundings of a phone scan, see wide.ts. */
   wide: boolean
   /** How far the land follows its ground: on the walk, and for whoever looks closer. */
@@ -953,7 +971,7 @@ export class Terrain {
     const mat = new THREE.ShaderMaterial({
       vertexShader: vert,
       fragmentShader: frag,
-      uniforms: { ...U, ...W, uAreas: this.areas, uAreaBox: this.areaBox, uCover: this.cover, uKind: this.kind, uCoverBox: this.coverBox, uCoverOn: this.coverOn, uCoast: this.coast, uCoastBox: this.coastBox, uMorph: { value: new Array(9).fill(0) }, uPatch: this.none, uPatchTint: this.tint, uPatchLook: PLAIN, uShift: { value: new THREE.Vector2() }, uSize: { value: L.size }, uFine: { value: fine ? 1 : 0 }, uLow: { value: 0 }, uMask: { value: 0 }, uDisc: { value: new THREE.Vector3() } },
+      uniforms: { ...U, ...W, uAreas: this.areas, uAreaBox: this.areaBox, uCover: this.cover, uKind: this.kind, uCoverBox: this.coverBox, uCoverOn: this.coverOn, uCoast: this.coast, uCoastBox: this.coastBox, uMorph: { value: new Array(9).fill(0) }, uPatch: this.none, uPatchTint: this.tint, uPatchLook: PLAIN, uShift: { value: new THREE.Vector2() }, uSize: { value: L.size }, uFine: { value: fine ? 1 : 0 }, uLow: { value: 0 }, uMask: { value: 0 }, uDisc: { value: new THREE.Vector3() }, ...this.noUnders() },
     })
     return { bx, bz, h, mesh: new THREE.Mesh(geo, mat) }
   }
@@ -980,36 +998,55 @@ export class Terrain {
     return [mix(b.h, 1, 0), mix(g, 2, 0), mix(g, 2, 1)]
   }
 
-  /** Whose ground is drawn at a point. */
-  private nearest(x: number, z: number) {
-    let best: Patch | undefined
-    let away = 1
-    for (const p of this.patches.values()) {
-      if (p.form <= 0 || Math.abs(x - p.x) >= p.half || Math.abs(z - p.z) >= p.half) continue
-      const d = Math.max(Math.abs(x - p.x), Math.abs(z - p.z)) / (p.half - 2 * p.step)
-      if (best && !((best.wide || p.wide) && d < away)) continue
-      best = p
-      away = d
-    }
-    return best
+  /** The squares of all scans, from the lowest to the one on top: a phone scan lies on a drone scan, a small one on a large one. That never changes while
+   *  they are here, or the land would jump. */
+  private stacked() {
+    return [...this.patches.values()].sort((a, b) => +a.wide - +b.wide || b.half - a.half)
+  }
+  /** Is this a spot where the square is drawn and nothing under it? */
+  private inside = (p: Patch, x: number, z: number) => Math.max(Math.abs(x - p.x), Math.abs(z - p.z)) < p.half - 2 * p.step
+  /** The topmost of these squares at a point. */
+  private topmost(all: Patch[], x: number, z: number) {
+    for (let i = all.length - 1; i >= 0; i--) if (all[i].form > 0 && this.inside(all[i], x, z)) return all[i]
+  }
+  /** The height at which a square is drawn. */
+  private onto(p: Patch, x: number, z: number) {
+    const u = (x - p.x + p.half) / p.step
+    const v = (z - p.z + p.half) / p.step
+    const i = Math.floor(u)
+    const j = Math.floor(v)
+    const { from, to } = p
+    return facet((q) => Math.max(0, from[q] + (to[q] - from[q]) * p.form), j * (p.n + 1) + i, p.n + 1, u - i, v - j)
+  }
+  /** Something evenly between the corners of a square. */
+  private between(p: Patch, x: number, z: number, f: (k: number) => number) {
+    const u = (x - p.x + p.half) / p.step, v = (z - p.z + p.half) / p.step
+    const i = Math.min(p.n - 1, Math.max(0, Math.floor(u))), j = Math.min(p.n - 1, Math.max(0, Math.floor(v)))
+    const k = j * (p.n + 1) + i, a = u - i, b = v - j
+    return (f(k) * (1 - a) + f(k + 1) * a) * (1 - b) + (f(k + p.n + 1) * (1 - a) + f(k + p.n + 2) * a) * b
   }
 
   /** Height in metres of the surface as currently drawn. */
   height(x: number, z: number) {
-    const p = this.nearest(x, z)
-    if (p) {
-      const u = (x - p.x + p.half) / p.step
-      const v = (z - p.z + p.half) / p.step
-      const i = Math.floor(u)
-      const j = Math.floor(v)
-      const w = p.n + 1
-      const k = j * w + i
-      const a = u - i
-      const b = v - j
-      const { from, to } = p
-      return facet((q) => Math.max(0, from[q] + (to[q] - from[q]) * p.form), k, w, a, b)
+    let h: number | undefined
+    for (let i = this.order.length - 1; i >= 0; i--) {
+      const p = this.order[i], d = Math.max(Math.abs(x - p.x), Math.abs(z - p.z))
+      if (p.form <= 0 || d >= p.half) continue
+      h = Math.max(h ?? 0, this.onto(p, x, z))
+      if (d < p.half - 2 * p.step) return h
+      // In its outermost cells what lies around it is drawn as well: one sees the higher of the two.
     }
-    return this.survey(x, z)
+    return h === undefined ? this.survey(x, z) : Math.max(h, this.survey(x, z))
+  }
+  private order: Patch[] = []
+  /** The squares that lie under this one and are there. */
+  private beneath(p: Patch) {
+    return this.order.slice(0, Math.max(0, this.order.indexOf(p))).filter((q) => q.form > 0 && meet(boxOf(p), boxOf(q)))
+  }
+  /** The land of one square has changed: those that lie on it follow. */
+  private follow(p: Patch) {
+    const at = this.order.indexOf(p)
+    for (const q of this.order.slice(at + 1)) if (meet(boxOf(p), boxOf(q))) this.shape(q)
   }
 
   private odd = false
@@ -1195,7 +1232,7 @@ export class Terrain {
       for (const p of this.patches.values()) changed.push(boxOf(p))
     }
     if (moving.length) {
-      for (const p of this.patches.values()) if (moving.some((b) => meet(b, boxOf(p)))) this.fit(p, true)
+      for (const p of this.order) if (moving.some((b) => meet(b, boxOf(p)))) this.fit(p, true)
       this.changed(moving, true)
     }
     const masks = new Map<string, number>()
@@ -1214,17 +1251,32 @@ export class Terrain {
       b.mesh.position.set(b.bx * S - ox, 0, b.bz * S - oz)
       b.mesh.material.uniforms.uMask.value = masks.get(k) ?? 0
     }
-    let slot = 0
-    for (const p of this.patches.values()) {
+    // Those that show, in their order. Were there ever more than places, the lowest would go without: the map is drawn under them then.
+    const shown = this.order.filter((p) => p.form > 0)
+    for (const p of this.order) {
+      const u = p.mesh.material.uniforms
       p.mesh.position.set(p.x - p.half - ox, 0, p.z - p.half - oz)
-      p.mesh.material.uniforms.uMorph.value[4] = p.form
+      u.uMorph.value[4] = p.form
       p.mesh.visible = p.form > 0
-      p.mesh.material.uniforms.uSelf.value = slot < PLACE_SLOTS ? slot : -1
-      if (slot < PLACE_SLOTS) U.uCut.value[slot++].set(p.x - ox, p.z - oz, p.half - 2 * p.step, p.form > 0 ? (p.wide ? 2 : 1) : 0)
+      const slot = shown.indexOf(p) - Math.max(0, shown.length - PLACE_SLOTS)
+      u.uSelf.value = p.form > 0 && slot >= 0 ? slot : -1
+      if (p.form > 0 && slot >= 0) U.uCut.value[slot].set(p.x - ox, p.z - oz, p.half - 2 * p.step, p.wide ? 2 : 1)
+      // The colours of the two nearest to it that it covers.
+      const low = shown.length > 1 && p.form > 0 ? this.beneath(p).slice(-2) : []
+      u.uUnders.value = low.length
+      for (const k of [0, 1]) {
+        const q = low[k], at = k ? u.uUnder1 : u.uUnder0
+        at.value = q ? q.mesh.material.uniforms.uPatch.value : this.none.value
+        if (!q) continue
+        const v = q.mesh.material.uniforms, d = v.uDisc.value
+        u.uUnderAt.value[k].set(p.x - p.half - q.x + q.half, p.z - p.half - q.z + q.half, q.half * 2, q.form)
+        u.uUnderLook.value[k].copy(v.uPatchLook.value)
+        u.uUnderDisc.value[k].set(d.x, d.y, d.z, v.uMelt.value)
+      }
     }
-    for (; slot < PLACE_SLOTS; slot++) U.uCut.value[slot].w = 0
+    for (let slot = shown.length; slot < PLACE_SLOTS; slot++) U.uCut.value[slot].w = 0
     if (changed.length) {
-      for (const p of this.patches.values()) if (changed.some((b) => meet(b, boxOf(p)))) this.fit(p)
+      for (const p of this.order) if (changed.some((b) => meet(b, boxOf(p)))) this.fit(p)
       this.changed(changed)
     }
   }
@@ -1236,18 +1288,26 @@ export class Terrain {
     const N = w * w
     const rgba = data.slice(0, n * n * 4)
     const view = new DataView(data.buffer, data.byteOffset)
-    const read = (i: number, j: number, f: (k: number) => number) => {
-      // Corner value from the four cells around it.
-      let s = 0
-      for (const [a, b] of [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]]) s += f(Math.min(n - 1, Math.max(0, b)) * n + Math.min(n - 1, Math.max(0, a)))
-      return s / 4
+    const half = (n * cell) / 2
+    // Where it meets the square of another drone scan that is here already, it takes the same corners. Then either carries on the ground of the other as
+    // it is. With corners that lay in between it cut off tops and filled hollows of steep ground: up to 32 cm in the dune of the windmill.
+    const box: Box = [x - half, z - half, x + half, z + half]
+    const next = wide ? undefined : [...this.patches].find(([other, q]) => other !== id && !q.wide && q.step === cell && meet(box, boxOf(q)))?.[1]
+    /** How far the square moves for that, in cells: half a cell at most. Its ground stays where it is. */
+    const [di, dj] = next ? [next.x - x, next.z - z].map((d) => d / cell - Math.round(d / cell)) : [0, 0]
+    x += di * cell
+    z += dj * cell
+    /** Something evenly between the middles of the four cells around a point. */
+    const mixed = (u: number, v: number, f: (k: number) => number) => {
+      const i = Math.floor(u), j = Math.floor(v), at = (a: number, b: number) => f(Math.min(n - 1, Math.max(0, b)) * n + Math.min(n - 1, Math.max(0, a)))
+      return (at(i, j) * (i + 1 - u) + at(i + 1, j) * (u - i)) * (j + 1 - v) + (at(i, j + 1) * (i + 1 - u) + at(i + 1, j + 1) * (u - i)) * (v - j)
     }
+    const read = (i: number, j: number, f: (k: number) => number) => mixed(i - 0.5 + di, j - 0.5 + dj, f)
     const own = new Float32Array(N)
     let weight = new Float32Array(N)
     let cover = new Float32Array(N)
     const pos = new Float32Array(N * 3)
     const dist = new Float32Array(N)
-    const half = (n * cell) / 2
     for (let j = 0; j < w; j++)
       for (let i = 0; i < w; i++) {
         const k = j * w + i
@@ -1258,7 +1318,7 @@ export class Terrain {
         pos[k * 3 + 2] = j * cell
         dist[k] = 1e4
       }
-    // Outside the capture the weight falls off over about 80 m.
+    // Outside the capture the weight falls off over about 80 m. In the two outermost cells there is nothing of it: there the square ends, see edge().
     const spread = (weight: Float32Array<ArrayBuffer>, less = wide ? 0.09 : 0.05) => {
       for (let pass = 0; pass < 24; pass++) {
         const next = weight.slice()
@@ -1270,11 +1330,12 @@ export class Terrain {
         weight = next
       }
       for (let j = 0; j < w; j++)
-        for (let i = 0; i < w; i++) weight[j * w + i] *= Math.min(1, Math.min(i, j, n - i, n - j) / 10)
+        for (let i = 0; i < w; i++) weight[j * w + i] *= Math.min(1, Math.max(0, Math.min(i, j, n - i, n - j) - 2) / 8)
       return weight
     }
     const known: number[] = []
     cover.forEach((v, k) => v > 0.97 && known.push(k))
+    const sinks = wide ? undefined : this.rim(weight, w, sink)
     const near = wide ? spread(weight) : undefined
     // Its colour ends soon after its rim: grass and leaves of the scan make a plain paint.
     weight = wide ? spread(weight, 0.18) : spread(weight)
@@ -1283,6 +1344,9 @@ export class Terrain {
     /** Its shape may reach further than its colour. Not where few photos looked: there its ground is full of spikes. */
     const shape = follow ? this.even(own, w).map((sure, k) => Math.max(sure * cover[k], weight[k])) : near ?? weight
     calm(rgba, n)
+    if (di || dj) { const c = rgba.slice(); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) for (let e = 0; e < 3; e++) rgba[(j * n + i) * 4 + e] = mixed(i + di, j + dj, (k) => c[k * 4 + e]) }
+    // What covers this square paints its colours too, and has to know how far they reach.
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = j * w + i; rgba[(j * n + i) * 4 + 3] = (Math.min(1, weight[k]) + Math.min(1, weight[k + 1]) + Math.min(1, weight[k + w]) + Math.min(1, weight[k + w + 1])) * 63.75 }
     const tex = new THREE.DataTexture(rgba, n, n, THREE.RGBAFormat)
     tex.magFilter = tex.minFilter = THREE.LinearFilter
     tex.needsUpdate = true
@@ -1298,14 +1362,29 @@ export class Terrain {
     const mat = new THREE.ShaderMaterial({
       vertexShader: vert,
       fragmentShader: frag,
-      uniforms: { ...U, ...W, uAreas: this.areas, uAreaBox: this.areaBox, uCover: this.cover, uKind: this.kind, uCoverBox: this.coverBox, uCoverOn: this.coverOn, uCoast: this.coast, uCoastBox: this.coastBox, uPatch: { value: tex }, uPatchTint: this.tint, uPatchLook: { value: new THREE.Vector4(1, 0, 1, 1) }, uShift: { value: new THREE.Vector2((((x - half) % 4096) + 4096) % 4096, (((z - half) % 4096) + 4096) % 4096) }, uMorph: { value: new Array(9).fill(0) }, uSize: { value: half * 2 }, uMelt: { value: wide ? 0 : 1 }, uFine: { value: 2 }, uLow: { value: 0 }, uMask: { value: 0 }, uSelf: { value: -1 }, uDisc: { value: new THREE.Vector3() } },
+      uniforms: { ...U, ...W, uAreas: this.areas, uAreaBox: this.areaBox, uCover: this.cover, uKind: this.kind, uCoverBox: this.coverBox, uCoverOn: this.coverOn, uCoast: this.coast, uCoastBox: this.coastBox, uPatch: { value: tex }, uPatchTint: this.tint, uPatchLook: { value: new THREE.Vector4(1, 0, 1, 1) }, uShift: { value: new THREE.Vector2((((x - half) % 4096) + 4096) % 4096, (((z - half) % 4096) + 4096) % 4096) }, uMorph: { value: new Array(9).fill(0) }, uSize: { value: half * 2 }, uMelt: { value: wide ? 0 : 1 }, uFine: { value: 2 }, uLow: { value: 0 }, uMask: { value: 0 }, uSelf: { value: -1 }, uDisc: { value: new THREE.Vector3() }, ...this.noUnders() },
     })
-    const p: Patch = { mesh: new THREE.Mesh(geo, mat), x, z, half, n, step: cell, own, from: geo.getAttribute('aC').array as Float32Array, to: geo.getAttribute('aH').array as Float32Array, weight: shape, known, form: 0, tide, up, sink, wide, ...(near && { reach: [near, far] }) }
+    const p: Patch = { mesh: new THREE.Mesh(geo, mat), x, z, half, n, step: cell, own, land: new Float32Array(N), lean: new Float32Array(N * 2), from: geo.getAttribute('aC').array as Float32Array, to: geo.getAttribute('aH').array as Float32Array, weight: shape, known, form: 0, tide, up, sink, sinks, wide, ...(near && { reach: [near, far] }) }
     this.patches.set(id, p)
+    this.order = this.stacked()
     this.group.add(p.mesh)
     this.fit(p)
   }
+  private noUnders = () => ({ uUnders: { value: 0 }, uUnder0: { value: this.none.value }, uUnder1: { value: this.none.value }, uUnderAt: { value: [0, 1].map(() => new THREE.Vector4(0, 0, 1, 0)) }, uUnderLook: { value: [0, 1].map(() => new THREE.Vector4(1, 0, 1, 1)) }, uUnderDisc: { value: [0, 1].map(() => new THREE.Vector4()) } })
 
+  /** How deep the land may lie under each corner. In the middle of a scan nothing shows that it is lower, but where the scan ends one would look
+   *  under it: there it stood on the land like a tile. So over the last 12 m the land comes up to it. */
+  private rim(cover: Float32Array, w: number, sink: number) {
+    const from = cover.map((v) => (v > 0.97 ? 9 : 0))
+    for (let pass = 0; pass < 4; pass++) {
+      const was = from.slice()
+      for (let k = 0; k < from.length; k++) {
+        const i = k % w, j = Math.floor(k / w)
+        from[k] = Math.min(was[k], 1 + Math.min(i ? was[k - 1] : 0, i < w - 1 ? was[k + 1] : 0, j ? was[k - w] : 0, j < w - 1 ? was[k + w] : 0))
+      }
+    }
+    return from.map((d) => Math.min(sink, 0.12) + Math.max(0, sink - 0.12) * smooth(0.5, 3.5, d))
+  }
   /** How far a measured ground can be believed, 0 to 1 for each corner: a slope is fine however steep, spikes are not. */
   private even(own: Float32Array, w: number) {
     const near = (v: Float32Array, r: number, start: number, add: (a: number, b: number) => number) => {
@@ -1339,6 +1418,7 @@ export class Terrain {
     if (!p || !next || p.weight === next) return
     p.weight = next
     this.shape(p)
+    if (p.form > 0) this.follow(p)
     this.changed([boxOf(p)])
   }
   /** How far round a point the ground of a phone scan shows its colours now. */
@@ -1356,6 +1436,8 @@ export class Terrain {
     const moving = form > 0 && form < 1 && p.form > 0
     if (moving && PHONE && (this.odd = !this.odd)) return
     p.form = form
+    p.mesh.material.uniforms.uMorph.value[4] = form
+    this.follow(p)
     this.changed([boxOf(p)], moving)
   }
   removePatch(id: string) {
@@ -1366,6 +1448,10 @@ export class Terrain {
     // through the land into the sky.
     const slot = p.mesh.material.uniforms.uSelf.value
     if (slot >= 0) U.uCut.value[slot].w = 0
+    p.form = 0
+    this.follow(p)
+    this.order = this.stacked()
+    for (const q of this.order) q.mesh.material.uniforms.uUnders.value = 0
     this.group.remove(p.mesh)
     p.mesh.geometry.dispose()
     p.mesh.material.uniforms.uPatch.value.dispose()
@@ -1387,17 +1473,44 @@ export class Terrain {
     const g = p.mesh.geometry
     const at = (k: string) => g.getAttribute(k) as THREE.BufferAttribute
     const w = p.n + 1
-    const land = at('aC').array as Float32Array
+    const { land } = p
     for (let k = 0; k < land.length; k++) land[k] = this.survey(p.x - p.half + (k % w) * p.step, p.z - p.half + Math.floor(k / w) * p.step)
     // Over all of the scan: the middle of a small circle is far too low on a steep cape, where the survey is too flat.
     const off = p.tide !== undefined ? [] : (quick ? p.known.filter((_, q) => q % 8 === 0) : p.known).map((k) => this.survey(p.x - p.half + (k % w) * p.step, p.z - p.half + Math.floor(k / w) * p.step, true) - p.own[k])
     const dist = at('aD').array as Float32Array
-    if (!quick) for (let k = 0; k < dist.length; k++) dist[k] = this.routeDistance(p.x - p.half + (k % w) * p.step, p.z - p.half + Math.floor(k / w) * p.step)
+    const slope = [0, 0]
+    if (!quick) for (let k = 0; k < dist.length; k++) {
+      const x = p.x - p.half + (k % w) * p.step, z = p.z - p.half + Math.floor(k / w) * p.step
+      dist[k] = this.routeDistance(x, z)
+      this.lean(x, z, slope)
+      p.lean.set(slope, k * 2)
+    }
+    p.lift = this.edge(p, (x, z) => this.survey(x, z), land, p.lift)
     at('aD').needsUpdate = !quick
     off.sort((a, b) => a - b)
     const base = (p.tide ?? off[off.length >> 1] ?? this.survey(p.x, p.z, true)) + p.up
     ;(p as Patch & { base: number }).base = base
     this.shape(p, quick)
+    if (p.form > 0) this.follow(p)
+  }
+  /** Where a square ends, what lies around it begins, and between the two one must not be able to look under the land. Their triangles are not the same, so
+   *  heights that agree at the corners are a few centimetres apart between them. So the square lies as high as the other or higher along the line
+   *  where the other stops, and goes down under it in its outermost cell. This gives how much each corner on that line has to be raised. */
+  private edge(p: Patch, at: (x: number, z: number) => number, h: Float32Array, lift: Float32Array = new Float32Array(h.length)) {
+    const w = p.n + 1, [x0, z0] = [p.x - p.half, p.z - p.half]
+    lift.fill(0)
+    for (const line of [2, p.n - 2]) for (const [one, other] of [[1, w], [w, 1]]) for (let i = 2; i < p.n - 2; i++) {
+      const k = line * other + i * one
+      let most = 0
+      for (const t of [0.02, 0.2, 0.4, 0.6, 0.8, 0.98]) {
+        const [a, b] = [(i + t) * p.step, line * p.step]
+        // A hair to the outside, where the other is still drawn.
+        const c = b + (line === 2 ? -1e-3 : 1e-3)
+        most = Math.max(most, at(x0 + (one === 1 ? a : c), z0 + (one === 1 ? c : a)) - Math.max(0, h[k]) * (1 - t) - Math.max(0, h[k + one]) * t)
+      }
+      for (const q of [k, k + one]) lift[q] = Math.max(lift[q], most + (h[q] > 0 ? 0.01 : 0))
+    }
+    return lift
   }
   /** Brings the land to the ground of the scan, as far out as its weight says. quick: as above. */
   private shape(p: Patch, quick = false) {
@@ -1405,6 +1518,27 @@ export class Terrain {
     const at = (k: string) => g.getAttribute(k) as THREE.BufferAttribute
     const w = p.n + 1
     const land = at('aC').array as Float32Array
+    const X = (k: number) => p.x - p.half + (k % w) * p.step, Z = (k: number) => p.z - p.half + Math.floor(k / w) * p.step
+    // What it lies on: the map, and the squares under it as they are drawn now.
+    const low = this.beneath(p)
+    /** Whose square lies there under each corner, and how much of a say the ground of its scan has. */
+    const on_ = low.length ? new Array<Patch | undefined>(land.length) : undefined
+    const say = low.length ? new Float32Array(land.length) : undefined
+    land.set(p.land)
+    if (on_ && say) for (let k = 0; k < land.length; k++) {
+      const q = (on_[k] = this.topmost(low, X(k), Z(k)))
+      if (!q) continue
+      land[k] = this.onto(q, X(k), Z(k))
+      // A phone saw its own spot better than a drone did from the air.
+      for (const l of low) if (this.inside(l, X(k), Z(k))) say[k] = Math.max(say[k], l.form * (p.wide && !l.wide ? 0.25 : 1) * this.between(l, X(k), Z(k), (c) => smooth(0, 1, l.weight[c])))
+    }
+    const lift = low.length ? this.edge(p, (x, z) => { const q = this.topmost(low, x, z); return q ? this.onto(q, x, z) : this.survey(x, z) }, land) : p.lift
+    if (lift) for (let k = 0; k < land.length; k++) land[k] += lift[k]
+    /** How far the land follows the ground of this scan: less where one under it knows better. */
+    const much = (k: number) => {
+      const t = Math.min(1, p.weight[k]), e = t * t * (3 - 2 * t)
+      return say?.[k] ? (e * e ** 8) / (e ** 8 + say[k] ** 8) : e
+    }
     const { base } = p as Patch & { base: number }
     const h = at('aH').array as Float32Array
     // The slope that light and paint see is that of the land before the water took from it, as on the map around: or its square would show.
@@ -1420,10 +1554,9 @@ export class Terrain {
     const { sea } = p
     const own = at('aW').array
     for (let k = 0; k < h.length; k++) {
-      const t = Math.min(1, p.weight[k])
-      const e = t * t * (3 - 2 * t)
+      const e = much(k)
       // Under the capture the land stays a little lower, so its own ground is what shows.
-      const on = land[k] + (base + p.own[k] - p.sink * e - land[k]) * e
+      const on = land[k] + (base + p.own[k] - (p.sinks?.[k] ?? p.sink) * e - land[k]) * e
       // Here the shoreline is drawn finer than the map has it, but not at the edge, where the two meet, and not where a scan gives the ground.
       const i = k % w, j = Math.floor(k / w)
       const free = (1 - Math.min(1, own[k])) * Math.min(1, Math.max(0, Math.min(i, j, p.n - i, p.n - j) - 3) / 10)
@@ -1435,16 +1568,23 @@ export class Terrain {
       for (let k = 0; k < h.length; k++) {
         const i = k % w, j = Math.floor(k / w)
         const l = i ? k - 1 : k, r = i < p.n ? k + 1 : k, u = j ? k - w : k, d = j < p.n ? k + w : k
-        this.lean(p.x - p.half + i * p.step, p.z - p.half + j * p.step, slope)
+        const q = on_?.[k]
+        slope[0] = p.lean[k * 2], slope[1] = p.lean[k * 2 + 1]
+        if (q) for (const e of [0, 1]) {
+          const [a, b] = ['aGC', 'aG'].map((n) => q.mesh.geometry.getAttribute(n).array)
+          slope[e] = this.between(q, X(k), Z(k), (c) => a[c * 2 + e] + (b[c * 2 + e] - a[c * 2 + e]) * q.form)
+        }
         const a = slope[0], b = slope[1]
         // Only as far as the ground of the scan has a say does its own slope count: the triangles of the map would show as faces of rock.
-        const t = Math.min(1, p.weight[k]), rest = 1 - t * t * (3 - 2 * t)
+        const rest = 1 - much(k)
         was[k * 2] = a
         was[k * 2 + 1] = b
         now[k * 2] = (plain[r] - plain[l] + (land[l] - land[r]) * rest) / ((r - l) * p.step) + a * rest
         now[k * 2 + 1] = (plain[d] - plain[u] + (land[u] - land[d]) * rest) / (((d - u) / w) * p.step) + b * rest
       }
     }
+    // Its outermost corners go down under what is around it, see edge().
+    for (let k = 0; k < h.length; k++) { const i = k % w, j = Math.floor(k / w); if (!(i && j && i < p.n && j < p.n)) h[k] -= 1.5, land[k] -= 1.5 }
     for (const k of quick ? ['aC', 'aH'] : ['aC', 'aH', 'aG', 'aGC']) at(k).needsUpdate = true
   }
 

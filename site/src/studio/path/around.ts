@@ -1,10 +1,10 @@
 import * as THREE from 'three'
 import { AMOUNT, quality } from '../../quality'
 import { Plants } from '../../world/plants'
-import { ballOf, fogOf, roundOf } from '../../world/setup'
+import { ballOf, fogOf, roundOf, said } from '../../world/setup'
 import { U, near } from '../../world/shared'
 import { eyes } from '../../world/trees'
-import { smooth } from '../../world/way'
+import { type Stop, opened as open, smooth } from '../../world/way'
 import { disc } from '../../world/wide'
 import { live, site } from '../frame'
 import type { Ctx } from '../handles/look'
@@ -13,14 +13,14 @@ import type { Ctx } from '../handles/look'
 // houses of its own where visitors see those of the map. So for the moment in which the small picture is sorted and drawn, the scan, its
 // ground, the drawn trees, the houses and the fog are put as the walk has them, and right after that back again.
 
-/** Where the camera of the small picture stands and looks, in metres of the world, and how far that is. here: how far the walk lets the
- *  scan open at that moment, close: how large it is in the picture, form: how much of it stands, see visit.ts. */
-export interface View { eye: THREE.Vector3; look: THREE.Vector3; dist: number; here: number; close: number; form: number }
+/** Where the camera of the small picture stands and looks, in metres of the world, and how far that is. on: where on the walk that is,
+ *  close: how large it is in the picture, form: how much of it stands, see visit.ts. */
+export interface View { eye: THREE.Vector3; look: THREE.Vector3; dist: number; on?: { stop: Stop; u: number }; close: number; form: number; /** The film view, as in rig.ts. */ film?: { half: number; blur: number; film: number; fog: number } }
 type Back = () => void
 type Live = NonNullable<ReturnType<typeof live>>
 
 /** How far the scan has opened there, as in rig.ts, unfold(). */
-const opened = (c: Ctx, v: View) => v.here * (1 - smooth(1.2, 1.7, v.dist / site.stage!.rig.full(c.p)))
+export const opened = (c: Ctx, v: View) => open(v.on?.stop, v.on?.u ?? 0, v.dist / site.stage!.rig.full(c.p))
 const reachOf = (l: Live, c: Ctx, v: View) => disc(l.wide!, l.piece.edge, opened(c, v), false)
 
 /** The ball outside of which visitors get nothing of the scan, whatever "Everything" over the big picture says: the sphere that Dan chose,
@@ -28,6 +28,19 @@ const reachOf = (l: Live, c: Ctx, v: View) => disc(l.wide!, l.piece.edge, opened
 function cutOf(c: Ctx) {
   const mine = c.own.scene?.sphere
   return mine || c.drone ? roundOf(c.e.scene) : undefined
+}
+/** Is this spot of the scan there for whoever walks by? Metres from the place. More of it opens only for somebody who looks closer, and here in the free
+ *  view. It says yes where nothing is known. */
+export function visible(c: Ctx, [x, y, z]: readonly number[]): boolean {
+  const l = live()
+  if (!l || l.place.id !== c.id) return true
+  const ball = cutOf(c)
+  if (ball && Math.hypot(x - ball.c[0], y - ball.c[1], z - ball.c[2]) > ball.r) return false
+  if (!l.wide) return true
+  const [a, b] = [x - l.piece.x, z - l.piece.z]
+  const d = Math.hypot(a, b)
+  if (d < l.piece.edge) return true
+  return d < Math.max(l.wide.core(Math.atan2(a, b)), l.wide.r(Math.atan2(a, b)) * (1 - 0.5 * l.wide.soft))
 }
 /** What the points themselves are told. nearCut and the eye are set in second.ts. */
 export function points(l: Live, c: Ctx, v: View): Back {
@@ -201,6 +214,8 @@ export function surroundings(l: Live, c: Ctx, v: View): Back {
   // The same sums as in splats.ts, update(), for this distance.
   const deep = Math.max(v.dist, rig.full(c.p), 20)
   if (soft > 0) { const [a, b] = scene?.look?.sight ? [0.27 * scene.look.sight, 0.73 * scene.look.sight] : [0.75 * deep, 2 * deep]; U.uMurk.value.set(soft, a, b) }
+  // The fog of a low view, as there. What was chosen for the scan counts alone.
+  if (v.film?.fog && splats.fog && scene?.setting !== 'indoor' && !said(scene, 'fog')) U.uMurk.value.set(v.film.fog * v.form, v.dist + v.film.half, 1.6 * Math.max(1.5 * l.piece.edge, l.wide?.mean ?? 0))
   back.push(() => U.uMurk.value.copy(murk))
   const ball = !l.wide && !ballOf(scene) && cutOf(c)
   // What the ball takes from the points does not stay on the land either. Its rim is a wide one, see terrain.ts.

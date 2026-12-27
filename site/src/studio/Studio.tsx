@@ -5,7 +5,7 @@ import { Blind, Strip } from './Compare'
 import { Loading, Panel, PhotoBar, Tools, usePins } from './Place'
 import { type Group } from './api'
 import { glass } from './camera'
-import { GROUPS, type Item, items, nextOf, ofKind, refresh, unsorted, useDesk } from './desk'
+import { GROUPS, type Item, items, lone, nextOf, ofKind, refresh, unsorted, useDesk } from './desk'
 import { Mark } from './Mark'
 import { Begin, Box, Decisions, Pointing, Review, useQuiet } from './review/Review'
 import { useQueue, walk } from './review/queue'
@@ -29,8 +29,8 @@ export default function Studio({ world }: { world: World }) {
   const watching = useWatch((q) => q.on)
   const queue = useQueue((q) => q.on)
   const decisions = useQueue((q) => q.list)
-  const item = screen === 'place' ? all.find((q) => q.id === id) : undefined
   const p = id ? world.byId.get(id) : undefined
+  const item = screen === 'place' ? all.find((q) => q.id === id) ?? (p && rows.length ? lone(p) : undefined) : undefined
 
   useEffect(() => {
     const ask = () => document.visibilityState === 'visible' && void refresh()

@@ -115,6 +115,17 @@ export class Explorer {
     this.rest()
     this.pull = 5
   }
+  /** The eye stays where it is and turns to a spot, by itself and without haste. */
+  face(to: Point) {
+    const g = this.goal
+    const c = Math.cos(g.pitch) * Math.exp(g.far)
+    const [x, y, z] = [g.x + Math.sin(g.az) * c - to.x, g.y + Math.sin(g.pitch) * Math.exp(g.far) - to.y, g.z + Math.cos(g.az) * c - to.z]
+    const d = Math.hypot(x, y, z)
+    if (d < 0.2) return
+    this.goal = within({ ...to, far: Math.log(d), az: g.az + turn(g.az, Math.atan2(x, z)), pitch: Math.asin(y / d) }, this.room)
+    this.rest()
+    this.pull = 7
+  }
   private rest() {
     for (const q of KEYS) this.hand[q] = 0
   }

@@ -19,8 +19,10 @@ import { limit, type Group, facing, fit, join, pitchOf, rangeOf, room, setCome, 
 export interface Seg {
   pts: THREE.Vector3[]
   loop?: boolean
+  /** Its own colour, else that of its layer. */
+  tint?: string
 }
-export type Icon = 'move' | 'turn' | 'up' | 'across' | 'along' | 'camera' | 'look' | 'sun' | 'person' | 'eye' | 'size' | 'in' | 'out' | 'dot' | 'bin' | 'fog'
+export type Icon = 'move' | 'turn' | 'up' | 'across' | 'along' | 'camera' | 'look' | 'sun' | 'person' | 'eye' | 'aim' | 'size' | 'in' | 'out' | 'dot' | 'bin' | 'fog'
 export interface Ray {
   o: THREE.Vector3
   d: THREE.Vector3
@@ -46,6 +48,9 @@ export interface Grip {
   extra?: boolean
   /** Told apart by its outline, not only by its colour. */
   form?: 'round' | 'square' | 'diamond' | 'in' | 'pin'
+  /** One of several of a kind: the letter in it, and its colour. */
+  letter?: string
+  tint?: string
   /** It is the chosen one of several. */
   picked?: boolean
   /** It was taken hold of, or only pressed. */
@@ -57,6 +62,8 @@ export interface Press {
   at: THREE.Vector3
   icon: Icon
   name: string
+  letter?: string
+  tint?: string
   go: () => void
 }
 export interface Kind {

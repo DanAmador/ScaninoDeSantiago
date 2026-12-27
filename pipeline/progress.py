@@ -1000,12 +1000,15 @@ def water(v, at):  # one water of a place, see docs/scene-settings.md
     return v
 
 
+DOTS = 8  # points of a path between its in and out, as many as the studio lets one make (MOST in site/src/studio/handles/parts.ts)
+
+
 def looks(v, at):  # one spot for the whole path, or one for each of its points
-    return many(SPOT, 2, 5)(v, at) if isinstance(v, list) and v and isinstance(v[0], list) else SPOT(v, at)
+    return many(SPOT, 2, 2 + DOTS)(v, at) if isinstance(v, list) and v and isinstance(v[0], list) else SPOT(v, at)
 
 
 def each(rule):  # one number for the whole path, or one for each of its points
-    return lambda v, at: many(rule, 2, 5)(v, at) if isinstance(v, list) else rule(v, at)
+    return lambda v, at: many(rule, 2, 2 + DOTS)(v, at) if isinstance(v, list) else rule(v, at)
 
 
 LOOK_FROM = {"azimuth": number(-TURN, TURN), "pitch": number(-1.5, 1.5), "distance": number(.1, 5000), "focus": SPOT, "turn": number(-3.1416, 3.1416)}
@@ -1019,7 +1022,7 @@ RULES = {
         "setting": choice("outdoor", "indoor", "covered"), "move": choice("orbit", "path"),
         "limits": group({"yaw": row(number(-TURN, TURN), number(0, 3.1416)), "pitch": row(number(-1.5, 1.5), number(-1.5, 1.5), rising=True), "distance": row(number(.1, 5000), number(.1, 5000), rising=True)}),
         "path": group({"seconds": number(1, 600), "loop": choice("none", "repeat", "pingpong"), "keys": keys,
-                       "in": SPOT, "via": many(SPOT, 0, 3), "out": SPOT, "look": looks, "metres": number(1, 5000), "lens": each(number(20, 90)), "blur": each(number(0, 1)), "fog": each(number(0, 1))}),
+                       "in": SPOT, "via": many(SPOT, 0, DOTS), "out": SPOT, "look": looks, "metres": number(1, 5000), "lens": each(number(20, 90)), "blur": each(number(0, 1)), "fog": each(number(0, 1))}),
         "sphere": group({"c": SPOT, "r": number(.2, 5000)}, ("c", "r")), "me": group({"at": SPOT, "from": choice("recording", "seen", "guess"), "sure": number(0, 1)}, ("at", "from", "sure")),
         "fog": number(0, 1),
         "look": group({"exposure": number(-3, 3), "warmth": number(-1, 1), "saturation": number(0, 2), "contrast": number(.5, 2), "haze": number(0, 1), "vignette": number(0, 1), "sight": number(5, 5000), "hour": number(0, 24)}),

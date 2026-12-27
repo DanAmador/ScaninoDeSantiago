@@ -1,4 +1,4 @@
-import type { PlaceNode, Route } from '../journey'
+import type { PlaceNode, Route, Vec3 } from '../journey'
 import { USUAL, between, open, seenBy } from './film'
 import type { Seat } from './seats'
 import { roundOf, wayOf } from './setup'
@@ -73,6 +73,8 @@ export interface Stop {
   pose: Pose
   /** Share of the way at which it is seen from its best side: whoever comes by a link, by "Next" or by a click stands there. */
   best: number
+  /** What the way looks at first, and at last, lies outside of the subject: the scan opens already while the camera comes down to it, and still as it leaves. */
+  early: [boolean, boolean]
   /** The largest distance on the way along it: from here on it is looked at. */
   full: number
   in: Edge
@@ -120,6 +122,9 @@ const SLOPE = 1.1
  *  the wheel is about 700. So the widest ways, nearly all round, take some 16 notches of 20 degrees each; a look around takes four. With
  *  a hundred scans on the walk, more than that is work. */
 const STAY = { least: 4000, most: 11500, base: 2400, long: 1400 }
+/** The most for a way that looks at several things in turn: it goes past each of them and turns from one to the next. Squeezed into the length of a
+ *  way round one thing, all of that would pass twice as fast. */
+const WEAVE = 20000
 /** How much of the picture may pass in a second (see stir), however wildly somebody scrolls. Along a scan 1 is a turn of one radian round
  *  it: 45 degrees in a second, and 62 for a hand that goes on pushing, because that one wants to get on. On the way down to it and up again
  *  the picture may turn by twice that, and slide or come nearer by RUSH: there everything streams towards one spot. */
@@ -139,8 +144,18 @@ const EASE = 900
 const BEYOND = 0.1
 
 /** The best side of a scan on a way that was chosen. That is its middle, unless one would look at the back of the thing there: a way all
- *  round a statue passes its face near one end. */
-function bestOf({ at }: Track, az?: number) {
+ *  round a statue passes its face near one end. Where it looks at several things it is a moment at which it looks at one of them, whichever
+ *  that is, and not one on the way from the one to the next. Of these the thing nearest to the middle of the scan is the one it is about. */
+function bestOf({ at, rests, spots: those = [] }: Track, az?: number, mid: Vec3 = [0, 0, 0]) {
+  if (rests) {
+    const off = (p: Vec3) => Math.hypot(p[0] - mid[0], p[2] - mid[2])
+    const least = Math.min(...those.map(off))
+    const some = Array.from({ length: 77 }, (_, i) => 0.12 + i / 100).filter(rests)
+    const main = some.filter((t) => off(at(t).look) < least + 0.05)
+    const all = main.length ? main : some
+    const front = az === undefined ? all : all.filter((t) => { const { eye, look } = at(t); return Math.abs(turn(az, Math.atan2(eye[0] - look[0], eye[2] - look[2]))) < 0.8 })
+    return (front.length ? front : all).reduce((a, b) => (Math.abs(b - 0.5) < Math.abs(a - 0.5) - 1e-9 ? b : a), all[0] ?? 0.5)
+  }
   if (az === undefined) return 0.5
   const off = (t: number) => {
     const { eye, look } = at(t)
@@ -345,6 +360,15 @@ export interface Mark {
   e: number
 }
 
+/** How far the walk lets the surroundings of a scan come, by what was scrolled, and by how far off the camera is (1: as at the scan). */
+export function opened(v: Stop | undefined, u: number, far: number) {
+  if (!v) return 1 - smooth(1.2, 1.7, far)
+  const [a, b] = v.early
+  const here = (a ? smooth(v.u0 - 2100, v.u0 - 1300, u) : smooth(v.u0 - 500, v.u0 + 100, u)) * (1 - (b ? smooth(v.u1 + 1100, v.u1 + 1900, u) : smooth(v.u1 - 100, v.u1 + 500, u)))
+  const early = u < (v.u0 + v.u1) / 2 ? a : b
+  return here * (1 - (early ? smooth(7, 11, far) : smooth(1.2, 1.7, far)))
+}
+
 export class Way {
   readonly stops: Stop[]
   private legs: Leg[] = []
@@ -495,10 +519,14 @@ export class Way {
       const { x, z } = this.over(p.s, pose.dist)
       return { pose, on: [x, z], off: Math.hypot(pose.x - x, pose.z - z) }
     }
+    const best = chosen ? bestOf(track, shape.az, shape.focus) : 0.5
     const long = metres ?? (seconds ? seconds * PACE : STAY.base + STAY.long * track.long)
+    // As the walk treats several things, or one that lies off the middle: seen from further away on the way in and out.
+    const outside = (t: number) => { const { look } = track.at(t); return chosen && (!!track.rests || !look.some((v, k) => k !== 1 && Math.abs(v - track.at(1 - t).look[k]) > 0.02)) && Math.hypot(look[0] - shape.focus[0], look[2] - shape.focus[2]) > shape.edge }
+    const early: [boolean, boolean] = [outside(0), outside(1)]
     return {
-      p, shape, seat, s: p.s, u0: 0, u1: 0, long: clamp(long, STAY.least / 2, STAY.most * (metres || seconds ? 4 : 1)), track, chosen, best: chosen ? bestOf(track, shape.az) : 0.5,
-      pose: chosen ? this.pose(v, 0.5) : { x, z, dist, az, pitch: shape.pitch, lift: shape.focus[1] }, full: track.far, in: edge(0), out: edge(1),
+      p, shape, seat, early, s: p.s, u0: 0, u1: 0, long: clamp(long, STAY.least / 2, metres || seconds ? 4 * STAY.most : track.rests || early[0] ? WEAVE : STAY.most), track, chosen, best,
+      pose: chosen ? this.pose(v, track.rests ? best : 0.5) : { x, z, dist, az, pitch: shape.pitch, lift: shape.focus[1] }, full: track.far, in: edge(0), out: edge(1),
       spot, on, off: Math.hypot(spot.x - on[0], spot.z - on[1]),
     }
   }
@@ -562,7 +590,12 @@ export class Way {
       const f = Math.log(end.pose.dist + SLOPE * d)
       const own = l.a && l.b ? 1 - smooth(0.5, 0.9, d / (l.s1 - l.s0)) : 1
       const [lo, hi] = [Math.max(1.3 * end.off, 1.5 * end.pose.dist), Math.max(8 * end.off, 8 * end.pose.dist)]
-      return [{ v, end, d, own, aside: own * (1 - smooth(Math.log(lo), Math.log(hi), f)), near: own * (1 - smooth(0, Math.log(14), f - Math.log(end.pose.dist))) }]
+      const near = own * (1 - smooth(0, Math.log(14), f - Math.log(end.pose.dist)))
+      if (!v.track.rests && !v.early[0]) return [{ v, end, d, own, aside: own * (1 - smooth(Math.log(lo), Math.log(hi), f)), near, round: near }]
+      // The first and the last thing of a weaving way may lie to any side of the walk. So the picture goes there and turns from further away: what it
+      // comes down to is seen all the time, and it has time to turn far.
+      const far = 14 ** clamp(Math.abs(turn(this.course(v.s), end.pose.az)) / 1.2, 1, 1.8)
+      return [{ v, end, d, own, aside: own * (1 - smooth(Math.log(2 * lo), Math.log(3 * hi), f)), near, round: own * (1 - smooth(0, Math.log(far), f - Math.log(end.pose.dist))) }]
     })
   }
 
@@ -603,7 +636,7 @@ export class Way {
       pose.dist = Math.exp(lerp(Math.log(pose.dist), Math.log(at.dist + SLOPE * q.d), q.near))
       // Always round the same side, also where the two directions are opposite.
       const ref = this.course(v0.s)
-      pose.az = lerp(pose.az, ref + turn(ref, q.end.pose.az) + turn(q.end.pose.az, at.az), q.near)
+      pose.az = lerp(pose.az, ref + turn(ref, q.end.pose.az) + turn(q.end.pose.az, at.az), q.round)
       // Down over the roofs, not through them.
       pose.pitch = lerp(pose.pitch, at.pitch, q.near) + 0.12 * Math.sin(Math.PI * q.near) ** 2
       pose.lift = lerp(pose.lift, at.lift, q.near)

@@ -1,6 +1,6 @@
 import { type CSSProperties, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from '../../store'
-import { here } from '../frame'
+import { useNone } from '../desk'
 import { useHandles } from '../handles/store'
 import { ctx } from '../handles/look'
 import { useRide } from '../handles/ride'
@@ -67,7 +67,7 @@ function useTop() {
 function useWait() {
   const id = useStudio((s) => s.id)
   const there = usePeek((q) => !!q.of && q.of === id)
-  const none = useStudio((s) => { const row = s.rows.find((r) => r.id === id); return s.rows.length > 0 && !row?.ways.length && !here()?.splat })
+  const none = useNone(id)
   const failed = useStore((q) => !!q.failed[id ?? ''])
   return there ? undefined : none ? 'No splat yet' : failed ? 'Not loaded' : 'Loading'
 }

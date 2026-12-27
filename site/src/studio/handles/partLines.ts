@@ -12,7 +12,7 @@ const PATHS: Record<Name, string[]> = {
 }
 const SIGN: Record<Name, string> = {
   sphere: 'a soft ball with its ring on the ground; drag its middle or its edge',
-  path: 'a line with a dot for In, up to three between, and Out, and a dot for what they look at; drag them, press the line for a new one',
+  path: 'a line with a dot for In, up to eight between, and Out, and a lettered diamond for each thing they look at, with a thin line from every dot to its own; drag them, press the line for a new dot, press a letter beside a dot to have it look there',
   me: 'a pin, with a wider ring the less sure it is; drag it',
   water: 'the outline of each water; drag it, its height or its edge',
   fog: 'no place in space; the picture changes at once',

@@ -6,7 +6,7 @@ import { Choice, Look, keepView, useUpright } from './Look'
 import { API, type About, type Comment, type Shot, type Way } from './api'
 import { toFree, toVisitor } from './camera'
 import { Pick, Versions, useRise } from './Compare'
-import { type Item, about, begun, choices, decided, note, openComments, sayOf, unsorted, useChanged, useDesk, wayLine, wayName } from './desk'
+import { type Item, about, begun, choices, decided, note, openComments, sayOf, unsorted, useChanged, useDesk, useNone, wayLine, wayName } from './desk'
 import { enter, everyCamera, hop, leave, nearest, openComment } from './photos'
 import { type Part as Tab, now, tell, useStudio } from './state'
 import { Mark } from './Mark'
@@ -15,6 +15,7 @@ import { go, useQueue, walk } from './review/queue'
 import { advice } from './move/Views'
 import { drop } from './handles/history'
 import type { About as Found } from './handles/about'
+import { useFront } from './path/front'
 import { ctx } from './handles/look'
 import { ABOUT, isPart } from './handles/parts'
 import { cutTo, offered, onlyIn } from './handles/sphere'
@@ -73,14 +74,17 @@ export function Panel({ world, p, item, list, all, compare }: { world: World; p:
     lift()
   }
 
+  // One without a splat is in no list to go through: from there on along the walk.
+  const others = list.some((q) => q.id !== p.id)
+  if (!row && !others) list = [...all.filter((q) => q.open && q.id !== p.id), item].sort((a, b) => a.s - b.s)
   const i = list.findIndex((q) => q.id === p.id)
   const step = (d: 1 | -1) => {
     // While all are being reviewed the arrows go the same way as there.
-    if (queue) return go(walk(all), d)
+    if (queue && row) return go(walk(all), d)
     const to = list[i < 0 ? 0 : (i + d + list.length) % list.length]
     if (to) void open(to.id)
   }
-  const alone = !queue && !list.some((q) => q.id !== p.id)
+  const alone = !(queue && row) && !list.some((q) => q.id !== p.id)
   const keys = (e: Press) => {
     const at = TABS.findIndex(([t]) => t === tab)
     const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
@@ -397,6 +401,8 @@ export function Loading({ item }: { item: Item }) {
   const { id } = item
   const share = useStore((q) => q.loading[id])
   const away = useAway(id)
+  const none = useNone(id)
+  const front = useFront((q) => q.on?.id === id)
   const failed = useStore((q) => q.failed[id])
   const ready = useStore((q) => q.ready)
   const { line, trouble } = useWork()
@@ -408,6 +414,8 @@ export function Loading({ item }: { item: Item }) {
         <button className='go' onClick={() => void show(way)}>Try again</button>
       </div>
     )
+  // It would be waited for in vain. All else can be looked at and set.
+  if (none) return camera === 'photo' ? null : <p className='advice none' role='status'><strong>No splat yet.</strong> {item.why}</p>
   if (away)
     return (
       <div className='loading' role='status'>
@@ -417,7 +425,7 @@ export function Loading({ item }: { item: Item }) {
     )
   if (camera === 'photo' || blind) return null
   // With one of the five parts open a press in the picture belongs to it.
-  return <p className='advice'>{part === 'path' ? advice(guest).replace('to mark a spot', 'the line to go there') : isPart(part) ? advice(guest).replace(/, (click|tap) to mark a spot/, '') : advice(guest)}</p>
+  return <p className='advice'>{front && 'What stands before the path is left out until you go nearer. '}{part === 'path' ? advice(guest).replace('to mark a spot', 'the line to go there') : isPart(part) ? advice(guest).replace(/, (click|tap) to mark a spot/, '') : advice(guest)}</p>
 }
 
 /** Numbers on the picture, one for each open comment. photos.ts puts them in their places. */

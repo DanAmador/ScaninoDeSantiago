@@ -75,15 +75,31 @@ export function looks(t: Track, mid: Vec3): Vec3[] {
 /** Lens and blur at each of them. Nothing, where the path says nothing of either. */
 export const glassOf = (t: Track): Glass[] | undefined => each(t, points(t).length)
 const known = new WeakMap<Track, Map<string, Way | undefined>>()
-/** The camera after this share of the way, 0 to 1. The same movement as on the walk: both come from laid() in track.ts.
- *  mid: the middle of the sphere. back: see stepBack(). */
-export function ride(t: Track, share: number, mid: Vec3, back = 1): { eye: THREE.Vector3; look: THREE.Vector3 } & Partial<Glass> {
+function wayAlong(t: Track, mid: Vec3, back = 1): Way | undefined {
   let ways = known.get(t)
   if (!ways) known.set(t, (ways = new Map()))
   const key = back + (t.look ? '' : mid.join())
   if (!ways.has(key)) ways.set(key, laid(points(t), looks(t, mid), back, glassOf(t)))
-  const q = ways.get(key)?.at(Math.min(1, Math.max(0, share)))
-  return q ? { ...q, eye: V(q.eye), look: V(q.look) } : { eye: V(t.in), look: V(looks(t, mid)[0]) }
+  return ways.get(key)
+}
+/** The camera after this share of the way, 0 to 1. The same movement as on the walk: both come from laid() in track.ts.
+ *  mid: the middle of the sphere. back: see stepBack(). */
+export function ride(t: Track, share: number, mid: Vec3, back = 1): { eye: THREE.Vector3; look: THREE.Vector3 } & Partial<Glass> {
+  const q = wayAlong(t, mid, back)?.at(Math.min(1, Math.max(0, share)))
+  if (q) return { ...q, eye: V(q.eye), look: V(q.look) }
+  // It leads through what it looks at, and the walk does not go it. For the studio, which still has to show it: straight from point to point.
+  const [l, to] = [points(t), looks(t, mid)]
+  const u = Math.min(1, Math.max(0, share)) * (l.length - 1)
+  const i = Math.min(l.length - 2, Math.floor(u))
+  return { eye: V(l[i]).lerp(V(l[i + 1]), u - i), look: V(to[i]).lerp(V(to[i + 1]), u - i) }
+}
+/** Is it a way that the walk can go? */
+export const leads = (t: Track, mid: Vec3) => !!wayAlong(t, mid)
+/** At which share of the way each point is passed: also where the way crosses itself, or comes by the same spot twice. */
+export function sharesOf(t: Track, mid: Vec3, back = 1): number[] {
+  const n = points(t).length
+  const l = wayAlong(t, mid, back)?.dots
+  return !l ? points(t).map((_, i) => i / (n - 1)) : l.length === n ? l : [0, 1]
 }
 
 /** Dan's own settings win over the worked-out ones, also when they were said in the old words: then the worked-out part goes. */

@@ -61,6 +61,8 @@ function go(s: Stand, exact = false) {
   hand?.forget()
   body.fly(s, undefined, exact)
 }
+/** Told when a view of the whole place is chosen: all of it, from above, a side. */
+export const jumps = new Set<() => void>()
 const jump = (s: () => Stand) => {
   remember()
   if (free()) go(s())
@@ -93,12 +95,16 @@ export const frameBall = (at: THREE.Vector3, r: number) => jump(() => {
   const over = new THREE.Vector3(-Math.sin(body.az) * Math.sin(pitch), Math.cos(pitch), -Math.cos(body.az) * Math.sin(pitch))
   return { at: at.clone().addScaledVector(b, dist).addScaledVector(over, -up * t * dist), az: body.az, pitch, dist }
 })
+const over = (s: () => Stand) => {
+  for (const f of jumps) f()
+  jump(s)
+}
 /** All of it, from the side one is on. */
-export const whole = () => jump(() => around(body.az, Math.min(1.1, Math.max(0.55, body.pitch))))
+export const whole = () => over(() => around(body.az, Math.min(1.1, Math.max(0.55, body.pitch))))
 /** North is at the top, as on the map. */
-export const above = () => jump(() => around(0, 1.5))
+export const above = () => over(() => around(0, 1.5))
 export const SIDES: [string, string, number][] = [['N', 'north', Math.PI], ['E', 'east', Math.PI / 2], ['S', 'south', 0], ['W', 'west', -Math.PI / 2]]
-export const side = (az: number) => jump(() => around(az, 0.42, 0.72))
+export const side = (az: number) => over(() => around(az, 0.42, 0.72))
 /** What a visitor sees first. */
 export function front() {
   const p = here()

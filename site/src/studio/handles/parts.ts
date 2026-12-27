@@ -8,6 +8,7 @@ import { type Ctx, circle, metres, round, wind } from './look'
 import { USUAL, each } from '../../world/film'
 import type { Glass } from '../../world/track'
 import { grown, held, shrunk } from './glass'
+import { type Target, NEAR, away, lettered } from './targets'
 import { type Me, type Name, type Sphere, type Track, NAMES, airOf, fogOf, looks, meOf, points, said, sphereOf, trackOf } from './simple'
 import type { Tip } from './ready'
 import { onScreen } from './look'
@@ -96,7 +97,7 @@ export const fog = (e: Entry) => fogOf(e.scene) || airOf(e.scene)
 export const sureOf = (v: number) => (v >= 0.9 ? 'sure' : v >= 0.5 ? 'about here' : 'only a guess')
 export function reads(name: Name, c: Ctx, e = c.e): string {
   if (name === 'sphere') { const { c: m, r } = sphere(c, e); const off = Math.hypot(m[0], m[2]); return `${metres(r)} from its middle${off > Math.max(0.5, r * 0.05) ? `, which lies ${metres(off)} ${wind(m[0], m[2])}` : ''}` }
-  if (name === 'path') { const n = track(c, e).via?.length ?? 0; return `In, ${n ? `${n} dot${n > 1 ? 's' : ''} between` : 'straight'}, out` }
+  if (name === 'path') { const n = track(c, e).via?.length ?? 0; const m = targets(c, e).length; return `In, ${n ? `${n} dot${n > 1 ? 's' : ''} between` : 'straight'}, out${m > 1 ? `, looking at ${m} things` : ''}` }
   if (name === 'me') { const m = me(c, e); return m ? `${metres(Math.hypot(m.at[0], m.at[2]))} ${wind(m.at[0], m.at[2])} of the middle, ${sureOf(m.sure)}` : 'Not known yet' }
   const f = fog(e)
   return name === 'fog' ? (f ? `${Math.round(f * 100)}%${airOf(e.scene) ? ', only in the low view' : ''}` : 'None') : ''
@@ -134,23 +135,39 @@ const same = (l: Vec3[]) => l.every((p) => p.every((v, i) => Math.abs(v - l[0][i
 const made = (t: Track, pts: Vec3[], at: Vec3[]): Track => ({ ...t, in: cm(pts[0]), via: pts.slice(1, -1).map(cm), out: cm(pts[pts.length - 1]), look: same(at) ? cm(at[0]) : at.map(cm) })
 const seen = (c: Ctx, t: Track) => looks(t, sphere(c).c)
 export const pointsOf = (c: Ctx) => points(track(c))
-/** Does every dot look at a spot of its own? */
-export const apart = (c: Ctx) => Array.isArray(track(c).look?.[0])
 export const lookAt = (c: Ctx, i: number): Vec3 => { const l = seen(c, track(c)); return l[Math.min(i, l.length - 1)] }
 export const movePoint = (c: Ctx, i: number, p: THREE.Vector3) => { const t = track(c); return setPath(c, made(t, points(t).map((q, k) => (k === i ? cm(p) : q)), seen(c, t))) }
-/** Moves the spot that is looked at: that of all dots, or of this one where each has its own. */
-export const moveLook = (c: Ctx, i: number, p: THREE.Vector3) => { const t = track(c); const own = apart(c); return setPath(c, made(t, points(t), seen(c, t).map((q, k) => (!own || k === i ? cm(p) : q)))) }
-/** One spot for all, that of this dot. */
-export const oneLook = (c: Ctx, i: number) => { const t = track(c); return setPath(c, made(t, points(t), points(t).map(() => lookAt(c, i)))) }
-/** What is on screen becomes this dot. The spot all look at stays, if this one looks there anyway. */
+
+// ---- what it looks at: A, B, C... Nothing of this is saved, a target is nothing but equal spots in path.look.
+export const targets = (c: Ctx, e = c.e): Target[] => { const t = track(c, e); return lettered(c.id, looks(t, sphere(c, e).c), e === c.e) }
+/** That of this dot. */
+export const targetOf = (c: Ctx, i: number, l = targets(c)) => l.find((q) => q.dots.includes(i)) ?? l[0]
+const looking = (c: Ctx, dots: number[], p: Vec3) => { const t = track(c); return setPath(c, made(t, points(t), seen(c, t).map((q, k) => (dots.includes(k) ? cm(p) : q)))) }
+/** May these dots look there? Not where one of them would stand in it. */
+export const allowed = (c: Ctx, dots: number[], p: Vec3) => { const l = pointsOf(c); return dots.every((i) => l[i] && away(l[i], cm(p)) > NEAR) }
+/** Moves a target, for exactly those dots that look at it. */
+export const moveTarget = (c: Ctx, dots: number[], p: THREE.Vector3) => (allowed(c, dots, p.toArray()) ? looking(c, dots, p.toArray()) : undefined)
+/** This dot looks there from now on: at one that is there already, or at a new one. */
+export const assign = (c: Ctx, i: number, p: Vec3) => (allowed(c, [i], p) ? looking(c, [i], p) : undefined)
+/** All dots look at this one. */
+export const lookAll = (c: Ctx, t: Target) => { const all = pointsOf(c).map((_, i) => i); return allowed(c, all, t.at) ? looking(c, all, t.at) : undefined }
+/** Without this one: its dots look at the nearest of the others that they may look at. */
+export function dropTarget(c: Ctx, t: Target): Part | undefined {
+  const left = targets(c).filter((q) => q.key !== t.key).sort((a, b) => away(a.at, t.at) - away(b.at, t.at))
+  const to = left.find((q) => allowed(c, t.dots, q.at))
+  return to && looking(c, t.dots, to.at)
+}
+
+/** What is on screen becomes this dot. It goes on looking at what it looked at, or at another target, if that is where one looks; else there is a new one. */
 export function pointFrom(c: Ctx, i: number, eye: THREE.Vector3, look: THREE.Vector3): Part {
   const was_ = track(c)
   // A dot with a lens of its own gets the one that the picture was seen with.
   const t = was_.lens === undefined ? was_ : lensed(was_, i, { lens: Math.round(held()) })
   const l = seen(c, t)
-  const was = new THREE.Vector3(...l[Math.min(i, l.length - 1)])
-  const keeps = !apart(c) && was.sub(eye).angleTo(look.clone().sub(eye)) < 0.06
-  return setPath(c, made(t, points(t).map((q, k) => (k === i ? cm(eye) : q)), l.map((q, k) => (k === i && !keeps ? cm(look) : q))))
+  const to = look.clone().sub(eye)
+  const off = (p: Vec3) => (away(p, cm(eye)) > NEAR ? new THREE.Vector3(...p).sub(eye).angleTo(to) : 9)
+  const best = [l[i], ...targets(c).map((q) => q.at).sort((a, b) => off(a) - off(b))].find((p) => off(p) < 0.06)
+  return setPath(c, made(t, points(t).map((q, k) => (k === i ? cm(eye) : q)), l.map((q, k) => (k === i ? best ?? cm(look) : q))))
 }
 /** The lens or the blur of one dot. The same for all is written as one number, and what is as usual not at all. */
 function lensed(t: Track, i: number, to: Partial<Glass>): Track {
@@ -162,13 +179,16 @@ function lensed(t: Track, i: number, to: Partial<Glass>): Track {
   return { ...rest, ...(lens !== undefined && { lens }), ...(blur !== undefined && { blur }), ...(fog !== undefined && { fog }) }
 }
 export const setGlass = (c: Ctx, i: number, to: Partial<Glass>): Part => setPath(c, lensed(track(c), i, to))
-export const MOST = 3
-/** A new dot after the i-th. */
+/** Dots between In and Out. pipeline/progress.py says the same. */
+export const MOST = 8
+/** A new dot after the i-th. It looks at what the nearer of its neighbours looks at, or there would be one target more that nobody asked for. */
 export function addPoint(c: Ctx, i: number, p: THREE.Vector3): Part {
   const t = track(c)
   const [a, l] = [points(t), seen(c, t)]
-  const between = l[i].map((v, k) => (v + l[i + 1][k]) / 2) as Vec3
-  return setPath(c, made(grown(t, i), [...a.slice(0, i + 1), cm(p), ...a.slice(i + 1)], [...l.slice(0, i + 1), between, ...l.slice(i + 1)]))
+  const at = cm(p)
+  const [near, far] = away(at, a[i]) <= away(at, a[i + 1]) ? [l[i], l[i + 1]] : [l[i + 1], l[i]]
+  const between = away(at, near) > NEAR ? near : far
+  return setPath(c, made(grown(t, i), [...a.slice(0, i + 1), at, ...a.slice(i + 1)], [...l.slice(0, i + 1), between, ...l.slice(i + 1)]))
 }
 export const dropPoint = (c: Ctx, i: number) => { const t = track(c); return setPath(c, made(shrunk(t, i), points(t).filter((_, k) => k !== i), seen(c, t).filter((_, k) => k !== i))) }
 export function setMe(c: Ctx, at?: THREE.Vector3, sure = me(c)?.sure ?? 1): Part {

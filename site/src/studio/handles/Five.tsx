@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 import { Choice } from '../Look'
 import { seen } from '../camera'
 import { live, site } from '../frame'
@@ -8,8 +8,9 @@ import { open } from '../world'
 import { Film, through } from './Film'
 import { change } from './history'
 import { type Ctx, V, ahead, amid, ctx, metres, round } from './look'
-import { ABOUT, MOST, isPart, NAMES, type Name, STATES, type State, apart, dropPoint, fog, heights, me, offer, oneLook, pointFrom, pointsOf, reads, reset, setFog, setMe, setSphere, sphere, stateOf, sureOf, movePoint } from './parts'
-import { addDot, dotName, dotOf } from './partKinds'
+import { ABOUT, MOST, isPart, NAMES, type Name, STATES, type State, allowed, dropPoint, fog, heights, me, offer, lookAll, pointFrom, pointsOf, reads, reset, setFog, setMe, setSphere, sphere, stateOf, sureOf, targetOf, targets, movePoint } from './parts'
+import { addDot, dotName, dotOf, look, newTarget, crossing, hidden, removeTarget, whoLooks } from './partKinds'
+import { letter, tint } from './targets'
 import { end, useRide } from './ride'
 import { Along } from '../path/Peek'
 import { Shapes } from '../path/Shapes'
@@ -115,13 +116,12 @@ function Ball({ c }: { c: Ctx }) {
 // ---- path
 function Path({ c }: { c: Ctx }) {
   useHandles((q) => q.dot)
-  const aim = useHandles((q) => q.aim)
   const pts = pointsOf(c)
   const i = dotOf(c)
   const who = dotName(i, pts.length)
   const said = who === 'In' || who === 'Out' ? `"${who}"` : who.toLowerCase()
-  const pick = (k: number) => { end(); put({ dot: k, aim: false }) }
-  const own = apart(c)
+  const pick = (k: number) => { end(); put({ dot: k, aim: false, placing: undefined }) }
+  const all = targets(c)
   const use = () => {
     const s = seen()
     const d = ctx()
@@ -138,9 +138,10 @@ function Path({ c }: { c: Ctx }) {
     <Along card />
     <Shapes c={c} />
     <div className='dots-row' role='group' aria-label='Dots of the path'>
-      {pts.map((_, k) => <button key={k} aria-pressed={k === i && !aim} aria-label={dotName(k, pts.length)} onClick={() => pick(k)}>{k === 0 ? 'In' : k === pts.length - 1 ? 'Out' : k}</button>)}
+      {pts.map((_, k) => <button key={k} aria-pressed={k === i} aria-label={`${dotName(k, pts.length)}, looks at ${letter(targetOf(c, k, all))}`} style={{ '--tint': tint(targetOf(c, k, all)) } as CSSProperties} onClick={() => pick(k)}>{k === 0 ? 'In' : k === pts.length - 1 ? 'Out' : k}</button>)}
       {pts.length - 2 < MOST && <button className='add' aria-label='Add a dot' onClick={() => { end(); addDot(c) }}>+ Dot</button>}
     </div>
+    <LooksAt c={c} i={i} said={said} />
     <button className='go' onClick={use}>Use this view for {said}</button>
     <p className='soft'>Look at the scan as it should be seen from there, then press this. Or drag the dots.</p>
     <div className='pair'>
@@ -149,8 +150,42 @@ function Path({ c }: { c: Ctx }) {
     </div>
     {dial(c, `${who}: above the ground`, 0.2, Math.max(20, Math.round(c.size * 1.5)), 0.1, (d, e) => high(d, e), (d, v) => { const p = V(pointsOf(d)[i]); return movePoint(d, i, p.setY(d.high(p.x, p.z) + v)) }, metres, true)}
     <Film c={c} name={who} />
-    {own && <button onClick={() => change(c.id, oneLook(c, i))}>All dots look where {said} looks</button>}
   </>)
+}
+
+/** What the chosen dot looks at: one press gives it another target, or a new one. */
+function LooksAt({ c, i, said }: { c: Ctx; i: number; said: string }) {
+  const placing = useHandles((q) => q.placing)
+  const all = targets(c)
+  const t = targetOf(c, i, all)
+  const n = pointsOf(c).length
+  const root = useRef<HTMLDivElement>(null)
+  // On a phone the card lies under the picture: whoever taps a dot there finds this without looking for it.
+  const first = useRef(true)
+  useEffect(() => {
+    if (!first.current && matchMedia('(max-width: 800px)').matches) root.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    first.current = false
+  }, [i])
+  const hits = crossing(c)
+  const off = all.filter((q) => hidden(c, q))
+  return (
+    <div className='looks-at' ref={root}>
+      <div className='dots-row' role='group' aria-label={`What ${said} looks at`}>
+        <b>{dotName(i, n)} looks at</b>
+        {all.map((q) => <button key={q.key} className='target' aria-pressed={q.key === t.key} style={{ '--tint': tint(q) } as CSSProperties} title={`Target ${letter(q)}: ${whoLooks(q, n)}`} aria-label={`Target ${letter(q)}, ${whoLooks(q, n)}`}
+          onClick={() => { end(); q.key === t.key ? put({ aim: true, placing: undefined }) : look(c, i, q) }}>{letter(q)}</button>)}
+        <button className='add' onClick={() => { end(); newTarget(c, i) }}>+ New target</button>
+      </div>
+      {off.map((q) => <p className='said' role='status' key={q.key}>Visitors never see what {letter(q)} is on: on the walk the scan is not shown that far. Put {letter(q)} nearer to its middle.</p>)}
+      {hits && <p className='said' role='status'>Between {dotName(hits.dots[0], n)} and {dotName(hits.dots[1], n)} the way leads {hits.none ? 'right ' : ''}through {letter(hits.t)}{hits.none ? '. Like this visitors get the usual way instead' : ', and the picture whirls round'}. Move one of the two, or add a dot beside {letter(hits.t)}.</p>}
+      <div className='pair'>
+        <button aria-pressed={!!placing} onClick={() => { end(); put(placing ? { placing: undefined } : { placing: 'move', aim: true }) }}>Place {letter(t)} by a press</button>
+        {all.length > 1 && <button onClick={() => { end(); removeTarget(c, t) }}>Remove {letter(t)}</button>}
+      </div>
+      <p className='soft'>{all.length > 1 ? `${letter(t)}: ${whoLooks(t, n)}. On the way from one target to the next the camera turns by itself.` : 'All dots look at A. A new target is for this dot alone, until you give it to others.'}</p>
+      {all.length > 1 && t.dots.length < n && allowed(c, pointsOf(c).map((_, k) => k), t.at) && <button onClick={() => { const part = lookAll(c, t); if (part) change(c.id, part) }}>All dots look at {letter(t)}</button>}
+    </div>
+  )
 }
 
 // ---- where I was

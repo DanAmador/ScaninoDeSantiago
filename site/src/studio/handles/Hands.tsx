@@ -8,7 +8,9 @@ import { redo, undo, useSteps } from './history'
 import { ctx } from './look'
 import * as run from './run'
 import { middle } from './look'
-import { isPart } from './parts'
+import { isPart, targetOf } from './parts'
+import { dotOf } from './partKinds'
+import { letter } from './targets'
 import { usePocket } from './pocket'
 import { end, useRide } from './ride'
 import { Arming } from '../clean/Clean'
@@ -45,6 +47,7 @@ export function Hands() {
     <>
       <div className='hands' ref={root} />
       {!bare && !raw && !on && camera !== 'photo' && <Arming />}
+      {!bare && !raw && !on && !riding && camera !== 'photo' && key === 'path' && <Placing />}
       {!bare && !raw && !on && !riding && camera === 'free' && (key === 'me' || key === 'water') && <Cross />}
       {preview ? <Preview /> : bare || camera === 'photo' ? null : on ? <Film /> : (!raw || key === 'sphere') && <Bar />}
     </>
@@ -53,6 +56,48 @@ export function Hands() {
 
 /** Where "here" is: the middle of what is free of the picture. */
 const Cross = () => <i className='cross' aria-hidden ref={(e) => { if (e) e.style.top = `${((1 - middle().y) / 2) * 100}%` }} />
+
+/** The next press on the scan is for a target. It can be dragged as well meanwhile. */
+function Placing() {
+  const placing = useHandles((q) => q.placing)
+  const note = useHandles((q) => q.note)
+  useHandles((q) => q.dot)
+  useStudio((q) => (q.id ? q.drafts[q.id] : undefined))
+  useEffect(() => {
+    document.body.classList.toggle('placing', !!placing)
+    return () => document.body.classList.remove('placing')
+  }, [placing])
+  const c = placing && ctx()
+  if (!c) return note ? <Note note={note} /> : null
+  const t = letter(targetOf(c, dotOf(c)))
+  return (
+    <div className='arming for-target' role='status'>
+      <span>{note ? note.text : <>{placing === 'new' ? `Target ${t} is new. ` : ''}Press on the scan where {t} should be, or drag it.</>}</span>
+      <button onClick={() => put({ placing: undefined, note: undefined })}>Done</button>
+    </div>
+  )
+}
+
+/** What a press did not do, or did besides. It goes by itself, and as soon as something else is changed. */
+function Note({ note }: { note: NonNullable<ReturnType<typeof is>['note']> }) {
+  const done = () => put({ note: undefined })
+  const step = useSteps((q) => `${q.back}|${q.on}`)
+  const dot = useHandles((q) => q.dot)
+  const of = useRef({ note, now: step + dot })
+  useEffect(() => {
+    if (of.current.note !== note) of.current = { note, now: step + dot }
+    else if (of.current.now !== step + dot) return done()
+    const t = setTimeout(done, note.undo ? 14000 : 9000)
+    return () => clearTimeout(t)
+  }, [note, step, dot])
+  return (
+    <div className='arming for-target note' role='status'>
+      <span>{note.text}</span>
+      {note.undo && <button onClick={() => { undo(); done() }}>Undo</button>}
+      <button aria-label='Close' onClick={done}>✕</button>
+    </div>
+  )
+}
 
 function keys(e: KeyboardEvent) {
   // Escape ends the pointing first, see review/Review.tsx
@@ -79,6 +124,7 @@ function keys(e: KeyboardEvent) {
   if (run.useRun.getState().on) { stop(); return run.stop() }
   if (useClean.getState().arming) { stop(); return arm() }
   if (useRide.getState().on) { stop(); return end() }
+  if (is().placing) { stop(); return put({ placing: undefined, note: undefined }) }
   if (isPart(is().key)) { stop(); return part() }
   if (is().key) { stop(); return choose() }
 }

@@ -23,13 +23,17 @@ export interface At {
   /** How large the scan is in the picture, as the lens follows it, and how much of it has appeared. */
   close: number
   form: number
-  /** How far the walk lets its surroundings open, by what has been scrolled. */
-  here: number
+  /** Where on the walk that is, in scrolling, and the stop as it lies there: by that its surroundings open. */
+  on?: { stop: Stop; u: number }
+  /** The lens of the path, how soft it is around what is looked at, and the fog of a low view, where the path asks for it. */
+  lens?: number
+  blur?: number
+  fog?: number
 }
 /** Where a visit begins and ends. A scan that the walk does not pass has only its path. */
 export const ends = (): [number, number] => (possible() ? [-IN, 1 + OUT] : [0, 1])
 /** Seconds for once along the path: as long as it says, else the longer the more there is to scroll. */
-export const seconds = (c: Ctx) => track(c).seconds ?? Math.min(16, Math.max(8, (site.stage?.rig.stopOf(c.p)?.long ?? 9000) / 1000))
+export const seconds = (c: Ctx) => track(c).seconds ?? Math.max(8, (([long, most]) => Math.min(most, long / 1000))(((v) => [v?.long ?? 9000, v?.track.rests ? 20 : 16])(site.stage?.rig.stopOf(c.p))))
 
 interface Layout { of: Way; land: number; way: Way; cells: Map<number, [number, number]> }
 const layouts: Partial<Record<'tall' | 'wide', Layout>> = {}
@@ -80,15 +84,13 @@ function above(c: Ctx, eye: THREE.Vector3, look: THREE.Vector3, free: number) {
   const over = rig['least'](eye.distanceTo(look), free)
   eye.y = most(eye.y, terrain.height(c.p.x + eye.x, c.p.z + eye.z) - splats.base(c.p) + over, 0.5 * over)
 }
-/** As in rig.ts, unfold(). */
-const near = (v: Stop, u: number) => smooth(v.u0 - 500, v.u0 + 100, u) * (1 - smooth(v.u1 - 100, v.u1 + 500, u))
 /** On the walk, this much scrolling before its first step at the scan or after its last. */
 function past(c: Ctx, side: 0 | 1, share: number): At {
   const { rig, splats, terrain } = site.stage!
   const v = rig.stopOf(c.p)!
   const u = side ? v.u1 + spans(c)[1] * share : v.u0 - spans(c)[0] * share
   const m = rig.picture(u)
-  const { x, z, lift, dist, az, pitch } = m.pose
+  const { x, z, lift, dist, az, pitch, lens, blur, fog } = m.pose
   const look = new THREE.Vector3(x - c.p.x, terrain.height(x, z) - splats.base(c.p) + lift, z - c.p.z)
   const eye = look.clone().addScaledVector(back(az, pitch), dist)
   above(c, eye, look, m.by?.chosen ? m.near : 0)
@@ -97,10 +99,10 @@ function past(c: Ctx, side: 0 | 1, share: number): At {
   const up = coming(c.p.scene, m.s - c.p.s) ?? risen(v.full, dist, Math.hypot(c.p.x - x, c.p.z - z))
   // A room or an alley stands only for whoever is almost inside, see splats.ts.
   const inside = shut(c.p) ? 1 - smooth(Math.log(1.18), Math.log(1.65), Math.log(Math.hypot(dist, 1.5 * beyond(c.p, x, z)) / v.full)) : 1
-  return { eye, look, close: m.close, form: Math.min(up, inside), here: near(v, u) }
+  return { eye, look, close: m.close, form: Math.min(up, inside), on: { stop: v, u }, lens, blur, fog }
 }
 function along(c: Ctx, t: number, tall: boolean): At {
-  const { eye, look } = ride(track(c), t, sphere(c).c, stepBack(tall, c.e.scene?.setting))
+  const { eye, look, lens, blur, fog } = ride(track(c), t, sphere(c).c, stepBack(tall, c.e.scene?.setting))
   const { rig } = site.stage!
   const v = rig.stopOf(c.p)
   const u = v ? v.u0 + t * v.long : 0
@@ -112,7 +114,7 @@ function along(c: Ctx, t: number, tall: boolean): At {
     eye.copy(look).addScaledVector(back(Math.atan2(off.x, off.z), Math.asin(off.y / dist) + more), dist)
   }
   above(c, eye, look, !v || v.chosen ? 1 : 0)
-  return { eye, look, close: 1, form: 1, here: v ? near(v, u) : 1 }
+  return { eye, look, close: 1, form: 1, on: v && { stop: v, u }, lens, blur, fog }
 }
 /** Where the camera of a visitor is at this moment of the visit, on such a screen: metres from the place. */
 export function stand(c: Ctx, t: number, tall: boolean): At {

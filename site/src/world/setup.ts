@@ -73,7 +73,7 @@ export interface Setup {
     /** near, far, in metres */
     distance?: [number, number]
   }
-  /** The way of the camera along the scan while scrolling: from `in` past up to three points to `out`, looking at one point, or at one
+  /** The way of the camera along the scan while scrolling: from `in` past up to eight points to `out`, looking at one point, or at one
    *  for each. seconds: how long the walk takes for it by itself, or metres: of scrolling. Without both, as long as the way is.
    *  Older ones have `keys` instead and count with move: 'path'; they are scrolled along in the same way. See track.ts. */
   path?: Partial<Track> & { loop?: 'none' | 'repeat' | 'pingpong'; keys?: Key[] }
