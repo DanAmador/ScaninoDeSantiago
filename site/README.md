@@ -8,7 +8,7 @@
 - `node scripts/bake-splat-info.mjs` measures the captures named in `journey.json` (size, ground, best viewpoint). Run it when captures are added. `UP` in that file fixes two captures stored on their side or upside down.
 - `VITE_SPLAT_BASE` sets where the captures are served from (default: `splats/` next to the site, see `src/config.ts`); `SITE_BASE` sets the Vite base (relative by default).
 - For each capture the site first asks for `<place id>.rad`, made by `python ../pipeline/compress.py` in `<footage>/_work/web/splats`: 8 to 9 MB, read in blocks, coarse ones first. That needs a host with Range requests; without them the whole file is fetched first. If there is no `.rad` file, the original named in `journey.json` (`.spz` or `.sog`) is loaded whole, which is slower.
-- To publish: push to `main`. GitHub runs `npm run build:pages`, which converts the phone scans in `../public/splats` and takes finished drone scans from `media/*.rad`. Locally, `SPLAT_READY=<footage>/_work/web/splats` reuses the ones already made.
+- To publish: push to `main`. GitHub runs `npm run build:pages`, which makes the light files of the scans in `../public/splats` that changed and reuses the others from the last time. Locally, `SPLAT_READY=<footage>/_work/web` reuses the ones already made, as far as they are right.
 - `src/world/splats.ts` has the land-to-capture blend, `rig.ts` the camera, `terrain.ts` the land.
 
 - `npm run captures` is the second script above; `npm run check` tests the sun and compares the terrain with Komoot's altitudes.

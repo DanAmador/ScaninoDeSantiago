@@ -128,7 +128,7 @@ It draws every scan from above and from the side, and writes `overview.json` wit
 | `on` | yes or no | |
 | `zones` | up to 12 of `{is, at, much}`, `at` 3 to 80 points, `much` 0 to 1 | Sea only. `sand`: shallow water over sand, and pale sand where the zone is dry. `surf`: white water, and dark rock behind it |
 
-`clean.shapes` and `clean.loose` are **not** in the public `journey.json`: `pipeline/compress.py` takes those points out of the light file for good. After a change `build_journey.py` names the scans to convert again. The originals are never changed.
+`clean.shapes` and `clean.loose` are **not** in the public `journey.json`: `pipeline/compress.py` takes those points out of the light file for good. After a change `build_journey.py` names the scans to convert again, and `compress.py --cuts pipeline/cuts.json` writes them down for GitHub. The originals are never changed.
 
 Notes are **published**. The comments of the review page are private and stay in `comments.json`.
 

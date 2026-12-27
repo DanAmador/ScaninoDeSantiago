@@ -7,18 +7,28 @@
 First everything goes that the site never draws. Most of the points of a flight lie outside the ground it covers or the circle that is
 shown (site/scripts/shown.mjs). Only what is still over the limit then is thinned. A phone scan is cut in two (site/scripts/shown-phone.mjs):
 its subject is not thinned at all, or its lettering and stone would blur (only the few very large ones are, lightly), and what is shown
-around it (stand.wide) is thinned to a fixed number. Its ball of sky, its far background and what nobody ever sees go. Each scan is
+around it (stand.wide) is thinned: least where the walk passes. Its ball of sky, its far background and what nobody ever sees go. Each scan is
 sorted into a tree from coarse to fine and written as one .rad file, which the site reads piece by piece with Range requests: about
 0.9 MB is enough for a first picture. Runs on the processor only. The originals are only ever read.
 
 What was marked in the studio under "Clean up" is taken out of a copy first (site/scripts/clean.mjs), so visitors never
-load it. A scan is converted again when its clean-up changes, or the part of it that is shown.
+load it.
+
+What the camera of the walk sees (site/scripts/ways.mjs) always stays, and is thinned last. manifest.json beside the light files says of
+each what it was made from (signs(), below): the original, its clean-up, the part that is shown, where the phone was, the way of the
+camera, and the rules. A scan is converted again when one of these changes, and only then, on this computer as on GitHub: no
+times of files count and no folders. GitHub keeps the light files with their manifest from one time to the next.
+
+    python pipeline/compress.py --check <manifest.json or folder or address> ...
+                                                   what GitHub would make from the files here, against light files that exist: those of
+                                                   this computer, or https://camino.drevolan.com/splats/signs.json. Converts nothing
+    python pipeline/compress.py --cuts <file>      writes the clean-ups for GitHub, which cannot read those of the studio
 
 pipeline/preview.py uses all this for a local look at new scans: CAMINO_WEB is the folder of the light files, CAMINO_DATA that of
 journey.json, CAMINO_SPLATS one with originals that come before all others.
 """
-import argparse, hashlib, json, os, subprocess, sys, time
-from concurrent.futures import ThreadPoolExecutor
+import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(ROOT, "site")
@@ -32,15 +42,15 @@ SOURCES = [*filter(None, [os.environ.get("CAMINO_SPLATS")]), os.path.join(ROOT, 
 THIN = os.path.join(WORK, "tools/splat-transform/node_modules/@playcanvas/splat-transform/bin/cli.mjs")
 if not os.path.exists(THIN):  # on GitHub, where the site brings its own copy
     THIN = os.path.join(SITE, "node_modules/@playcanvas/splat-transform/bin/cli.mjs")
-SHOWN, SHOWN_RULE = os.path.join(SITE, "scripts/shown.mjs"), [os.path.join(SITE, f) for f in ("scripts/shown.mjs", "scripts/ground.mjs", "src/world/shown.ts")]
-SHOWN_PHONE = os.path.join(SITE, "scripts/shown-phone.mjs")
-CUT, RULE = os.path.join(SITE, "scripts/clean.mjs"), os.path.join(SITE, "src/studio/clean/cut.js")
+SHOWN, SHOWN_PHONE, CUT, WAYS = (os.path.join(SITE, "scripts", f) for f in ("shown.mjs", "shown-phone.mjs", "clean.mjs", "ways.mjs"))
+NEEDS = [SHOWN, SHOWN_PHONE, CUT, WAYS, *(os.path.join(SITE, f) for f in ("scripts/rule.mjs", "scripts/ground.mjs", "src/world/shown.ts", "src/studio/clean/cut.js"))]
+CUTS = os.path.join(ROOT, "pipeline", "cuts.json")  # the clean-ups without anything else of the studio, for GitHub
 from build_journey import SAVED as SCENES  # what was saved in the studio
 import parts
 SPARK = os.path.join(SITE, "node_modules/@sparkjsdev/spark/dist")
 DRONES, LIMIT, AIM = 41, 1000e6, 900e6
-MOST, AROUND, MOST_DRONE = 900_000, 200_000, 720_000  # points kept: of the subject of a phone scan, around it, of a drone scan. The scans trained for the shown part have 675,000 and are never thinned
-VERSION, VERSION_PHONE = 1, 2  # raise when ENCODER changes what it writes, or one of them if only those scans have to be made again
+MOST, AROUND, WELL, REST, MOST_DRONE, BASE = 900_000, 200_000, 240_000, 100_000, 720_000, 3  # points kept: of the subject of a phone scan; around it; there of what the walk sees well, and at least of the rest; of a drone scan. The scans trained for the shown part have 675,000 and are never thinned
+VERSION, VERSION_PHONE = 2, 3  # raise when convert() does something else. ENCODER and the scripts are looked at by themselves
 
 ENCODER = r'''
 // Written by pipeline/compress.py. Usage: node encode.mjs <spark dist> <in.ply> <out.rad> <base> [x,y,z,radius of the subject]
@@ -219,17 +229,28 @@ def scans():
     return found, missing
 
 
+def cleaned():
+    """Only the shapes and `loose` of what was saved in the studio, by place. On GitHub from cuts.json."""
+    try: said = json.load(open(SCENES, encoding="utf8")).get("places", {})
+    except FileNotFoundError:
+        try: return json.load(open(CUTS, encoding="utf8"))
+        except FileNotFoundError: return {}
+    out = {}
+    for id, p in said.items():
+        clean = (p.get("scene") or {}).get("clean") or {}
+        shapes = [{k: s[k] for k in ("kind", "at", "size", "turn", "keep") if k in s} for s in clean.get("shapes", []) if not s.get("off")]
+        if shapes or clean.get("loose"): out[id] = {"shapes": shapes, "loose": clean.get("loose", 0)}
+    return out
+
+
 def cuts():
     """What the clean-up of the studio takes out of each scan: the job for clean.mjs, only where there is something to do."""
-    try:
-        said = json.load(open(SCENES, encoding="utf8")).get("places", {})
-    except FileNotFoundError:
-        return {}
+    said = cleaned()
     journey = json.load(open(os.path.join(DATA, "journey.json"), encoding="utf8"))
     out = {}
     for p in journey["places"]:
-        clean = said.get(p["id"], {}).get("scene", {}).get("clean", {})
-        shapes = [s for s in clean.get("shapes", []) if not s.get("off")]
+        clean = said.get(p["id"], {})
+        shapes = clean.get("shapes", [])
         if p.get("transform") and (shapes or clean.get("loose")):
             out[p["id"]] = {"transform": p["transform"], "shapes": shapes, "loose": clean.get("loose", 0)}
     return out
@@ -256,9 +277,11 @@ def views():
                 if m := s["clean"].get("middle"): q = parts.spun([m[0], 0, m[1]], hand, -1); clean["middle"] = [round(q[0], 4), round(q[2], 4)]
                 # Where less is shown than the subject, it is that much round the chosen middle: standing() in shapes.ts.
                 if m and clean["reach"] <= stand["edge"]: job["place"]["stand"] = {**stand, "focus": [clean["middle"][0], stand["focus"][1], clean["middle"][1]]}
-            patch = os.path.join(DATA, "patches", p["id"] + ".bin")
+            # The data of preview.py leave out what is the same as on the site.
+            patch = next((f for d in (DATA, os.path.join(SITE, "public", "data")) if os.path.exists(f := os.path.join(d, "patches", p["id"] + ".bin"))), None)
             around = next((info.get(a["url"], {}).get("around") for a in p.get("assets", []) if a["type"] == "splat"), None)
-            if around and os.path.exists(patch): job |= {"around": around, "patch": patch}
+            if around and patch: job |= {"around": around, "patch": patch}
+            elif stand.get("wide") and p.get("assets"): sys.exit(f"The ground around {p['id']} was not measured, so all that stands around it would go. In site: node scripts/bubble.mjs {p['id']}")
             out[p["id"]] = job
             continue
         scene = {"clean": {k: v for k, v in s.get("clean", {}).items() if k in ("reach", "middle", "soft", "largest")}, "shift": {k: v for k, v in s.get("shift", {}).items() if k in ("turn", "size")}}
@@ -270,29 +293,93 @@ def views():
     return out
 
 
-def shown_sign(view):
-    """A short name for the part that is shown. The same as long as the same points would stay."""
-    if not view: return None
-    if not view.get("phone"): return hashlib.md5((json.dumps(view, sort_keys=True) + "".join(open(f, encoding="utf8").read() for f in SHOWN_RULE)).encode()).hexdigest()[:10]
-    # The patch by what is in it, not by where it lies. Turning the camera elsewhere or another colour is no reason.
-    p, patch = view["place"], view.get("patch")
-    stand = {k: v for k, v in p["stand"].items() if k in ("edge", "focus", "tall", "top")}
-    wide = {k: v for k, v in (p["stand"].get("wide") or {}).items() if k in ("r", "close", "core", "top", "over", "blur")}
-    said = [p["transform"], p["scene"], stand, wide, hashlib.md5(open(patch, "rb").read()).hexdigest() if patch and (wide or p["scene"].get("clean")) else None]
-    return hashlib.md5((json.dumps(said, sort_keys=True) + open(SHOWN_PHONE, encoding="utf8").read()).encode()).hexdigest()[:10]
+def ways():
+    """Of the walk: where its camera goes at every phone scan, and a name for the rules of each script. See site/scripts/ways.mjs."""
+    with tempfile.TemporaryDirectory(prefix="ways-") as d:
+        out = os.path.join(d, "ways.json")
+        run("node", WAYS, out, DATA, os.path.join(SITE, "public", "data"))
+        return json.load(open(out, encoding="utf8"))
 
 
-def sign(job):
-    """A short name for a clean-up. The same as long as the same points would go."""
-    if not job:
-        return None
-    rule = open(RULE, encoding="utf8").read()
-    return hashlib.md5((json.dumps(job, sort_keys=True) + rule).encode()).hexdigest()[:10]
+def short(*what):
+    """A short name for any values. 42 and 42.0 are the same number."""
+    same = lambda v: {k: same(x) for k, x in v.items()} if isinstance(v, dict) else [same(x) for x in v] if isinstance(v, (list, tuple)) else int(v) if isinstance(v, float) and v.is_integer() else v
+    return hashlib.sha256(json.dumps(same(what), sort_keys=True).encode()).hexdigest()[:12]
 
 
-def load():
+def digest(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while b := f.read(1 << 20): h.update(b)
+    return h.hexdigest()[:24]
+
+
+def work(file=False):
+    """All that decides about the light files, by place: the clean-ups, and the parts that are shown, with the eyes of the phone and of the
+    walk. And the names of the rules. file: the eyes from phone_eyes.json, as on GitHub."""
+    from phone_eyes import eyes
+    jobs, seen, said = cuts(), views(), ways()
+    of = eyes(json.load(open(os.path.join(DATA, "journey.json"), encoding="utf8"))["places"], file)
+    for i, v in seen.items():
+        if phone(v): v["eyes"], v["ways"] = of.get(i, []), said["ways"][i]
+    return jobs, seen, said["rules"]
+
+
+def signs(id, path, kept, job, view, rules):
+    """What a light file is made from, each part by a short name. kept: the numbers of points and `base`. The same on every computer."""
+    out = {"original": digest(path), "clean": short(job, rules["clean"]) if job else "", "shown": "", "eyes": "", "way": ""}
+    if phone(view):
+        # The patch by what is in it, not by where it lies. Another colour is no reason.
+        p, patch, around = view["place"], view.get("patch"), view.get("around") or {}
+        stand = {k: v for k, v in p["stand"].items() if k in ("edge", "focus", "tall", "top", "end", "distance", "azimuth", "pitch")}
+        wide = {k: v for k, v in (p["stand"].get("wide") or {}).items() if k in ("r", "close", "core", "top", "over", "blur")}
+        lit = {k: v for k, v in p["scene"].items() if v is not None}
+        out |= {"shown": short(p["transform"], lit, stand, wide, [around.get("n"), around.get("cell")], digest(patch) if patch else None), "eyes": short(view["eyes"]), "way": short(view["ways"])}
+    elif view: out["shown"] = short(view)
+    tool = lambda d: json.load(open(os.path.join(d, "package.json"), encoding="utf8"))["version"]
+    out["rule"] = short(VERSION_PHONE if phone(view) else VERSION, hashlib.sha256(ENCODER.encode()).hexdigest(), kept,
+                        rules["phone"] if phone(view) else rules["drone"] if view else None, tool(os.path.dirname(os.path.dirname(THIN))), tool(os.path.dirname(SPARK)))
+    return out
+
+
+def whole(entry, path):
+    """Is it the file that was made then?"""
+    return os.path.isfile(path) and os.path.getsize(path) == entry["bytes"] and digest(path) == entry.get("sum")
+
+
+def why(had, now):
+    if not had: return "new"
+    if not had.get("sign"): return "nobody knows what it was made from"
+    return ", ".join(f"another {k}" if k != "shown" else "another part is shown" for k in now if had["sign"].get(k) != now[k]) or "its file is missing or damaged"
+
+
+def check(places):
+    """Before pushing. Everything as GitHub has it: only the files of this folder."""
+    global SCENES, SOURCES
+    SCENES, SOURCES = os.path.join(ROOT, "no scenes here"), [os.path.join(ROOT, "public", "splats")]
+    found, missing = scans()
+    if missing: print("no original for", ", ".join(i for i, _ in missing))
+    jobs, seen, rules = work(True)
+    now = {i: signs(i, p, usual(seen.get(i)), jobs.get(i), seen.get(i), rules) for i, p in found}
+    # Several files may each hold some of the scans; the first that has one counts.
+    had = {}
+    for place in places:
+        if place.startswith("http"):
+            import urllib.request
+            try: new = json.load(urllib.request.urlopen(place, timeout=20))
+            except OSError as e: print(f"{place}: {e}"); new = {}
+        else: new = load(os.path.join(place, "manifest.json") if os.path.isdir(place) else place)
+        had = {**new, **had}
+    other = {i: why(had.get(i), now[i]) for i in now if had.get(i, {}).get("sign") != now[i]} if places else {}
+    if places: print(f"{len(now) - len(other)} of {len(now)} scans are the same, {len(other)} are not")
+    for i, reason in other.items(): print(f"  {i}: {reason}")
+    if not places: print(json.dumps(now, indent=1))
+    sys.exit(2 if missing else 1 if other else 0)
+
+
+def load(path=None):
     try:
-        return json.load(open(MANIFEST, encoding="utf8"))
+        return json.load(open(path or MANIFEST, encoding="utf8"))
     except FileNotFoundError:
         return {}
 
@@ -303,23 +390,23 @@ def save(done):
     os.replace(MANIFEST + ".part", MANIFEST)
 
 
+def usual(view, a=None):
+    """How many points are kept of a scan, and how much coarser each level of its tree is."""
+    a = a or argparse.Namespace(points=MOST, around=AROUND, drone_points=MOST_DRONE, base=BASE)
+    return [[a.points, a.around, WELL, REST] if phone(view) else a.drone_points if view else a.points, a.base]
+
+
 def stale():
-    """Scans whose .rad was made from another version of the original. The site would draw those old points
-    with the new position and ground, so build_journey.py asks for this after every change."""
-    done, jobs, seen = load(), cuts(), views()
-    old = lambda i, p: i in done and (done[i]["stamp"].split()[1:3] != stamp(p, 0, 0).split()[1:3] or done[i].get("cut") != sign(jobs.get(i))
-                                      or "shown" in done[i] and done[i]["shown"] != shown_sign(seen.get(i))
-                                      or phone(seen.get(i)) and done[i]["stamp"].split()[0] != stamp(p, 0, 0, True).split()[0])
-    return [i for i, p in scans()[0] if old(i, p)]
+    """Scans whose .rad was made from something else than what is there now. The site would draw old points with the new position and
+    ground, so build_journey.py asks for this after every change."""
+    done = load()
+    if not any(i in done for i, _ in scans()[0]): return []
+    jobs, seen, rules = work()
+    return [i for i, p in scans()[0] if i in done and done[i].get("sign") != signs(i, p, usual(seen.get(i)), jobs.get(i), seen.get(i), rules)]
 
 
 def phone(view):
     return bool(view and view.get("phone"))
-
-
-def stamp(path, points, base, phone=False):
-    s = os.stat(path)
-    return f"{f'p{VERSION_PHONE}' if phone else f'v{VERSION}'} {s.st_size} {int(s.st_mtime)} {points} {base}"
 
 
 def run(*cmd):
@@ -330,7 +417,8 @@ def run(*cmd):
 
 
 def convert(id, path, points, base, job=None, view=None):
-    cut, note, part_, far, less, thinned = (os.path.join(TEMP, id + end) for end in (".cut.spz", ".cut.json", ".shown.spz", ".far.spz", ".near.ply", ".far.ply"))
+    cut, note, part_ = (os.path.join(TEMP, id + end) for end in (".cut.spz", ".cut.json", ".shown.spz"))
+    pieces = [os.path.join(TEMP, f"{id}.{k}{end}") for k in ("near", "nearer", "far", "farther") for end in (".spz", ".ply")]
     ply, part = os.path.join(TEMP, id + ".ply"), os.path.join(TEMP, id + ".rad")
     t = time.time()
     thin = lambda sources, to, *how: run("node", THIN, "-w", "-g", "cpu", *sources, "-N", "-H", "0", *how, "--ply-logit-opacity", to)
@@ -340,36 +428,37 @@ def convert(id, path, points, base, job=None, view=None):
             with open(note, "w", encoding="utf8") as f:
                 json.dump(job, f)
             told = json.loads(run("node", CUT, path, note, cut))
-            cleaned = {"gone": told["gone"], "cut": sign(job)}
+            cleaned = {"gone": told["gone"]}
             source = cut
             # What stays is kept as fine as before, so what goes makes the file smaller.
             if not view: points = max(1000, round(points * (1 - told["gone"] / told["points"])))
         if view:
             with open(note, "w", encoding="utf8") as f: json.dump(view, f)
         if phone(view):
-            most, around = points
-            told = json.loads(run("node", SHOWN_PHONE, source, note, part_, far, path))
-            cleaned |= {k: told[k] for k in ("near", "far", "hidden")} | {"unseen": told["points"] - told["near"] - told["far"], "shown": shown_sign(view)}
-            middle, sources = [",".join(map(str, told["middle"]))], [part_]
-            if told["near"] > most:
-                thin([part_], less, "--decimate-adaptive", str(most))
-                sources = [less]
-            if told["far"] > around:
-                thin([far], thinned, "--decimate-adaptive", str(around))
-                sources.append(thinned)
-            elif told["far"]: sources.append(far)
+            most, around, well, rest = points
+            told = json.loads(run("node", SHOWN_PHONE, source, note, os.path.join(TEMP, id), path))
+            cleaned |= {k: told[k] for k in ("near", "far", "hidden")} | {"unseen": told["points"] - told["near"] - told["far"]}
+            middle, sources, n = [",".join(map(str, told["middle"]))], [], told["parts"]
+            keep = {"near": most, "nearer": most - n["near"], "far": well, "farther": max(rest, around - n["far"])}
+            # Hardly any of it is hidden from the walk: evenly then.
+            if keep["nearer"] < min(n["nearer"], .3 * n["nearer"] + 1000): keep |= {k: max(1000, round(most * n[k] / told["near"])) for k in ("near", "nearer")}
+            for k in filter(n.get, n):
+                spz, small = (os.path.join(TEMP, f"{id}.{k}{end}") for end in (".spz", ".ply"))
+                if n[k] > keep[k]: thin([spz], small, "--decimate-adaptive", str(keep[k]))
+                sources.append(small if n[k] > keep[k] else spz)
             thin(sources, ply)
         else:
             few = False
             if view:
                 told = json.loads(run("node", SHOWN, source, note, part_, path))
-                cleaned |= {"unseen": told["unseen"], "shown": shown_sign(view)}
+                cleaned |= {"unseen": told["unseen"]}
                 few, source = told["points"] - told["unseen"] <= points, part_
             thin([source], ply, *([] if few else ["--decimate-adaptive", str(points)]))
         info = json.loads(run("node", os.path.join(TEMP, "encode.mjs"), SPARK, ply, part, str(base), *middle).strip().splitlines()[-1])
+        cleaned["sum"] = digest(part)
         os.replace(part, os.path.join(OUT, id + ".rad"))
     finally:
-        for f in (ply, part, cut, note, part_, far, less, thinned):
+        for f in (ply, part, cut, note, part_, *pieces):
             if os.path.exists(f):
                 os.remove(f)
     return {**info, **cleaned, "source": os.path.basename(path), "was": os.path.getsize(path), "seconds": round(time.time() - t)}
@@ -394,45 +483,68 @@ def main():
     a.add_argument("--points", type=int, default=MOST, help="points kept of the subject of a phone scan")
     a.add_argument("--around", type=int, default=AROUND, help="points kept of what is shown around it")
     a.add_argument("--drone-points", type=int, default=MOST_DRONE, help="points kept per drone scan, after what is never shown is gone")
-    a.add_argument("--base", type=float, default=3, help="how much coarser each level is; higher is smaller but rougher from afar")
+    a.add_argument("--base", type=float, default=BASE, help="how much coarser each level is; higher is smaller but rougher from afar")
     a.add_argument("--jobs", type=int, default=3, help="scans at a time, about 2 GB of memory each")
     a.add_argument("--list", action="store_true")
+    a.add_argument("--ready", nargs="+", default=[], metavar="FOLDER", help="folders like that of CAMINO_WEB: what is right there is copied, not made again")
+    a.add_argument("--prune", action="store_true", help="as GitHub does it: light files of scans that are no longer in journey.json go, and nothing is made if an original is missing")
+    a.add_argument("--check", nargs="*", metavar="FILE", help="see above")
+    a.add_argument("--cuts", metavar="FILE", help="see above")
     a = a.parse_args()
-    if away := [os.path.basename(f) for f in (*SHOWN_RULE, SHOWN_PHONE, CUT, RULE, SPARK) if not os.path.exists(f)]:
+    if a.cuts:
+        with open(a.cuts, "w", encoding="utf8", newline="\n") as f: f.write(json.dumps(cleaned(), indent=1, sort_keys=True) + "\n")
+        return
+    if away := [os.path.basename(f) for f in (*NEEDS, SPARK) if not os.path.exists(f)]:
         sys.exit(f"This does not work from here: {', '.join(away)} is not in {SITE}. Run it from _work/studio: python pipeline/compress.py")
+    if a.check is not None: return check(a.check)
     found, missing = scans()
     for id, name in missing:
         print("no file for", id, name)
-    ids, done, jobs, seen = [i for i, _ in found], load(), cuts(), views()
-    from phone_eyes import eyes
-    for i, e in eyes(json.load(open(os.path.join(DATA, "journey.json"), encoding="utf8"))["places"]).items():
-        if i in seen: seen[i]["eyes"] = e
-    most = lambda i: (a.points, a.around) if phone(seen.get(i)) else a.drone_points if i in seen else a.points
-    mark = lambda i, p: stamp(p, "+".join(map(str, most(i))) if phone(seen.get(i)) else most(i), a.base, phone(seen.get(i)))
+    # A light file from before would be shown in the place of today, and nobody would notice.
+    if missing and a.prune: sys.exit(f"stopped: no original for {', '.join(i for i, _ in missing)}")
+    ids, done = [i for i, _ in found], load()
     if a.list:
         return report(done, ids)
     if a.only:
         for i in set(a.only) - set(ids):
             sys.exit(f"unknown scan: {i}")
+    jobs, seen, rules = work()
+    import phone_eyes
+    if phone_eyes.raw() and (new := [i for i, v in seen.items() if phone(v) and phone_eyes.kept().get(i) != v["eyes"]]):
+        print(f"phone_eyes.json is out of date for {', '.join(new)}: GitHub would make other light files. Run python pipeline/phone_eyes.py and commit it")
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(TEMP, exist_ok=True)
     with open(os.path.join(TEMP, "encode.mjs"), "w", encoding="utf8", newline="\n") as f:
         f.write(ENCODER)
-    todo = [(i, p) for i, p in found if (not a.only or i in a.only)
-            and not (done.get(i, {}).get("stamp") == mark(i, p) and done[i].get("cut") == sign(jobs.get(i)) and done[i].get("shown") == shown_sign(seen.get(i)) and os.path.isfile(os.path.join(OUT, i + ".rad")))]
-    print(f"{len(todo)} to convert")
+    want = [(i, p) for i, p in found if not a.only or i in a.only]
+    with ThreadPoolExecutor(4) as pool: sign = dict(zip([i for i, _ in want], pool.map(lambda q: signs(q[0], q[1], usual(seen.get(q[0]), a), jobs.get(q[0]), seen.get(q[0]), rules), want)))
+    right = lambda i, had, folder: had.get(i, {}).get("sign") == sign[i] and whole(had[i], os.path.join(folder, i + ".rad"))
+    if a.prune:
+        for i in set(done) - set(ids):
+            if os.path.exists(f := os.path.join(OUT, i + ".rad")): os.remove(f)
+            del done[i]
+        save(done)
+    for folder in a.ready:
+        had = load(os.path.join(folder, "manifest.json"))
+        for i in [i for i in sign if not right(i, done, OUT) and right(i, had, os.path.join(folder, "splats"))]:
+            shutil.copyfile(os.path.join(folder, "splats", i + ".rad"), os.path.join(OUT, i + ".rad"))
+            done[i] = had[i]; save(done); print(i, "as in", folder)
+    # The large ones first, or one of them runs on alone at the end.
+    todo = sorted([(i, p) for i, p in want if not right(i, done, OUT)], key=lambda q: -os.path.getsize(q[1]))
+    print(f"{len(todo)} to convert, {len(want) - len(todo)} are right", flush=True)
+    for i, _ in todo: print(f"  {i}: {why(done.get(i), sign[i])}", flush=True)
     failed = 0
 
     def one(job):
         id, path = job
         try:
-            was = mark(id, path)
-            return id, {**convert(id, path, most(id), a.base, jobs.get(id), seen.get(id)), "stamp": was}, None
+            return id, {**convert(id, path, *usual(seen.get(id), a), jobs.get(id), seen.get(id)), "cut": bool(jobs.get(id)), "sign": sign[id]}, None
         except Exception as e:
             return id, None, e
 
     with ThreadPoolExecutor(a.jobs) as pool:
-        for id, info, error in pool.map(one, todo):
+        for q in as_completed([pool.submit(one, job) for job in todo]):
+            id, info, error = q.result()
             if error:
                 failed += 1
                 print("FAILED", id, error, flush=True)

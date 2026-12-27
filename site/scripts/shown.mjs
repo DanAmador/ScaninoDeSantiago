@@ -3,28 +3,16 @@
 //   node scripts/shown.mjs <scan.spz> <job.json> <copy.spz> [the whole scan, if the first is a cleaned copy]
 // job: { place: its entry in journey.json, water: water.json }. Decides with the files of the site itself (src/world/shown.ts).
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import { fileURLToPath, pathToFileURL } from 'node:url'
 import { without } from '../src/studio/clean/cut.js'
 import { survey } from './ground.mjs'
+import { DRONE, load } from './rule.mjs'
 
-const site = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const [scan, job, copy, whole = scan] = process.argv.slice(2)
 if (!copy || (fs.existsSync(copy) && fs.realpathSync(copy) === fs.realpathSync(scan))) throw new Error('usage: shown.mjs <scan.spz> <job.json> <copy.spz>')
 const { place: p, water } = JSON.parse(fs.readFileSync(job, 'utf8'))
-const { build } = createRequire(createRequire(site + '/package.json').resolve('vite'))('esbuild')
-const js = await build({
-  stdin: { contents: `export { trimmed, sunk, drawable } from './world/shown'; export { largest } from './world/setup'; export { turnPatch, turned } from './world/shift'; export { fieldOf } from './world/water/field'; export { sound, moved } from './world/water/settings'; export { rebase } from './world/water/rebase'; export { REACH } from './world/seats'`, resolveDir: site + '/src', loader: 'ts' },
-  bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'error',
-  // config.ts asks the browser for its size; nothing here depends on the answer.
-  banner: { js: 'globalThis.matchMedia ??= () => ({ matches: false }); globalThis.document ??= { baseURI: "http://x/", createElementNS: () => ({}) }; globalThis.sessionStorage ??= { getItem: () => null };' },
-  define: { __STUDIO__: 'false', 'import.meta.env.BASE_URL': '"./"', 'import.meta.env.VITE_SPLAT_BASE': 'undefined' },
-})
-const tmp = path.join(path.dirname(copy), `shown-${process.pid}.mjs`)
-fs.writeFileSync(tmp, js.outputFiles[0].text)
-const S = await import(pathToFileURL(path.resolve(tmp)).href).finally(() => fs.unlinkSync(tmp))
+const S = await load(DRONE, path.dirname(copy))
 
 // The ground as the site has it is measured in the whole scan, before anything was taken away.
 const patch = survey(p, zlib.gunzipSync(fs.readFileSync(whole)))

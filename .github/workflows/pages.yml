@@ -4,7 +4,7 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: ['site/**', 'public/splats/**', 'pipeline/compress.py', '.github/workflows/pages.yml']
+    paths: ['site/**', 'public/splats/**', 'pipeline/compress.py', 'pipeline/phone_eyes.*', 'pipeline/cuts.json', 'pipeline/parts.py', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -30,12 +30,27 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: site/package-lock.json
-      - uses: actions/cache@v4
+      # The light files of the last time, with the manifest that says what each was made from. No key can tell which of them are still
+      # right: pipeline/compress.py looks at each and makes only what has changed. So the newest there is, whatever its name.
+      - id: before
+        uses: actions/cache/restore@v4
         with:
-          path: site/.cache/scans/_work/web/splats
-          key: scans-${{ hashFiles('public/splats/**', 'pipeline/compress.py', 'site/package-lock.json') }}
+          path: site/.cache/scans/_work/web
+          key: packed-newest
+          restore-keys: packed-
       - run: npm ci
+      # Shorter than the whole job, so that what is finished can still be kept.
       - run: npm run build:pages
+        timeout-minutes: 75
+      # Also after a failure: the next time goes on from there.
+      - id: now
+        if: always()
+        run: node scripts/pages.mjs --key >> "$GITHUB_OUTPUT"
+      - if: always() && steps.now.outputs.key != '' && format('packed-{0}', steps.now.outputs.key) != steps.before.outputs.cache-matched-key
+        uses: actions/cache/save@v4
+        with:
+          path: site/.cache/scans/_work/web
+          key: packed-${{ steps.now.outputs.key }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

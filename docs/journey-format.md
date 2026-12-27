@@ -90,11 +90,19 @@ After a change in `stands.json`: `python pipeline/build_journey.py --stands` put
 places.
 
 Light files of phone scans (`compress.py`, `site/scripts/shown-phone.mjs`): the subject, up to 1.19 times `edge`, is **not thinned** (only
-above 900,000 points, which four scans have); what is shown around it (`r`, `close`) is thinned to 200,000 points, after
-everything went that neither the site from any side nor the phone itself saw. Not in the file: Luma's ball of sky (the last 50,000 points),
-the far background, blurs. So a scan needs a new light file after a change of `edge`, `focus`, `r`, `close`, `core`, `top`, `over`, `blur`, of its
+above 900,000 points, which four scans have); what is shown around it (`r`, `close`) is thinned, after
+everything went that neither the walk on its way (`scene.path`, on wide and upright screens, see `site/scripts/ways.mjs`), nor the site from
+any side, nor the phone itself saw. What the walk sees well keeps up to 240,000 points, the rest fills up to 200,000 in all and gets
+100,000 at least. Not in the file: Luma's ball of sky (the last 50,000 points), the far background, blurs. So a scan needs a new light file
+after a change of its path, of `edge`, `focus`, `r`, `close`, `core`, `top`, `over`, `blur`, of its
 size, or of "Show only up to" in the studio; until then a wider circle shows nothing new. `compress.py` finds out by itself, about a minute
 a scan. Turning limits, `even`, `soft`, `aside`, `sky` and `wood` need none.
+
+What each light file was made from stands in `manifest.json` beside it (`sign`). GitHub keeps both and makes only what changed. It has no
+recordings and no `scenes.json`; what it needs of them is in `pipeline/phone_eyes.json` (written by `phone_eyes.py`, run it after a phone
+scan is new or trained again) and `pipeline/cuts.json` (`compress.py --cuts pipeline/cuts.json`). `compress.py --check <manifest.json> ...`
+in the folder that is pushed tells whether GitHub will make the same files as there are here. Of the code only what decides counts
+(`site/scripts/rule.mjs`, and the version of three.js), not the rest of the page. If an original is missing, GitHub stops and publishes nothing.
 
 The ground of the surroundings is measured by `node scripts/bubble.mjs [ids]` in `site` (also part of `npm run captures`):
 `data/patches/<id>.bin` and `around` in `splat-info.json`. Again after a change of size, subject or `edge`, and before `compress.py`. The land then takes that
