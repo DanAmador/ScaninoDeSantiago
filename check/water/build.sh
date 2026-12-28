@@ -1,0 +1,1 @@
+cd /c/Users/me/Videos/Camino/_work/water/site && OPEN=1 npx vite build --config vite.slice.config.ts --outDir C:/Users/me/Videos/Camino/_work/water/out/${1:-open} --logLevel warn 2>&1 | grep -v "^$" | tail -8

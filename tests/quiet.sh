@@ -1,0 +1,3 @@
+#!/bin/bash
+# At most four threads and behind the training:  bash tests/quiet.sh node tests/move.mjs ...
+MSYS_NO_PATHCONV=1 cmd /c start /b /wait /belownormal /affinity F "$@" < /dev/null

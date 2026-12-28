@@ -1,0 +1,3 @@
+[{"id":"drone-0098","name":"m1","eye":[60,40,-150],"at":[-20,0,-20],"wait":6000,"ask":"[...camino.terrain.patches.values()].map(p=>[p.base,p.form]).concat([camino.rig.base(camino.world.byId.get('drone-0098'))])"},
+{"id":"drone-0098","name":"m2","eye":[-160,30,60],"at":[0,0,-40],"wait":4000},
+{"id":"drone-0098","name":"m3","eye":[-260,140,260],"at":[-60,0,-60],"wait":4000}]

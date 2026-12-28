@@ -1,0 +1,1 @@
+{ "extends": "../../site/tsconfig.json", "compilerOptions": { "rootDirs": ["../../site/src/studio", "."], "types": [] }, "include": ["../../site/src", "../../site/node_modules/vite/client.d.ts", "."] }

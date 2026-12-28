@@ -1,0 +1,78 @@
+// What the screens say when something is wrong. With the stand-ins, software drawing:
+//   CARD=1 bash ../polish/gpu.sh node tests/trouble.mjs <http://localhost:port/camino/> <folder for pictures>     (the settings need the real scan)
+import { createRequire } from 'node:module'
+const { chromium } = createRequire('C:/Users/me/AppData/Local/Temp/claude/s/840407068222/scratchpad/shoot/x.mjs')('playwright-core')
+const [url, out] = process.argv.slice(2)
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: process.env.CARD ? ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+const page = await browser.newPage({ viewport: { width: 1024, height: 700 }, reducedMotion: 'reduce' })
+await page.addInitScript(() => {
+  const real = requestAnimationFrame.bind(window)
+  window.requestAnimationFrame = (f) => setTimeout(() => real(f), document.body?.dataset.screen === 'place' && !window.quick ? 1500 : 0)
+})
+let bad = 0
+const ok = (what, good, x = '') => { if (!good) bad++; console.log(good ? 'ok  ' : 'FAIL', what, x) }
+const see = (text) => page.isVisible('text=' + text)
+page.on('pageerror', (e) => { bad++; console.log('PAGE ERROR', e.stack) })
+const again = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+
+await page.goto(url + '?id=drone-0062')
+await page.waitForSelector('.panel', { timeout: 60000 }); await page.click('#tab-look')
+if (process.env.CARD) { await page.evaluate(() => { window.quick = true }); await page.waitForFunction(() => studio.site.stage?.splats.live.get('drone-0062')?.ready, null, { timeout: 60000 }) }
+ok('its own group is the list', await page.evaluate(() => { const s = (window.stand ?? window.studio).now(); return s.rows.find((r) => r.id === s.id).group === s.tab }))
+await page.evaluate(() => (window.stand ?? window.studio).set({ failed: { 'drone-0062': true } }))
+await page.waitForTimeout(300)
+ok('a splat that does not come', await see('This splat could not be loaded.'))
+await page.screenshot({ path: out + '/trouble-1.png' })
+await page.click('text=Try again')
+await page.waitForTimeout(200)
+ok('try again', !(await see('This splat could not be loaded.')))
+await page.evaluate(() => (window.stand ?? window.studio).useWork.setState({ line: 'Measuring its ground' }))
+await page.waitForTimeout(200)
+ok('says what it does', await see('Measuring its ground…'))
+await page.evaluate(() => { (window.stand ?? window.studio).useWork.setState({ line: '' }); window.refuse = true })
+if (process.env.CARD) await page.route((u) => u.pathname === '/scenes', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()))
+const group = async (n) => { const b = page.locator('.fold h3 button', { hasText: n }); if ((await b.getAttribute('aria-expanded')) !== 'true') { await b.click(); await page.waitForTimeout(150) } }
+await group('Mood'); await page.locator('.slide', { hasText: 'Warmth' }).locator('input').fill('0.5')
+await page.click('.savebar .go')
+await page.waitForTimeout(700)
+ok('a refused save keeps the change', (await see('Not saved. Is the laptop still on?')) && (await page.isVisible('.savebar .go')))
+await page.click('.strip button:has-text("On the site now")')
+await page.waitForTimeout(300)
+ok('on the site now cannot be changed', await see('This is what visitors see now.'))
+
+// The laptop goes away and comes back.
+await page.click('text=Show the recommended version')
+await page.waitForTimeout(300)
+let gone = true
+await page.route((u) => ['splats', 'phones', 'state', 'comment'].includes(u.pathname.slice(1)), (r) => (gone ? r.abort() : r.continue()))
+const said = () => page.evaluate(() => document.querySelector('.verdict [aria-pressed=true]')?.className ?? ''), before = await said()
+await page.waitForTimeout(800)
+await page.click('.verdict button[aria-pressed=false] >> nth=0')
+await page.waitForTimeout(700)
+const mine = await said()
+ok('a verdict that could not be sent stays', !!mine && mine !== before)
+await again()
+await page.waitForTimeout(500)
+ok('the laptop is gone', await see('The server does not answer.'))
+await page.screenshot({ path: out + '/trouble-2.png' })
+gone = false
+await again()
+await page.waitForTimeout(900)
+ok('and back', !(await see('The server does not answer.')) && (await said()) === mine)
+
+await page.click('.panel .back')
+await page.waitForTimeout(500)
+await page.click('.top-bar button:has-text("All splats")')
+await page.waitForTimeout(500)
+for (const g of ['Needs changes', 'Waiting for you', 'Accepted']) { await page.click(`.groups button:has-text("${g}")`); await page.waitForTimeout(300); if (await page.locator('.cards button', { hasText: 'Lanhelas' }).count()) break }
+ok('the board shows what is not saved', await page.isVisible('.cards .talk:has-text("Changed, not saved")'))
+await page.click('.board .choice button:has-text("Phone")')
+await page.waitForTimeout(800)
+await page.click('.cards button >> nth=0')
+await page.waitForSelector('.panel')
+await page.screenshot({ path: out + '/trouble-3.png' })
+await group('Mood'); ok('a phone scan can be changed', await page.isVisible('.slide:has-text("Brightness")'))
+ok('and can be judged like any other', await page.isVisible('.review .verdict'))
+await browser.close()
+console.log(bad ? bad + ' WRONG' : 'all fine')
+process.exit(bad ? 1 : 0)

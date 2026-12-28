@@ -1,0 +1,40 @@
+// Finding Dan, in the studio (a part of handles.mjs): the spot, the switch, trying the surprise. For a place in the game, drone-0090.
+const settled = (ms) => new Promise((done) => setTimeout(done, ms))
+export async function find({ page, js, ok, pic, wait, still, own, cam, group, line, id }) {
+  const plays = () => js((id) => { const { found } = { found: studio.site.stage.finder }, p = studio.site.stage.splats.live.get(id).place; return { find: p.scene?.find, dan: p.scene?.dan?.at, at: found.hidings(p)[0]?.feet } }, id)
+  await group('About this place'); await line('Where Dan stood')
+  const was = await plays()
+  ok('the spot comes from the photos', was.at && !was.dan, was)
+  await pic('spot')
+  await line('Find me')
+  const read = () => page.locator('.line .head', { has: page.locator('span:text-is("Find me")') }).locator('em').textContent()
+  ok('in the game by itself', (await read()) === 'in the game', await read())
+  const before = await cam()
+  await page.locator('.line.on button', { hasText: 'Try it' }).click()
+  const at = await js(() => { const f = studio.site.stage.finder; return { on: f.on, t: f.prize?.t, said: document.querySelector('.line.on .said')?.textContent } })
+  ok('the surprise plays', at.on === id && at.t >= 0, at)
+  await wait(1100); await pic('try')
+  ok('the camera did not move', (await cam()).every((v, i) => Math.abs(v - before[i]) < 1e-3))
+  ok('nothing is kept as found', (await js(() => localStorage.getItem('camino-found'))) === null)
+  await settled(2600); ok('it ends', await js(() => !studio.site.stage.finder.on))
+  await page.locator('.line.on').getByText('Leave it out').click(); await wait(250)
+  ok('left out', (await read()) === 'not in the game' && (await own()).scene.find === false, (await own()).scene)
+  await page.locator('.line.on button', { hasText: 'Try it' }).click(); await wait(100)
+  ok('says so', /into the game first/.test(await page.locator('.line.on .said').textContent()))
+  await pic('out')
+  await page.locator('.line.on button', { hasText: 'Back to default' }).click(); await wait(200)
+  ok('back to default', (await read()) === 'in the game' && (await own()).scene?.find === undefined, await own())
+  await line('Where Dan stood'); await page.locator('.line.on button', { hasText: 'Put me' }).click(); await wait(300)
+  const now = await plays(), d = (await own()).scene.dan
+  ok('the chosen spot is the one to press', d && now.at.every((v, i) => Math.abs(v - d.at[i]) < 0.01), { now, d })
+  await still()
+}
+/** A place that is not in the game: put in, it begins where the figure stands. */
+export async function findNew({ page, ok, wait, own, group, line, pic }) {
+  await group('About this place'); await line('Find me')
+  const read = () => page.locator('.line .head', { has: page.locator('span:text-is("Find me")') }).locator('em').textContent()
+  ok('not in the game by itself', (await read()) === 'not in the game')
+  await page.locator('.line.on').getByText('In the game', { exact: true }).click(); await wait(250)
+  ok('put in, with a spot', (await read()) === 'in the game' && (await own()).scene.dan?.at.length === 3, (await own()).scene)
+  await page.locator('.line.on button', { hasText: 'Try it' }).click(); await wait(1000); await pic('new')
+}

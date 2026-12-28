@@ -1,0 +1,1 @@
+[{"id": "drone-0098", "name": "q1", "eye": [-160, 30, 60], "at": [0, 0, -40], "wait": 7000, "ask": "[camino.waters.time,camino.waters.on]"}, {"id": "drone-0098", "name": "q2", "eye": [-160, 30, 60], "at": [0, 0, -40], "wait": 3000, "ask": "[camino.waters.time,camino.waters.on]"}]
