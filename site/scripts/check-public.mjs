@@ -26,7 +26,7 @@ const POSE = ['azimuth', 'pitch', 'distance', 'focus', 'turn']
 const under = (at, names) => [at, ...names.map((n) => `${at}.${n}`)]
 const KNOWN = new Set([
   'format', 'version', 'title',
-  ...under('buildings', ['id', 'name', 'the', 'named', 'town', 'position', 'door', 'eaves', 'look', 'stops', 'outside', 'layout', 'when']), ...under('buildings.footprint', ['source', 'outline', 'courts']), ...under('buildings.door', ['at', 'faces']),
+  ...under('buildings', ['id', 'name', 'the', 'named', 'town', 'position', 'door', 'eaves', 'look', 'stops', 'outside', 'layout', 'when']), ...under('buildings.footprint', ['source', 'outline', 'courts', 'roof']), ...under('buildings.footprint.roof', ['rings', 'tops', 'planes']), ...under('buildings.door', ['at', 'faces']),
   ...under('stages', ['id', 'name', 'start', 'end', 'distance', 'coordinates', 'times']),
   ...under('paths', ['id', 'name', 'type', 'stages', 'stops']), ...under('paths.visits', ['hub', 'after', 'before', 'stops', 'id', 'name']),
   ...under('hubs', ['id', 'name', 'position']),
@@ -36,7 +36,7 @@ const KNOWN = new Set([
   ...under('places.fitted', ['by', 'within', 'lineup']),
   ...under('places.view', [...POSE, 'fixed']), ...under('places.view.portrait', [...POSE, 'fixed']),
   ...under('places.stand', ['across', 'tall', 'edge', 'focus', 'azimuth', 'pitch', 'distance', 'side', 'top', 'end', 'floor', 'front', 'foot', 'dan', 'alone', 'whole']), ...under('places.stand.wide', ['r', 'close', 'soft', 'top', 'over', 'core', 'even', 'aside', 'blur', 'sky', 'wood']),
-  ...under('places.room', ['outline', 'turn', 'floor', 'top', 'cut', 'blur', 'wall', 'clear', 'away', 'colours', 'over', 'low']),
+  ...under('places.room', ['outline', 'turn', 'floor', 'top', 'cut', 'blur', 'wall', 'clear', 'away', 'colours', 'above', 'over', 'low', 'heart']),
   ...under('places.scene', ['setting', 'move', 'find', 'fog']), ...under('places.scene.sphere', ['c', 'r']), ...under('places.scene.me', ['at', 'from', 'sure']),
   ...under('places.scene.shift', ['east', 'south', 'up', 'turn', 'size']), ...under('places.scene.come', ['from', 'whole', 'gone', 'style', 'seconds', 'stop']),
   ...under('places.scene.walk', POSE), ...under('places.scene.walk.portrait', POSE), ...under('places.scene.dan', ['at', 'yaw']), ...under('places.scene.about', ['name', 'text']),

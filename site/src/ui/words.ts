@@ -1,5 +1,6 @@
 import { timeZoneAt } from '../config'
 import { type BuildingNode, type PlaceNode, type VisitNode, type World, apart, besides, chaptersOf } from '../journey'
+import { overOf } from '../world/inside'
 
 export const day = (t: number | string, tz: string, long = true) =>
   new Intl.DateTimeFormat('en-GB', { weekday: long ? 'long' : 'short', day: 'numeric', month: long ? 'long' : 'short', timeZone: tz }).format(new Date(t))
@@ -67,16 +68,18 @@ export function insideOf(p: PlaceNode) {
   const many = b.rooms.length
   const line = b.name ? `Inside ${b.the ? 'the ' : ''}${b.name}` : houseOf(b)
   const room = many > 1 ? `Room ${p.nth! + 1} of ${many}` : undefined
+  // A house of its own is drawn around it, see house.ts: whose it was and what it looked like is not known.
+  const alone = !room && !!overOf(p)
   return {
     line,
     room,
     /** For who hears the page: "inside the Museo do Pobo Galego, room 2 of 5". */
     said: [line, room].filter(Boolean).join(', ').replace(/^I/, 'i').replace(', Room', ', room'),
     /** The same in short, for phones, where the note has no space. */
-    brief: room && b.layout !== 'known' ? 'Rooms in the order they were scanned, not where they really are.' : undefined,
+    brief: room && b.layout !== 'known' ? 'Rooms in the order they were scanned, not where they really are.' : alone ? 'The house around it is made up.' : undefined,
     note: room && b.layout !== 'known'
       ? 'Scanned by phone. The rooms stand in the order they were scanned, not where they really are. Size and direction are estimated.'
-      : `Scanned by phone. Size and direction are estimated.${p.positionCertain === false ? ' Its place on the map is a guess.' : ''}`,
+      : `Scanned by phone. Size and direction are estimated${alone ? ', and the house around it is made up' : ''}.${p.positionCertain === false ? ' Its place on the map is a guess.' : ''}`,
   }
 }
 /** The name of a scan with that of its building, for the title of the page and of what is shared. */

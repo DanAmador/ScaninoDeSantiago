@@ -19,6 +19,8 @@ interface State {
   /** There, and the path of the day is over: no clock and no pace. */
   rests?: boolean
   active?: string
+  /** The building that one looks into from above, before the first of its rooms. */
+  above?: string
   /** That scan has left the picture, or has not come into it yet: its name waits. */
   unseen?: boolean
   loading: Record<string, number>

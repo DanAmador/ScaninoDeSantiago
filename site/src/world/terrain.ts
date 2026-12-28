@@ -221,6 +221,7 @@ void main() {
     vec2 a = abs(vWorld.xz - uCut[k].xy);
     if (k > uSelf && uCut[k].w > 0.5 && max(a.x, a.y) < uCut[k].z) discard;
   }
+  if (underHall(vWorld.xz)) discard;
   // How far the ground of any scan reaches here.
   float lent = vW;
   vec4 under0 = vec4(0.0), under1 = vec4(0.0);
@@ -435,21 +436,6 @@ void main() {
       own *= clamp(1.0, 0.72 * weigh, 1.25 * weigh) * (1.0 + 0.22 * tuft);
       col = mix(col, own, edge * amt * 0.72);
       col *= 1.0 - 0.07 * amt * (1.0 - smoothstep(0.5, 1.0, q));
-    }
-  }
-
-  // Between the rooms of a building lies one calm floor, see hall.ts.
-  if (uHall.w > 0.0) {
-    vec2 q = (vWorld.xz - uHall.xy) / (2.0 * uHall.z) + 0.5;
-    if (q.x > 0.0 && q.y > 0.0 && q.x < 1.0 && q.y < 1.0) {
-      float in_ = textureLod(uHallMap, q, 0.0).r;
-      // Large slabs, hardly seen, so that it is a floor and not a sheet of paper; and a darker line where the building ends.
-      vec2 slab = (vWorld.xz - uHall.xy) / 1.6;
-      vec2 off_ = abs(fract(slab) - 0.5), wide_ = max(fwidth(slab), vec2(1e-4));
-      float joint = max(smoothstep(0.485 - wide_.x, 0.495, off_.x) / (1.0 + 20.0 * wide_.x), smoothstep(0.485 - wide_.y, 0.495, off_.y) / (1.0 + 20.0 * wide_.y));
-      vec3 stone = vec3(0.47, 0.435, 0.385) * (0.97 + 0.06 * hash12(floor(slab) + 7.0)) * (1.0 - 0.14 * joint);
-      stone *= mix(0.62, 1.0, smoothstep(0.45, 0.95, in_));
-      col = mix(col, stone * (skyFill() + 0.75 * max(uSun.y, 0.0) * smoothstep(-0.02, 0.05, uSun.y) * sunLight()), smoothstep(0.15, 0.45, in_) * uHall.w);
     }
   }
 

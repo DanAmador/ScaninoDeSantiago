@@ -1,6 +1,9 @@
 import type { PlaceNode, Route, Vec3 } from '../journey'
 import { USUAL, between, open, seenBy } from './film'
 import type { Seat } from './seats'
+import { CROSS, type Near, laidOf, blockView } from './block'
+import { overOf, overView } from './inside'
+import { roomOf } from './room'
 import { roundOf, wayOf } from './setup'
 import { type Track, from, laid, stepBack, track } from './track'
 
@@ -64,6 +67,12 @@ export interface Stop {
   /** From its first step to its last on the walk. */
   u0: number
   u1: number
+  /** The same with the look from above into its room before and after it (over). Without one they are u0 and u1. */
+  d0: number
+  d1: number
+  /** Where the camera looks into its room from above, over a low wall: before it goes down into it, and once it is up again. Their lift is the height in the scan.
+   *  In a building with several rooms only the first has the one and the last the other, and then it is the whole house that one looks into. */
+  over?: [Pose | undefined, Pose | undefined]
   /** Scrolling from one to the other, and the most of it in a second. */
   long: number
   most: number
@@ -76,7 +85,7 @@ export interface Stop {
   best: number
   /** What the way looks at first, and at last, lies outside of the subject: the scan opens already while the camera comes down to it, and still as it leaves. */
   early: [boolean, boolean]
-  /** The largest distance on the way along it: from here on it is looked at. */
+  /** The largest distance on the way along it, or that of the look from above: from here on it is looked at. */
   full: number
   in: Edge
   out: Edge
@@ -110,6 +119,8 @@ export interface Moment {
   close: number
   /** The lift of the pose is a true height, to which this share of the height of the land has to be added (rig.ts knows it). */
   land: number
+  /** From room to room of a building: the two it goes between, and how far each of them is the one that is left or come to. */
+  rooms?: Near[]
   /** After the last scan: how far the camera has risen to the whole route, 0 to 1 (rig.ts). */
   up?: number
 }
@@ -147,6 +158,11 @@ const TURN = 250
 export const EASE = 900
 /** Share of the way along a scan that it goes on beyond its ends. */
 const BEYOND = 0.1
+/** Scrolling over which one looks into a room from above. The picture turns a little meanwhile, this much in all: scrolling always moves it. */
+export const REST = 1400
+const SWAY = 0.07
+/** The least scrolling from there down into the room, and from the room up. */
+const DIVE = 1800
 
 /** The best side of a scan on a way that was chosen. That is its middle, unless one would look at the back of the thing there: a way all
  *  round a statue passes its face near one end. Where it looks at several things it is a moment at which it looks at one of them, whichever
@@ -302,6 +318,8 @@ interface Leg {
   u1: number
   /** Two scans so close together, or one over the other, that the camera goes from one to the other without climbing out. */
   short: boolean
+  /** From room to room of one building: over its walls. */
+  indoors?: boolean
   /** Matching metres of path (on a short one the share of the way) and of scrolling, and how much of the one goes with the other. */
   ss: number[]
   us: number[]
@@ -321,6 +339,9 @@ const HOP = 0.002
 const LEFT = 0.3
 /** Scrolling that even the shortest way from scan to scan takes, besides what passes in the picture. */
 const LEAP = 1500
+/** Five rooms of one house follow each other, with an arch in between each time. So these are passed a little faster than those from place to place, and the ways
+ *  along the rooms are shorter by this share, unless somebody chose how long: all of the house shall not take more than 45000. */
+const [BRISK, INDOORS] = [1.7, 0.67]
 /** How far a way from scan to scan arches, so that its top is `up` higher (in logarithms) than its higher end. `apart`: how much the two ends
  *  differ. Counted from the middle between them it would hardly climb where one end is low, and creep over the ground to it. */
 const arch = (up: number, apart: number) => ((apart + 2 * up + Math.sqrt((apart + 2 * up) ** 2 - apart ** 2)) / 4) * smooth(0, 0.35, up)
@@ -374,11 +395,12 @@ const search = (a: number[], v: number) => {
 }
 
 /** A spot of the walk that means the same on every shape of screen: at a scan or on the way to it (none: after the last), and the
- *  share of that stay or way that has passed. Scroll distances differ from screen to screen, see recover.ts. */
+ *  share of that stay or way that has passed. part: on the way from the look from above down into a room, or up again. Scroll distances differ from screen to screen, see recover.ts. */
 export interface Mark {
   id?: string
   stay: boolean
   e: number
+  part?: 'down' | 'up'
 }
 
 /** How far the walk lets the surroundings of a scan come, by what was scrolled, and by how far off the camera is (1: as at the scan). */
@@ -393,6 +415,8 @@ export function opened(v: Stop | undefined, u: number, far: number) {
 export class Way {
   readonly stops: Stop[]
   private legs: Leg[] = []
+  /** Down into a room and up again, for the scans that are looked into from above. */
+  private dives = new Map<Stop, [Leg | undefined, Leg | undefined]>()
   readonly end: number
   private line: Line
   /** Where the heights of a scan are counted from. Known once the land is there. */
@@ -418,14 +442,15 @@ export class Way {
       const apart = a && b ? Math.hypot(a.out.pose.x - b.in.pose.x, a.out.pose.z - b.in.pose.z) : 0
       // Behind the end of the path there is no path to go along.
       leg.short = !!a && !!b && (leg.s1 > route.length || gap < 3 * (a.out.pose.dist + b.in.pose.dist) || apart > 1.6 * gap)
+      leg.indoors = leg.short && !!laidOf(a.p) && laidOf(a.p) === laidOf(b.p)
       if (a && b && leg.short) {
         // Each piece takes as long as what passes in the picture there. By its quickest moment alone all of it would drag on.
-        const n = 80
+        const n = 80, quick = leg.indoors ? BRISK : 1
         leg.ss = Array.from({ length: n + 1 }, (_, i) => i / n)
         const row = leg.ss.map((e) => this.across(leg, e).pose)
         const cost = even(row.map((_, i) => {
           const [a, b] = [Math.max(0, i - 1), Math.min(n, i + 1)]
-          return LEAP + (stir(row[a], row[b]) * n) / (b - a) / HOP
+          return LEAP / quick + (stir(row[a], row[b]) * n) / (b - a) / HOP / quick
         }))
         this.pace(leg, cost.map((c) => 1 / c))
       } else if (gap > 0) {
@@ -455,13 +480,45 @@ export class Way {
       this.legs.push(leg)
       u = leg.u1
       if (b) {
-        b.u0 = u
-        u = b.u1 = u + b.long
+        b.d0 = u
+        const down = b.over?.[0] && this.dive(b, 0)
+        b.u0 = down ? down.u1 : u
+        b.u1 = b.u0 + b.long
+        const up = b.over?.[1] && this.dive(b, 1)
+        u = b.d1 = up ? up.u1 + REST : b.u1
+        if (down || up) this.dives.set(b, [down, up])
       }
     }
     this.end = u
   }
 
+  /** From the look from above down into the room (0), or out of it and up (1). As fast as from scan to scan, only never hurried. */
+  private dive(v: Stop, side: 0 | 1): Leg {
+    const n = 40, quick = laidOf(v.p) ? 1.25 : 1, u0 = side ? v.u1 : v.d0 + REST
+    const leg: Leg = { a: v, b: v, s0: v.s, s1: v.s, u0, u1: u0, short: true, ss: Array.from({ length: n + 1 }, (_, i) => i / n), us: [], vs: [], r0: 0, r1: 0 }
+    const row = leg.ss.map((e) => this.through(v, side, e, 0, 0))
+    const cost = even(row.map((_, i) => {
+      const [a, b] = [Math.max(0, i - 1), Math.min(n, i + 1)]
+      return LEAP / 2 + (stir(row[a], row[b]) * n) / (b - a) / HOP / quick
+    }))
+    this.pace(leg, cost.map((c) => 1 / c))
+    const long = leg.u1 - leg.u0
+    if (long < DIVE) this.pace(leg, cost.map((c) => long / DIVE / c))
+    return leg
+  }
+  /** e: share of that way. on, off: scrolling since it began and until it is over. */
+  private through(v: Stop, side: 0 | 1, e: number, on: number, off: number): Pose {
+    const [a, b] = side ? [this.at(v, 1 + this.past(v, on)), this.above(v, 1, -off)] : [this.above(v, 0, REST + on), this.at(v, -this.past(v, off))]
+    const [p, q] = side ? [v.out.pose, v.over![1]!] : [v.over![0]!, v.in.pose]
+    return { ...mix(a, b, e), az: lerp(p.az + turn(p.az, a.az), p.az + turn(p.az, q.az) + turn(q.az, b.az), e) }
+  }
+  /** The look into its room from above. x: scrolling since it began; before that and after it the picture comes to rest. */
+  private above(v: Stop, side: 0 | 1, x: number): Pose {
+    const far = (d: number) => 400 * (1 - Math.exp(-d / 400))
+    const t = x < 0 ? -far(-x) : x > REST ? REST + far(x - REST) : x
+    const p = v.over![side]!
+    return { ...p, az: p.az + SWAY * (t / REST - 0.5), lift: p.lift + this.rise(v.p) }
+  }
   /** How fast each step of a leg passes says how long it is. */
   private pace(leg: Leg, vs: number[]) {
     let x = 0
@@ -548,21 +605,30 @@ export class Way {
     }
     const { track, chosen, seconds, metres } = this.along(p, shape, dist, az, drift, aspect < 0.8)
     const v = { p, track }
-    const edge = (t: number): Edge => {
-      const pose = this.pose(v, t)
+    const edge = (pose: Pose): Edge => {
       // Where the walk is there, or the picture would not come to it: not where the path passed it.
       const { x, z } = this.over(Math.min(p.s, route.length), pose.dist)
       return { pose, on: [x, z], off: Math.hypot(pose.x - x, pose.z - z) }
     }
+    // From where a room is looked into from above, as the way along it begins there and ends.
+    const block = laidOf(p)
+    const over = (block || overOf(p)) && ([0, 1].map((t) => {
+      if (block && p !== block.rooms[t ? block.rooms.length - 1 : 0]) return
+      const { az } = this.pose(v, t)
+      const { look: [x, y, z], ...q } = block ? blockView(block, p, az, aspect, lens(aspect < 0.8, 1)) : overView(p, az, aspect, lens(aspect < 0.8, 1))
+      // Counted on from there, not once more round.
+      return { ...q, az: az + turn(az, q.az), x: p.x + x, z: p.z + z, lift: y }
+    }) as Stop['over'])
     const best = chosen ? bestOf(track, shape.az, shape.focus) : 0.5
     const long = metres ?? (seconds ? seconds * PACE : STAY.base + STAY.long * track.long)
     // As the walk treats several things, or one that lies off the middle: seen from further away on the way in and out.
     const outside = (t: number) => { const { look } = track.at(t); return chosen && (!!track.rests || !look.some((v, k) => k !== 1 && Math.abs(v - track.at(1 - t).look[k]) > 0.02)) && Math.hypot(look[0] - shape.focus[0], look[2] - shape.focus[2]) > shape.edge }
     const early: [boolean, boolean] = [outside(0), outside(1)]
-    const all = clamp(long, STAY.least / 2, metres || seconds ? 4 * STAY.most : track.rests || early[0] ? WEAVE : STAY.most)
+    const full = clamp(long, STAY.least / 2, metres || seconds ? 4 * STAY.most : track.rests || early[0] ? WEAVE : STAY.most)
+    const all = block && !metres && !seconds ? Math.max(Math.min(full, STAY.least), INDOORS * full) : full
     return {
-      p, shape, seat, early, s: p.s, u0: 0, u1: 0, long: all, most: metres || seconds ? Infinity : all / STAND, track, chosen, best,
-      pose: chosen ? this.pose(v, track.rests ? best : 0.5) : { x, z, dist, az, pitch: shape.pitch, lift: shape.focus[1] }, full: track.far, in: edge(0), out: edge(1),
+      p, shape, seat, early, s: p.s, u0: 0, u1: 0, d0: 0, d1: 0, over, long: all, most: metres || seconds ? Infinity : all / STAND, track, chosen, best,
+      pose: chosen ? this.pose(v, track.rests ? best : 0.5) : { x, z, dist, az, pitch: shape.pitch, lift: shape.focus[1] }, full: over ? Math.max(track.far, over[0]?.dist ?? 0, over[1]?.dist ?? 0, block ? this.crest(p) + CROSS.off : 0) : track.far, in: edge(over?.[0] ?? this.pose(v, 0)), out: edge(over?.[1] ?? this.pose(v, 1)),
       spot, on, off: Math.hypot(spot.x - on[0], spot.z - on[1]),
     }
   }
@@ -641,6 +707,11 @@ export class Way {
     q.lift += this.rise(v.p)
     return q
   }
+  /** The camera where the walk comes to a scan (0) or leaves it (1), and `d` of scrolling away from that. */
+  private rim(v: Stop, side: 0 | 1, d: number): Pose {
+    if (v.over?.[side]) return this.above(v, side, side ? REST + d : -d)
+    return this.at(v, side ? 1 + this.past(v, d) : -this.past(v, d))
+  }
   /** Beyond its ends the way along a scan goes on as fast as it went, and dies away. */
   private past = (v: Stop, d: number) => BEYOND * (1 - Math.exp(-d / (v.long * BEYOND)))
   /** How large a scan is in the picture. */
@@ -652,11 +723,20 @@ export class Way {
   }
   look(u_: number): Moment {
     const u = clamp(u_, 0, this.end)
-    const i = this.stops.findIndex((v) => u <= v.u1)
+    const i = this.stops.findIndex((v) => u <= v.d1)
     const v = this.stops[i]
     const last = this.stops[this.stops.length - 1]
     // Behind the end of the path the camera rises straight from the last scan (rig.ts): the way along it dies away meanwhile.
-    if (this.back && u_ > last.u1) return { pose: this.at(last, 1 + this.past(last, u_ - last.u1)), s: last.s, t: 0, by: last, near: 1, close: 1, land: 0 }
+    if (this.back && u_ > last.d1) return { pose: this.rim(last, 1, u_ - last.d1), s: last.s, t: 0, by: last, near: 1, close: 1, land: 0 }
+    if (v && u >= v.d0 && (u < v.u0 || u > v.u1)) {
+      // Looking into its room from above, and down into it or up again: there it is looked at already, and the picture may move faster than along it.
+      const side = u < v.u0 ? 0 : 1
+      const l = this.dives.get(v)![side]!
+      const rests = u < l.u0 || u > l.u1
+      const e = rests ? 0 : this.far(l, u - l.u0)
+      const pose = rests ? this.above(v, side, side ? u - l.u1 : u - v.d0) : this.through(v, side, e, u - l.u0, l.u1 - u)
+      return { pose, s: v.s, t: side, by: v, near: rests ? 1 : 1 - 0.1 * Math.sin((Math.PI * (u - l.u0)) / (l.u1 - l.u0)) ** 2, close: 1, land: 0 }
+    }
     if (v && u >= v.u0) {
       const t = (u - v.u0) / (v.u1 - v.u0)
       return { pose: this.at(v, t), s: v.s, stop: v, t, by: v, near: 1, close: 1, land: 0 }
@@ -673,7 +753,7 @@ export class Way {
     let best: (typeof ends)[number] | undefined
     let [close, land] = [0, 1]
     for (const q of ends) {
-      const [v0, at] = [q.v, q.v === l.a ? this.at(q.v, 1 + this.past(q.v, on)) : this.at(q.v, -this.past(q.v, off))]
+      const [v0, at] = [q.v, q.v === l.a ? this.rim(q.v, 1, on) : this.rim(q.v, 0, off)]
       pose.x += q.aside * (at.x - q.end.on[0])
       pose.z += q.aside * (at.z - q.end.on[1])
       pose.dist = Math.exp(lerp(Math.log(pose.dist), Math.log(at.dist + SLOPE * q.d), q.near))
@@ -702,8 +782,9 @@ export class Way {
 
   /** From one scan straight to the next. e: share of the way. `on`, `off` as above. */
   private across(l: Leg, e: number, on = 0, off = 0): Moment {
+    if (l.indoors) return this.cross(l, e, on, off)
     const [v, w] = [l.a!, l.b!]
-    const [a, b] = [this.at(v, 1 + this.past(v, on)), this.at(w, -this.past(w, off))]
+    const [a, b] = [this.rim(v, 1, on), this.rim(w, 0, off)]
     const [p, q] = [v.out.pose, w.in.pose]
     // Where one lies over the other there is nothing to climb over.
     const far = Math.hypot(p.x - q.x, p.z - q.z)
@@ -730,6 +811,34 @@ export class Way {
     return { pose, s: this.met(l, e), t: 0, by: e < 0.5 ? v : w, near: Math.abs(2 * e - 1) * near(e < 0.5 ? p : q), close: lerp(this.close(v, pose.dist), this.close(w, pose.dist), e), land: 0 }
   }
 
+  /** Metres above its floor that the eye goes at when it comes out of a room of a building, or down into it: over its ceiling. */
+  private crest = (p: PlaceNode) => { const r = roomOf(p)!; return Math.max(CROSS.high, (r.top - r.floor) * (p.scene?.shift?.size ?? 1) + CROSS.over) }
+  /** From one room of a building to the next: up out of the one, over the walls, and down into the other. The eye rises first and only then goes aside, so
+   *  that it never comes through a wall. What is looked at stays on the floor of the house, and the ways round follow each other instead of adding up. */
+  private cross(l: Leg, e: number, on = 0, off = 0): Moment {
+    const [v, w] = [l.a!, l.b!]
+    const [a, b] = [this.rim(v, 1, on), this.rim(w, 0, off)]
+    const [p, q] = [v.out.pose, w.in.pose]
+    const [ends, k] = [[a, b].map((o) => ({ off: o.dist * Math.cos(o.pitch), up: o.dist * Math.sin(o.pitch) })), smooth(0.24, 0.76, e)]
+    const lift = lerp(a.lift, b.lift, k)
+    const floor = lerp(this.rise(v.p) + roomOf(v.p)!.floor, this.rise(w.p) + roomOf(w.p)!.floor, k)
+    // The further apart they are, the higher it goes, so that one of them stays in the picture.
+    const more = 0.32 * Math.max(0, Math.hypot(p.x - q.x, p.z - q.z) - 14)
+    const top = floor + Math.max(this.crest(v.p), this.crest(w.p)) + more
+    const high = smooth(0, 0.42, e) * (1 - smooth(0.58, 1, e))
+    // Out of a low room it may back off sooner, or it would look straight down.
+    const [soon, late] = [v, w].map(({ p: o }) => 0.1 + 0.1 * smooth(2.6, 5.5, roomOf(o)!.top - roomOf(o)!.floor))
+    const wide = smooth(soon, 0.44, e) * (1 - smooth(0.56, 1 - late, e))
+    const up = lerp(lerp(a.lift + ends[0].up, b.lift + ends[1].up, k), top, high) - lift
+    const aside = lerp(lerp(ends[0].off, ends[1].off, k), Math.max(CROSS.off + more, ends[0].off, ends[1].off), wide)
+    const az = p.az + turn(p.az, a.az)
+    const pose: Pose = {
+      x: lerp(a.x, b.x, k), z: lerp(a.z, b.z, k), lift, dist: Math.hypot(aside, up), pitch: Math.atan2(up, aside),
+      az: lerp(az, p.az + turn(p.az, q.az) + turn(q.az, b.az), smooth(0.18, 0.82, e)), ...glass(a, b, e),
+    }
+    return { pose, s: this.met(l, e), t: 0, by: e < 0.5 ? v : w, near: 1 - 0.2 * Math.sin(Math.PI * e) ** 2, close: 1, land: 0, rooms: [{ p: v.p, k: 1 - smooth(0.2, 0.5, e) }, { p: w.p, k: smooth(0.5, 0.8, e) }] }
+  }
+
   // ---- the drawn Dan, for whoever switches the figure on again (FIGURE in config.ts)
   /** Where he is on a leg. e: share of a short one. */
   private step(l: Leg, s: number, e = 0): [number, number] {
@@ -746,7 +855,7 @@ export class Way {
     return { x, z, yaw: Math.atan2(b[0] - a[0], b[1] - a[1]) }
   }
   walker(u: number, { stop: v, s, t, by, near }: Moment): Walker {
-    const i = this.stops.findIndex((q) => u <= q.u1)
+    const i = this.stops.findIndex((q) => u <= q.d1)
     if (!v) {
       const l = this.legs[i < 0 ? this.legs.length - 1 : i]
       return { ...this.stride(l, s, l.short ? this.far(l, u - l.u0) : 0), turned: 0, seated: 0, drone: 0, away: by?.shape.alone ? smooth(0.2, 0.6, near) : 0 }
@@ -778,16 +887,22 @@ export class Way {
   }
   /** Where u is, for another screen, and back. */
   mark(u: number): Mark {
-    const i = this.stops.findIndex((v) => u <= v.u1)
+    const i = this.stops.findIndex((v) => u <= v.d1)
     const v = this.stops[i]
+    if (v && u >= v.d0 && u < v.u0) return { id: v.p.id, stay: false, part: 'down', e: (u - v.d0) / (v.u0 - v.d0) }
+    if (v && u > v.u1) return { id: v.p.id, stay: false, part: 'up', e: (u - v.u1) / (v.d1 - v.u1) }
     if (v && u >= v.u0) return { id: v.p.id, stay: true, e: (u - v.u0) / (v.u1 - v.u0) }
     const l = this.legs[i < 0 ? this.legs.length - 1 : i]
     return { id: v?.p.id, stay: false, e: (u - l.u0) / (l.u1 - l.u0 || 1) }
   }
-  spot({ id, stay, e }: Mark) {
+  spot({ id, stay, e, part }: Mark) {
     const i = this.stops.findIndex((v) => v.p.id === id)
     // A scan that is no longer on the walk.
     if (id && i < 0) return 0
+    if (part) {
+      const v = this.stops[i]
+      return part === 'down' ? lerp(v.d0, v.u0, clamp(e, 0, 1)) : lerp(v.u1, v.d1, clamp(e, 0, 1))
+    }
     const q = stay ? this.stops[i] : this.legs[i < 0 ? this.legs.length - 1 : i]
     return lerp(q.u0, q.u1, clamp(e, 0, 1))
   }

@@ -82,10 +82,11 @@ uniform vec4 uClear[SLOTS];
 uniform mediump sampler2DArray uHoles;
 uniform float uHole[SLOTS];
 uniform vec3 uEye; // where the visitor is, also while the shadows are drawn from the sun
-uniform vec3 uAside[ASIDE]; // single houses that stand in the way: middle, and how far each has gone
+uniform vec3 uAside[ASIDE]; // single houses that stand in the way: middle, and how far each has gone. From 2 to 3: in dots
 uniform int uAsides;
 varying float vR;
 varying vec3 vCut; // where on the land, and 1 for a building that is cut open for a capture instead of making way
+varying vec4 vAway; // where in its block, and how far it has gone in dots, standing as high as ever
 // Blocks grow out of the ground on approach, not all at once.
 float grown() {
   vec4 mid = modelMatrix * vec4(aSeat.x * 0.125 - PAD, 0.0, aSeat.y * 0.125 - PAD, 1.0);
@@ -108,14 +109,26 @@ float grown() {
     }
     rise *= 1.0 - uClear[k].w * goes;
   }
-  for (int k = 0; k < uAsides; k++) if (distance(mid.xz, uAside[k].xy) < 0.3) rise *= 1.0 - uAside[k].z;
+  vAway = vec4(position, 0.0);
+  for (int k = 0; k < uAsides; k++) if (distance(mid.xz, uAside[k].xy) < 0.3) {
+    if (uAside[k].z > 1.5) vAway.w = uAside[k].z - 2.0;
+    else rise *= 1.0 - uAside[k].z;
+  }
   // A block that has just been built rises too: its mesh is stretched from flat to full height.
   return rise * modelMatrix[1][1];
 }`
 const cut = /* glsl */ `
 uniform vec4 uClear[SLOTS];
 varying vec3 vCut;
+varying vec4 vAway;
+/** Something large goes in dots that get smaller, k: how far. */
+bool dotted(vec3 p, float k) {
+  vec2 q = vec2(p.x + p.z * 0.37, p.z - p.x * 0.37 + p.y * 1.7) * 3.2;
+  float rnd = fract(sin(dot(floor(q), vec2(12.9898, 78.233))) * 43758.5453);
+  return k > 0.0 && length(fract(q) - 0.5) > 0.85 * (1.0 - k * (1.02 + 0.35 * rnd));
+}
 void makeWay() {
+  if (dotted(vAway.xyz, vAway.w)) discard;
   if (vCut.z > 0.5) for (int k = 0; k < SLOTS; k++) if (length(vCut.xy - uClear[k].xy) < uClear[k].z * 0.8 * uClear[k].w) discard;
 }`
 /** Shadows that the model throws on itself and on the land. uCast: middle x, z, reach, strength. */
@@ -253,7 +266,8 @@ attribute float aEdge;
 varying float vEdge;
 void main() {
   float rise = grown();
-  vEdge = aEdge * smoothstep(0.1, 0.9, rise);
+  vEdge = aEdge * smoothstep(0.1, 0.9, rise) * (1.0 - vAway.w);
+  vAway.w = 0.0;
   vec4 w = modelMatrix * vec4(position.x, 0.0, position.z, 1.0);
   w.y = position.y * uExag + 0.1;
   float d = distance(w.xyz, cameraPosition);
@@ -294,6 +308,7 @@ void main() {
     vec2 a = abs(vWorld.xz - uCut[k].xy);
     if (uCut[k].w > 0.5 && max(a.x, a.y) < uCut[k].z) discard;
   }
+  if (underHall(vWorld.xz)) discard;
   vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   n *= sign(n.y);
   float s = sunReaches(vWorld, vec3(0.0, 0.3, 0.0));
@@ -360,14 +375,16 @@ export class Towns {
   /** Goes up whenever more houses are known. */
   version = 0
   private spot = (x: number, z: number) => Math.floor(x / 5 + 100000) * 262144 + Math.floor(z / 5 + 100000)
-  built = (x: number, z: number) => this.taken.has(this.spot(x, z))
+  built = (x: number, z: number) => this.taken.has(this.spot(x, z)) || this.more(x, z)
+  /** Houses that are drawn elsewhere (house.ts): does one of them stand here? */
+  more: (x: number, z: number) => boolean = () => false
   /** Height of the roof at a point, far below the ground where no house stands or where it made way for a scan. */
   roof = (x: number, z: number) => {
     const top = this.taken.get(this.spot(x, z))
     if (top === undefined) return -1e4
     const { ox, oz } = this.focus
     const house = this.owner.get(this.spot(x, z))!
-    if ((this.gone.get(house)?.now ?? 0) > 0.5) return -1e4
+    if ((this.gone.get(house)?.now ?? 0) > 0.5 || [...this.opened.values()].some((o) => o.k > 0.5 && this.standing(o.spots).has(house))) return -1e4
     return this.clear.value.some((c) => c.w > 0.5 && Math.hypot(x - ox - c.x, z - oz - c.y) < c.z) ? -1e4 : top + (house?.up ?? 0)
   }
   /** The same as it was built, for what must not depend on the moment. */
@@ -421,6 +438,8 @@ export class Towns {
   part(grounds: { x: number; z: number; r: number; on: number; spots?: Spots; open?: number; room?: boolean }[], eye?: THREE.Vector3Like, at?: THREE.Vector3Like, wide = 0, way: Sight[] = []) {
     for (const g of this.gone.values()) g.want = 0
     const give = (h: House, on: number) => {
+      // How far these go is said by what is drawn in their place, see open().
+      if (this.owned.has(h)) return
       const g = this.gone.get(h)
       if (g) g.want = Math.max(g.want, on)
       else if (this.gone.size < ASIDE) this.gone.set(h, { want: on, now: 0 })
@@ -469,6 +488,19 @@ export class Towns {
     this.known.set(spots, { version: this.version, all })
     return all
   }
+  /** Houses that make way for one that is drawn elsewhere, or for a look into it: by exactly k, not by and by, so that forwards and backwards look the same.
+   *  Without spots they stand again. tall: how far a large church makes way, whose tower one wants to see from afar: it does not sink, it goes in dots as the
+   *  roof of that house does, and its shadow with it. */
+  open(id: string, spots?: Spots, k = 0, tall = k) {
+    if (spots && k > 0) this.opened.set(id, { spots, k, tall })
+    else this.opened.delete(id)
+  }
+  private opened = new Map<string, { spots: Spots; k: number; tall: number }>()
+  private owned = new Set<House>()
+  /** What else throws a shadow: drawn with its second material from the sun, and again whenever its state is another one. */
+  readonly casters = new Map<string, { mesh: THREE.Mesh; mats: THREE.Material[]; /** Not for the shadow. */ not?: THREE.Object3D; state: string }>()
+  /** What a house that is drawn elsewhere needs to look like those of the towns. */
+  plaster = () => ({ vertex: GLSL, fragment: frag, depth: depthFrag, uniforms: { ...U, uClear: this.clear, ...this.cast } })
   private step(dt: number) {
     const { uAside, uAsides } = this.aside
     const { ox, oz } = this.focus
@@ -477,6 +509,11 @@ export class Towns {
       g.now = g.want > g.now ? Math.min(g.want, g.now + dt / 0.35) : Math.max(g.want, g.now - dt / 0.8)
       if (g.now <= 0 && !g.want) this.gone.delete(h)
       else uAside.value[n++].set(h.x - ox, h.z - oz, smooth(0, 1, g.now))
+    }
+    this.owned.clear()
+    for (const { spots, k, tall } of this.opened.values()) for (const h of this.standing(spots).keys()) {
+      this.owned.add(h)
+      if (n < ASIDE) uAside.value[n++].set(h.x - ox, h.z - oz, !h.stays ? k : tall > 0 && tall < 1 ? 2 + tall : tall)
     }
     uAsides.value = n
   }
@@ -543,7 +580,7 @@ export class Towns {
     if (cast.w <= 0.01) return
     const [fx, fz, R] = this.reach()
     const key = [fx, fz, R, ox, oz, this.moved, U.uExag.value.toFixed(3), sun.x.toFixed(3), sun.y.toFixed(3), sun.z.toFixed(3), this.blocks.reduce((n, b) => n + (b.mesh?.scale.y ?? 0), 0),
-      ...this.aside.uAside.value.slice(0, this.aside.uAsides.value).map((v) => `${v.x.toFixed(0)} ${v.z.toFixed(1)}`), ...this.clear.value.map((c) => (c.w > 0 ? `${c.w.toFixed(2)} ${c.z.toFixed(0)}` : ''))].join()
+      ...this.aside.uAside.value.slice(0, this.aside.uAsides.value).map((v) => `${v.x.toFixed(0)} ${v.z.toFixed(1)}`), ...this.clear.value.map((c) => (c.w > 0 ? `${c.w.toFixed(2)} ${c.z.toFixed(0)}` : '')), ...[...this.casters.values()].map((c) => c.state)].join()
     // On the walk the sun moves all the time; eight new pictures a second are plenty.
     const now = performance.now()
     const from = `${ox} ${oz}`
@@ -562,15 +599,20 @@ export class Towns {
     cam.updateProjectionMatrix()
     cam.updateMatrixWorld()
     this.cast.uShadowM.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
-    const hidden = this.group.children.filter((c) => c.visible && !this.blocks.some((b) => b.mesh === c))
+    const hidden = this.group.children.filter((c) => c.visible && !this.blocks.some((b) => b.mesh === c) && !(c as THREE.Group).isGroup)
     const target = gl.getRenderTarget()
     for (const c of hidden) c.visible = false
     for (const b of this.blocks) if (b.mesh) b.mesh.material = this.depthMat
+    const off = [...this.casters.values()].flatMap((c) => (c.not?.visible ? [c.not] : []))
+    for (const o of off) o.visible = false
+    for (const { mesh, mats } of this.casters.values()) mesh.material = mats[1]
     gl.setRenderTarget(this.film)
     gl.clear()
     gl.render(this.group, cam)
     gl.setRenderTarget(target)
     for (const b of this.blocks) if (b.mesh) b.mesh.material = this.mat
+    for (const { mesh, mats } of this.casters.values()) mesh.material = mats[0]
+    for (const o of off) o.visible = true
     for (const c of hidden) c.visible = true
   }
 

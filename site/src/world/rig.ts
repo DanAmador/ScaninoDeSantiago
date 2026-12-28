@@ -5,6 +5,8 @@ import { type Mode, get, set } from '../store'
 import { type Aim, Explorer, aimOf, glide, poseOf } from './explore'
 import { USUAL, angle, between as widened, open } from './film'
 import { Glance } from './glance'
+import { type Near, blockOf } from './block'
+import { houses, overOf } from './inside'
 import { over } from './over'
 import { back, roomOf } from './room'
 import { plays } from './hidden'
@@ -14,7 +16,7 @@ import { shapeOf, sphereOf } from './shapes'
 import { carried, unspun } from './shift'
 import { type Footing, entered, shut, walk } from './splats'
 import type { Sight } from './towns'
-import { EASE, type Mark, type Moment, PACE, type Pose, type Stop, Way, clamp, haste, lens, lerp, mix, most, opened, smooth, stir, turn } from './way'
+import { EASE, type Mark, type Moment, PACE, type Pose, REST, type Stop, Way, clamp, haste, lens, lerp, mix, most, opened, smooth, stir, turn } from './way'
 
 export { type Pose, mix }
 interface Flight {
@@ -269,7 +271,7 @@ export class Rig {
     const [a, b] = [last ? s - last.s : 1e9, next ? next.s - s : 1e9]
     const here = this.world.route.at(s).time
     // Back to a town there is no path: it turns over the whole way.
-    const t = last && next && next.s > this.world.route.length ? between(this.hour(last.p), this.hour(next.p), smooth(last.u1, next.u0, this.u))
+    const t = last && next && next.s > this.world.route.length ? between(this.hour(last.p), this.hour(next.p), smooth(last.d1, next.d0, this.u))
       : last && next && a + b < 2 * DUSK ? between(this.hour(last.p), this.hour(next.p), smooth(0, a + b || 1, a))
       : a < b ? between(this.hour(last.p), here, smooth(0, DUSK, a)) : next ? between(this.hour(next.p), here, smooth(0, DUSK, b)) : here
     return between(here, t, 1)
@@ -315,7 +317,7 @@ export class Rig {
   }
   /** Behind the last scan, still on the path, the camera begins to rise. */
   private get brink() {
-    const last = this.stops[this.stops.length - 1]?.u1 ?? 0
+    const last = this.stops[this.stops.length - 1]?.d1 ?? 0
     return this.way.back ? last : Math.max(last, this.way.end - EASE)
   }
   private rise(m: Moment, u: number): Moment {
@@ -354,10 +356,11 @@ export class Rig {
       const k = k0 + (j % 2 ? 1 : -1) * Math.ceil(j / 2)
       if (k * CELL < 0 || k * CELL > this.end) continue
       let v = this.sight.get(k)
-      if (!v) {
-        const { pose: p } = this.picture(k * CELL)
+      if (v === undefined) {
+        const { pose: p, by } = this.picture(k * CELL)
         const [y, c] = [this.ground(p.x, p.z) + p.lift, Math.cos(p.pitch) * p.dist]
-        this.sight.set(k, (v = p.dist < OVER && { eye: { x: p.x + Math.sin(p.az) * c, y: y + Math.sin(p.pitch) * p.dist, z: p.z + Math.cos(p.az) * c }, at: { x: p.x, y, z: p.z } }))
+        // At a building that is drawn as a house of its own nothing else is in the way, and what is goes with its roof: see hall.ts.
+        this.sight.set(k, (v = p.dist < OVER && !(by && blockOf(by.p)) && { eye: { x: p.x + Math.sin(p.az) * c, y: y + Math.sin(p.pitch) * p.dist, z: p.z + Math.cos(p.az) * c }, at: { x: p.x, y, z: p.z } }))
       }
       if (v) yield v
     }
@@ -417,6 +420,8 @@ export class Rig {
   }
   /** From how far a scan is looked at on the walk. */
   full = (p: PlaceNode) => this.beside(p) ?? this.foot(p).entry * 2
+  /** The furthest that the way along it leads from what it looks at: where one looks into its room from above, that is much nearer than full(). */
+  far = (p: PlaceNode) => (this.stopOf(p) ? this.stopFor(p).track.far : this.full(p))
   /** Distance at which a scan is first seen when somebody goes close to it on this screen. */
   arrival = (p: PlaceNode) => this.at(p, 0).dist
   /** How near, how far and at which angles somebody can explore it. The one place where this is decided: the studio asks here too. */
@@ -427,7 +432,7 @@ export class Rig {
     // A window is only worth seeing from the side that was filmed.
     const side = yaw ?? (p.display === 'window' && p.view?.azimuth !== undefined ? [p.view.azimuth, 1] as [number, number] : undefined)
     const q = {
-      near, far: Math.max(distance?.[1] ?? Math.max(2.6 * r, 1.6 * (this.beside(p) ?? 0)), near * 1.5),
+      near, far: Math.max(distance?.[1] ?? Math.max(2.6 * r, 1.6 * (this.stopOf(p) ? this.far(p) : 0)), near * 1.5),
       yaw: side && ([...side] as [number, number]), pitch: [...(pitch ?? PITCH)] as [number, number],
     }
     // Whatever the walk shows of it can be explored as well.
@@ -532,11 +537,12 @@ export class Rig {
     this.fly(() => this.overview())
   }
   /** Opens the walk at one spot. A scan is seen from a little way before it, and then the camera comes down beside it. */
-  arrive({ place, s, day, visit }: Spot) {
+  arrive({ place, s, day, visit, house }: Spot) {
     const v = this.stopOf(place)
-    this.u = this.uGoal = v ? Math.max(0, v.u0 - 1400) : day !== undefined ? this.dawn(day) : this.way.of(place?.s ?? s ?? 0)
+    this.u = this.uGoal = v ? Math.max(0, v.over?.[0] ? v.d0 : v.u0 - 1400) : day !== undefined ? this.dawn(day) : this.way.of(place?.s ?? s ?? 0)
     this.put()
     if (visit) this.toVisit(visit)
+    else if (v && house) this.toHouse(v.p)
     else if (v) this.visit(v.p)
     else if (place) this.look(place)
     else set({ mode: 'path' })
@@ -563,7 +569,7 @@ export class Rig {
     const { route } = this.world
     let u = this.way.of(route.stageStart(i) + 1)
     // What was visited in the evening before, or on a day of rest, belongs to the day before.
-    for (const v of this.stops) if (v.p.visit && v.p.visit.stage < i && v.u1 > u) u = v.u1 + 50
+    for (const v of this.stops) if (v.p.visit && v.p.visit.stage < i && v.d1 > u) u = v.d1 + 50
     const shown = ({ near, by }: Moment) => near > NAMED && !!by?.p.visit && by.p.visit.stage < i
     while (u < this.end && (this.dayAt(u) < i || shown(this.way.look(u)))) u += 50
     return u
@@ -616,6 +622,12 @@ export class Rig {
     set({ mode: 'path', playing: false, stagesOpen: false })
     this.fly(() => this.along(this.u), undefined, 1, quick)
   }
+  /** To the look into all of a building from above, or to its first room where there is none. */
+  toHouse(first: PlaceNode) {
+    const v = this.stopOf(first)
+    if (v?.over?.[0] && blockOf(first)) this.go(v.d0 + REST / 2)
+    else this.visit(first)
+  }
   /** Go to a scan as a stop on the walk: beside it, with the land around. Scrolling on leads away on the other side. */
   visit(p: PlaceNode) {
     const v = this.stopOf(p)
@@ -625,14 +637,26 @@ export class Rig {
   ahead() {
     if (get().mode !== 'path' && get().mode !== 'overview') return
     const back = this.uGoal < this.u - 50
-    const v = back ? [...this.stops].reverse().find((q) => q.u0 < this.u) : this.stops.find((q) => q.u1 > this.u)
+    const v = back ? [...this.stops].reverse().find((q) => q.d0 < this.u) : this.stops.find((q) => q.d1 > this.u)
     return v && Math.abs(v.s - this.s) < 9000 ? v.p.id : undefined
   }
   /** The other rooms of the building one is in, those next to this one: first the one that comes next the way the walk goes. */
   rooms() {
     const p = get().mode === 'path' ? this.now.by?.p : undefined
     if (!p?.of?.spot) return []
+    // Between two rooms both of them are needed, whichever way one goes, and only then the one that follows: a phone has space for two.
+    const pair = this.now.rooms?.map((q) => q.p)
+    if (pair) return [...pair.filter((q) => q !== p), p.of.rooms[(this.heading > 0 ? Math.max : Math.min)(...pair.map((q) => q.nth!)) + this.heading]].flatMap((q) => q?.id ?? [])
     return [p.nth! + this.heading, p.nth! - this.heading].flatMap((i) => p.of!.rooms[i]?.id ?? [])
+  }
+  /** The room of a building that the walk is at, or the two it goes between: only of those one sees the scan. */
+  between = (): Near[] => this.now.rooms ?? (this.now.by ? [{ p: this.now.by.p, k: 1 }] : [])
+  /** The still pictures of the walk for whoever wants no motion: every scan from its best side, and before that its room from above; a building with several rooms once more
+   *  after the last of them. Gives the next one. */
+  private still(dir: 1 | -1) {
+    const at = this.way.look(this.uGoal).stop
+    const all = this.stops.flatMap((v) => [...(v.over?.[0] ? [v.d0 + REST / 2] : []), ...(v === at ? [] : [this.mid(v)]), ...(v.over?.[1] && blockOf(v.p) ? [v.d1 - REST / 2] : [])])
+    return dir > 0 ? all.find((u) => u > this.uGoal + 60) : all.reverse().find((u) => u < this.uGoal - 60)
   }
   /** The scan before or after where you are. */
   neighbour(dir: 1 | -1) {
@@ -673,8 +697,8 @@ export class Rig {
     if (this.idle) return
     if (REDUCED_MOTION) {
       // No gliding: one push, one scan.
-      const p = fresh ? this.neighbour(dir as 1 | -1) : undefined
-      if (p) return this.visit(p)
+      const u = fresh ? this.still(dir as 1 | -1) : undefined
+      if (u !== undefined) return this.go(u)
       return fresh && dir > 0 && this.u < this.end ? this.finish() : undefined
     }
     const ahead = lerp(AHEAD[0], AHEAD[1], this.now.near)
@@ -713,11 +737,11 @@ export class Rig {
       // No gliding: stand still at each scan for a while, then on to the next.
       this.held += dt
       if (wait || this.held < (v ? 10 : 2)) return
-      const next = this.neighbour(1)
-      if (next) this.visit(next)
+      const next = this.still(1)
+      if (next !== undefined) this.go(next)
       else this.finish()
       this.held = 0
-      return set({ playing: !!next })
+      return set({ playing: next !== undefined })
     }
     this.held = wait ? this.held + dt : v && t > 0.1 && t < 0.5 ? this.held : 0
     this.uGoal = Math.min(this.end, this.uGoal + (wait ? 0 : this.pace(this.uGoal, this.now.near)) * dt)
@@ -854,7 +878,7 @@ export class Rig {
     const i = this.stops.findIndex((v) => v.p === p)
     if (i < 0) return
     const [v, next] = [this.stops[i], this.stops[i + 1]]
-    this.go(Math.min(v.u1 + AWAY, next ? (v.u1 + next.u0) / 2 : this.end))
+    this.go(v.over?.[1] ? v.d1 - REST / 2 : Math.min(v.u1 + AWAY, next ? (v.u1 + next.d0) / 2 : this.end))
   }
   free() {
     const { mode } = get()
@@ -1036,7 +1060,8 @@ export class Rig {
       this.near = to + this.gap
     }
     this.was = mode
-    this.room = place?.scene?.setting === 'indoor' && mode === 'place' ? smooth(0.95, 0.7, p.dist / this.full(place)) * smooth(0.2, 0.7, this.formed(place)) : 0
+    // A room that one may look into from above has its own walls, and the land lies around it.
+    this.room = place?.scene?.setting === 'indoor' && mode === 'place' && !(houses.on && (overOf(place) || blockOf(place))) ? smooth(0.95, 0.7, p.dist / this.full(place)) * smooth(0.2, 0.7, this.formed(place)) : 0
     // Coming down to something off the middle of a scan, or leaving it, one is not at the scan yet and still has to see it.
     const early = !place && mode === 'path' && !this.flight && now.by?.early.some(Boolean) ? now.by.p : undefined
     const wide = place ?? early
@@ -1054,7 +1079,7 @@ export class Rig {
     const cy = most(y + Math.sin(p.pitch) * p.dist, ground(cx, cz) * ex + over, 0.5 * over)
     camera.position.set(cx - origin.x, cy, cz - origin.z)
     const by = mode === 'path' ? now.near : 1
-    const aim = p.dist < OVER && mode !== 'free' && (mode === 'place' || by > (p.dist < 60 ? 0.1 : 0.45) || !now.land || this.flight)
+    const aim = p.dist < OVER && mode !== 'free' && !(mode !== 'place' && now.by && blockOf(now.by.p)) && (mode === 'place' || by > (p.dist < 60 ? 0.1 : 0.45) || !now.land || this.flight)
     this.part(aim ? { x: cx, y: cy, z: cz } : undefined, { x: p.x, y: y + 0.3, z: p.z }, p.dist, mode === 'path' ? [...this.sights()] : undefined)
     camera.up.set(0, 1, 0)
     // On the way the horizon is in the picture; at a scan it is in the middle.
@@ -1075,6 +1100,8 @@ export class Rig {
     camera.far = Math.max(90000, p.dist * 3.2)
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
+    const above = mode === 'path' && now.by?.over?.[0] && this.u >= now.by.d0 && this.u < now.by.d0 + REST ? blockOf(now.by.p)?.b.id : undefined
+    if (above !== get().above) set({ above })
     const unseen = !!place && mode === 'path' && !this.shows(place, p, camera, origin)
     if (unseen !== !!get().unseen) set({ unseen })
     return ex

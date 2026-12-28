@@ -16,7 +16,7 @@ FITS = os.environ.get("CAMINO_FITS") or os.path.dirname(os.path.abspath(__file__
 KEPT = os.path.join(FITS, "rooms.json")
 SHELLS = os.path.join(os.path.dirname(FITS), "site", "public", "data", "shells")  # beside the rooms.json that is read
 WALL, CELLS, SOFT, PLAIN = 0.6, 32, 4, 0.4  # as WALL in site/src/world/room.ts; squares along a side; how far each of them is blurred; and brought to the mean of its wall
-KEYS = ("outline", "turn", "floor", "top", "cut", "blur", "wall", "clear", "away", "colours", "over", "low")
+KEYS = ("outline", "turn", "floor", "top", "cut", "blur", "wall", "clear", "away", "colours", "over", "low", "heart")
 
 
 def kept(path=None):
@@ -40,6 +40,7 @@ def faults(r):
     if abs(area(o)) < 1: return "outline has no room in it"
     for k in ("turn", "floor", "top", "blur"):
         if not isinstance(r.get(k), (int, float)): return f"{k} is missing"
+    if "heart" in r and not (len(h := r["heart"]) == 4 and h[0] < h[2] and h[1] < h[3]): return "heart needs its west, north, east and south end"
     if not r["top"] > r["floor"] + 1: return "top is not above floor"
     if not r["blur"] > 0.05 or not 0.1 <= r.get("wall", WALL) <= 3: return "blur or wall makes no sense"
 
@@ -52,7 +53,8 @@ def lay(data, path=None, shells=None):
         if not r or (p.get("scene") or {}).get("setting") != "indoor" or not p.get("transform"): continue
         colours = f'shells/{p["id"]}.webp'
         if not os.path.exists(os.path.join(shells, p["id"] + ".webp")): raise SystemExit(f'{p["id"]} has a room without colours: python pipeline/rooms.py --only {p["id"]}')
-        p["room"] = {**r, "colours": colours}
+        above = f'shells/{p["id"]}-above.webp'
+        p["room"] = {**r, "colours": colours, **({"above": above} if os.path.exists(os.path.join(shells, p["id"] + "-above.webp")) else {})}
     return data
 
 

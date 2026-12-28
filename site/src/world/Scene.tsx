@@ -9,6 +9,8 @@ import { get, set } from '../store'
 import { arrivalOf } from '../ui/words'
 import { focused } from './focus'
 import { Finder } from './finder'
+import { Hall } from './hall'
+import { Houses } from './house'
 import { Light } from './light'
 import { Markers, PathRibbon, makeSky } from './path'
 import { Rig } from './rig'
@@ -36,7 +38,7 @@ const exaggeration = (d: number) => {
 
 const WHITE = new THREE.Vector3(1, 1, 1)
 export const rigRef: { current?: Rig } = {}
-export type Stage = { terrain: Terrain; towns: Towns; ribbon: PathRibbon; markers: Markers; splats: Splats; rig: Rig; scenery: Scenery; finder: Finder; sky: THREE.Mesh; light: Light; origin: { x: number; z: number }; goal?: ReturnType<typeof arrivalOf> }
+export type Stage = { terrain: Terrain; towns: Towns; houses: Houses; ribbon: PathRibbon; markers: Markers; splats: Splats; rig: Rig; scenery: Scenery; finder: Finder; sky: THREE.Mesh; light: Light; origin: { x: number; z: number }; goal?: ReturnType<typeof arrivalOf> }
 /** For the studio: called in every frame once the camera is placed, before anything is drawn from it. */
 export const onView: { current?: (w: Stage, camera: THREE.PerspectiveCamera, dt: number, gl: THREE.WebGLRenderer) => void } = {}
 /** For the end of some work, but not for ever, and hardly at all once start has been pressed. */
@@ -64,17 +66,26 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     const splats = new Splats(gl, terrain, world.places, world.info)
     const towns = new Towns(terrain)
     splats.clear = towns.clear.value
+    const houses = new Houses(world.places, towns)
+    towns.group.add(houses.group)
+    const hall = new Hall(world.buildings, terrain, towns)
+    towns.group.add(hall.group)
+    splats.hall = hall
+    towns.more = (x, z) => houses.covers(x, z) || hall.covers(x, z)
+    /** What one stands on: the land, or the floor of a building. */
+    const height = (x: number, z: number) => hall.foot(x, z, terrain.height(x, z))
     const rig = new Rig(world)
     rig.foot = (p) => splats.foot(p)
     rig.formed = (p) => splats.formOf(p.id)
     rig.base = (p) => splats.base(p)
-    rig.roof = towns.top
+    // Its house on the map makes way for it.
+    rig.roof = (x, z) => (hall.covers(x, z, 1) ? -1e4 : towns.top(x, z))
     rig.part = (...sight) => towns.part(splats.grounds, ...sight)
     const scenery = new Scenery(world, terrain, towns, splats, gl)
     const sky = makeSky()
     const origin = { x: 0, z: 0 }
     const finder = new Finder(splats, { height: (x, z) => terrain.height(x, z), roof: towns.roof }, origin)
-    return { terrain, towns, ribbon, markers, splats, rig, scenery, finder, sky, light: new Light(), origin, goal: arrivalOf(world) }
+    return { terrain, towns, houses, hall, height, ribbon, markers, splats, rig, scenery, finder, sky, light: new Light(), origin, goal: arrivalOf(world) }
   }, [world, gl])
 
   useEffect(() => {
@@ -149,6 +160,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       scene.remove(w.sky, w.terrain.group, w.towns.group, w.ribbon.group, w.markers.group, w.splats.group, w.scenery.companion.group)
       w.scenery.dispose()
       w.finder.dispose()
+      w.houses.dispose()
       w.splats.dispose()
     }
   }, [w, world, scene, gl, camera])
@@ -187,7 +199,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
         const t = hit(all, own, to.clone().normalize(), largest(l.place.scene)[1] / l.foot.scale, w.splats.ball(l))
         if (t !== undefined) far = t / to.length()
       }
-      for (let t = dist * 0.1; t < Math.min(far, dist * 5); t += dist * 0.05) if (w.terrain.height(o.x + d.x * t + w.origin.x, o.z + d.z * t + w.origin.z) > o.y + d.y * t) far = t
+      for (let t = dist * 0.1; t < Math.min(far, dist * 5); t += dist * 0.05) if (w.height(o.x + d.x * t + w.origin.x, o.z + d.z * t + w.origin.z) > o.y + d.y * t) far = t
       if (!(far < dist * 5)) far = dist
       // Beside the scan it is the point on that line next to its middle: nobody is led away into the grass behind it.
       const room = w.rig.explorer?.room
@@ -450,7 +462,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       origin.x = anchor.x
       origin.z = anchor.z
     }
-    const height = (x: number, z: number) => terrain.height(x, z)
+    const { height } = w
     U.uExag.value = rig.update(dt, camera as THREE.PerspectiveCamera, height, exaggeration, origin)
     if (__STUDIO__) onView.current?.(w, camera as THREE.PerspectiveCamera, dt, gl)
     focused(rig.focus, dt)
@@ -478,7 +490,8 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     w.scenery.update(dt, scene as THREE.Scene, camera, rig, origin)
     markers.fade[world.places.length] = w.scenery.light
     markers.update(origin.x, origin.z, world.route.at(rig.s))
-    splats.update(dt, { fx: rig.pose.x, fz: rig.pose.z, dist: rig.pose.dist, ox: origin.x, oz: origin.z, speed: rig.speed, ground: height, near: rig.near, open: rig.open, opens: rig.opens, focus: rig.focus, full: rig.full, eye: camera.position, tall: Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360), tint: w.light.tint, ahead: rig.ahead(), by: rig.now.by?.p, rooms: rig.rooms() })
+    splats.update(dt, { fx: rig.pose.x, fz: rig.pose.z, dist: rig.pose.dist, ox: origin.x, oz: origin.z, speed: rig.speed, ground: height, near: rig.near, open: rig.open, opens: rig.opens, focus: rig.focus, full: rig.full, along: rig.far, eye: camera.position, tall: Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360), tint: w.light.tint, ahead: rig.ahead(), by: rig.now.by?.p, rooms: rig.rooms(), between: rig.between() })
+    w.houses.update(splats.rooms, { ox: origin.x, oz: origin.z, eye: camera.position, base: splats.base, exag: U.uExag.value, off: rig.full })
     // Between the walls of a room nothing of the land can be seen, so none of it is drawn.
     for (const g of [terrain.group, w.towns.group, ribbon.group, w.sky]) g.visible = !splats.rooms.inside
 

@@ -84,7 +84,7 @@ Every scan with `scene.setting: indoor` was made in exactly one building. The jo
 
 - `named: false`: nobody has confirmed what it was. Visitors read "Indoors, <town>", and neither a name nor an outline is in the file; `check-public.mjs` refuses it otherwise.
 - `stops` are the rooms in the order they were scanned, or in the order given by hand. They stand one after the other on the walk, where the path passes the first of them, or in the visit they belong to. All other stops stay where they were.
-- `the`: "Inside the …". `#<id of a building>` in the address leads to its first room. Ids of places, days and buildings are never the same.
+- `the`: "Inside the …". `#<id of a building>` in the address leads to the look into the whole house from above, or to its first room if it is not drawn as one house. Ids of places, days and buildings are never the same.
 - A journey without `buildings` works as before.
 
 By hand: `pipeline/buildings.json` (which rooms, a name once it is confirmed, `arranged`: where the rooms of one building lie beside each other, worked out by `pipeline/arrange.py`). What was answered in the studio wins over it. An indoor scan that is in neither gets a building of its own.
@@ -96,23 +96,35 @@ After a change: `python -B -X utf8 pipeline/build_journey.py --rooms [--out jour
 ### The walls of a room (`places[].room`)
 
 An indoor scan with a `room` is shown up to its walls instead of in a circle. Behind its points stand plain walls, a floor and a ceiling in the soft colours of the scan itself, so that no sky and no field shows through what was not filmed. While the camera stands between them, land, houses and sky are not drawn. This goes by where the camera is alone: the walls stand whole then even if nothing of the scan has been loaded yet, and its points come on top. The walls are seen from inside only.
-In a building with several rooms the next one the way the walk goes is fetched as soon as the present one stands (`rig.rooms()`). Between them lies one plain floor in the outline of the building, and its drawn house makes way (`site/src/world/hall.ts`).
+In a building with several rooms the next one the way the walk goes is fetched as soon as the present one stands (`rig.rooms()`). 
+
+A building with a `footprint.roof` and several rooms stands as one house (`site/src/world/block.ts` has the numbers, `hall.ts` draws it): outer walls in the outline, the courtyard, one level floor at the middle height of the land under it, and a roof that lifts and goes in dots as the camera comes near. The walk looks at all rooms from above, goes down into the first, from room to room over the walls, and up again after the last. All of it goes by where the camera is, so it is the same forwards and backwards. The ways along its scans are a third shorter, unless metres or seconds were chosen in the studio.
+
+| Field | |
+|---|---|
+| `footprint.roof` | `{ rings, tops, planes }`: the roof as slopes over the outline, in metres. From `pipeline/roofs.py`, kept in `pipeline/roofs.json`. Without it the building is not drawn as a house |
+| `room.above` | Picture of a room from straight above in `site/public/data/shells`. It lies on the floor until the points of the scan are there. From `pipeline/above.py` |
+
+Church or other large building that touches such a house: it goes with the roof, in dots, by exactly where the camera is, and comes back with it. While the walk is at the house no other house makes way. On the way between two rooms only those two scans are shown and fetched, whichever way one goes (`tests/between.mjs`). The address of the look from above, before the first room, is the id of the building.
+
+After a change of the outline: `roofs.py`, then `build_journey.py --rooms`. After a change of a room's walls or scan: `above.py --only <id>`, then the same.
 
 | Field | |
 |---|---|
 | `outline` | 3 to 8 corners, metres east and south of the place as it was measured (before `scene.shift`), after a turn to the left by `turn` |
 | `turn` | Radians, how the room lies |
 | `floor`, `top` | Metres above the place: the drawn floor and ceiling |
-| `cut` | How high the walls would stand, metres above the place, when a room is looked into from above. Nothing asks for it yet |
+| `cut` | How high the walls would stand, metres above the place, while somebody looks into the room from above (`over`, or the rooms of a house with a `footprint.roof`) |
 | `blur` | Points whose largest side is longer than this many metres are not shown |
 | `wall` | 0.6. How far behind the outline points still belong to the room; the drawn wall stands there |
 | `clear` | Metres in front of the camera without points, for a room with things right before it (at most 0.8 of the distance to the subject). Only what stands there goes: the floor stays, and dark or blurred things on it do not |
 | `away` | The same, instead of `clear`, while the camera comes or goes and is further off than on the way along the scan. Left out: `clear` holds there too |
-| `over` | `false`: the room opens only once the camera is almost in it. For rooms that look torn from outside |
-| `low` | Which walls are low then. Nothing asks for it yet |
+| `over` | `true`: a small house stands there whose roof lifts, the walk looks into the room from above over its low walls, goes down into it and comes up again (`site/src/world/inside.ts`). `false`: the room opens only once the camera is almost in it, for rooms that look torn from outside. Without it the room opens from a little further off |
+| `low` | Which walls are low then, by number in the outline. Without it those between the camera and the room |
+| `heart` | For the rooms of a house with a `footprint.roof`: west, north, east and south end, in the axes of `outline`, of the part that is worth seeing from above. While the eye is above the room only that part of the scan is shown and of the rest the drawn floor; the rest comes as the eye comes down. After a change: `above.py --only <id>` |
 | `colours` | Picture in `site/public/data/shells`, one square for each wall, then the floor, then the ceiling. Blurred on purpose |
 
-By hand: `pipeline/rooms.json`. After a change there: `python pipeline/rooms.py --only <id>` (colours), `build_journey.py --rooms`, and `compress.py` if `outline`, `turn`, `floor`, `top`, `blur` or `wall` changed: these are part of the `sign` of its light file, the others are not. `rooms.py --fit <id>` proposes a first box; it is rough, so look at it. A sphere, or "Show only up to", chosen in the studio wins: then all is as if there were no room. So it is for every scan without one. Tests: `python -B tests/test_rooms.py`, `node tests/inside.mjs`.
+By hand: `pipeline/rooms.json`. After a change there: `python pipeline/rooms.py --only <id>` (colours), `build_journey.py --rooms`, and `compress.py` if `outline`, `turn`, `floor`, `top`, `blur` or `wall` changed: these are part of the `sign` of its light file, the others are not. `rooms.py --fit <id>` proposes a first box; it is rough, so look at it. A sphere, or "Show only up to", chosen in the studio wins: then all is as if there were no room. Only in a house with a `footprint.roof` the walls, the floor and the ways over them stay, or the whole house would go with one room: there just the points of the scan end where it says. So it is for every scan without one. Tests: `python -B tests/test_rooms.py`, `node tests/inside.mjs`.
 
 Light files of rooms (`site/scripts/shown-room.mjs`): everything between the walls, whether the walk sees it or not. The subject (up to 1.2 times `edge`) keeps up to 900,000 points, the rest of the room up to 300,000: with more, a phone, which draws 400,000 in all, has too few left for the subject. Neither the way of the camera nor `phone_eyes.json` counts for them.
 

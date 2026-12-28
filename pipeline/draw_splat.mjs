@@ -1,5 +1,6 @@
 // Draws a .spz on the processor, no graphics card. node draw.mjs job.json
-// job: {spz, rotation, scale, offset, views:[{out,w,h, eye,at,up,fov | top:[x0,z0,x1,z1], ymin,ymax, box, round:[x,z,r], right, depth}]}  world = metres east, up, south of the place
+// job: {spz, rotation, scale, offset, views:[{out,w,h, eye,at,up,fov | top:[x0,z0,x1,z1], ymin,ymax, box, round:[x,z,r], right, depth, big}]}  world = metres east, up, south of the place
+// big: points larger than this are left out.
 // round: only what lies within r of a spot, as the site cuts a scan. right: share of the width the picture is moved aside for the words.
 import fs from 'node:fs'; import zlib from 'node:zlib'
 const job = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
@@ -37,6 +38,7 @@ for (const v of job.views) {
   for (let i = 0; i < n; i++) {
     const x = P[i * 3], y = P[i * 3 + 1], s = P[i * 3 + 2]
     if (y < (v.ymin ?? -1e9) || y > (v.ymax ?? 1e9) || (v.box && (x < v.box[0] || s < v.box[1] || x > v.box[2] || s > v.box[3]))) continue
+    if (v.big && Math.sqrt(Math.max(V[i * 6], V[i * 6 + 3], V[i * 6 + 5])) > v.big) continue
     if (v.round && Math.hypot(x - v.round[0], s - v.round[1]) > v.round[2]) continue
     if (v.rmin && Math.hypot(x - v.eye[0], y - v.eye[1], s - v.eye[2]) < v.rmin) continue
     z[i] = top ? -y : (x - v.eye[0]) * R[6] + (y - v.eye[1]) * R[7] + (s - v.eye[2]) * R[8]

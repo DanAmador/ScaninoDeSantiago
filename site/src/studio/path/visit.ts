@@ -69,7 +69,7 @@ function spans(c: Ctx): [number, number] {
   if (known?.way === rig.way && known.id === c.id) return known.spans
   const v = rig.stopOf(c.p)!
   const i = rig.way.stops.indexOf(v)
-  const [low, high] = [rig.way.stops[i - 1]?.u1 ?? 0, rig.way.stops[i + 1]?.u0 ?? rig.way.end]
+  const [low, high] = [rig.way.stops[i - 1]?.d1 ?? 0, rig.way.stops[i + 1]?.d0 ?? rig.way.end]
   const far = (dir: 1 | -1, room: number) => {
     let d = 0
     while (d + 200 < Math.min(room, LONG) && rig.way.look(dir < 0 ? v.u0 - d : v.u1 + d).pose.dist < Math.max(FAR * v.full, 150)) d += 200

@@ -9,7 +9,7 @@ export interface Room {
   /** 3 to 8 corners, east and south, after a turn to the left by `turn`, so that most walls lie straight. */
   outline: [number, number][]
   turn: number
-  /** Heights of floor and ceiling. cut: how high the walls stand while somebody looks in from above; nothing asks for it yet. */
+  /** Heights of floor and ceiling. cut: how high the walls stand while somebody looks in from above (inside.ts). */
   floor: number
   top: number
   cut?: number
@@ -23,16 +23,25 @@ export interface Room {
   away?: number
   /** Soft colours of its walls, floor and ceiling, one square beside the other, see rooms.py. */
   colours: string
-  /** false: it opens only for whoever is almost in it, for rooms that are torn seen from outside. low: which walls are low for a look from above;
-   *  nothing asks for that yet. */
+  /** What is in it as seen from straight above, up to 38 kB, see above.py. Only for the rooms of a building with several. */
+  above?: string
+  /** true: a house of its own stands around it, and the walk looks into it from above before it goes in (inside.ts). false: it opens only for whoever is
+   *  almost in it, for rooms that are torn seen from outside. low: which walls are low for the look from above, without it those towards the eye. */
   over?: boolean
   low?: number[]
+  /** West, north, east and south end of what is worth seeing from above, in the axes of the outline: for a room whose rest is a smear from there. While one looks
+   *  in from above only that much of its points is shown, and only that much of the picture on its floor. Below that the rest comes, from there outwards. */
+  heart?: [number, number, number, number]
 }
 export const WALL = 0.6
 
+/** Did somebody choose by hand how far the scan is shown? */
+const cutBack = (p: { scene?: Setup }) => !!p.scene?.clean?.ball || p.scene?.clean?.reach !== undefined
 /** Its room, as long as nobody chose by hand how far the scan is shown: a circle or a ball of Dan's own wins, and then all is as without a room.
- *  shown() in pipeline/compress.py says the same. */
-export const roomOf = (p: { room?: Room; scene?: Setup }) => (p.room && p.scene?.setting === 'indoor' && !p.scene?.clean?.ball && p.scene?.clean?.reach === undefined ? p.room : undefined)
+ *  shown() in pipeline/compress.py says the same. In a building with several rooms the walls stay all the same, or the whole house would fall apart: there
+ *  only the points of the scan end where Dan said (inRoom() in splats.ts). */
+export const roomOf = (p: { room?: Room; scene?: Setup; of?: { rooms: unknown[]; plan?: { roof?: unknown } } }) =>
+  (p.room && p.scene?.setting === 'indoor' && (!cutBack(p) || (p.of?.plan?.roof && p.of.rooms.length > 1)) ? p.room : undefined)
 
 /** Metres of the place as it was measured, as metres along the walls of the room. */
 export const along = ({ turn }: Pick<Room, 'turn'>, [x, y, z]: readonly number[]): Vec3 => {

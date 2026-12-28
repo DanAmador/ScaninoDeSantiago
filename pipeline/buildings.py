@@ -7,7 +7,7 @@ else is worked out here: order, village, place on the map, outline. Used by buil
 import json, math, os, re
 
 FITS = os.environ.get("CAMINO_FITS") or os.path.dirname(os.path.abspath(__file__))
-HAND, FOOTPRINTS = os.path.join(FITS, "buildings.json"), os.path.join(FITS, "footprints.json")
+HAND, FOOTPRINTS, ROOFS = (os.path.join(FITS, n + ".json") for n in ("buildings", "footprints", "roofs"))
 WORK = os.path.join(os.environ.get("CAMINO_FOOTAGE", os.path.join(os.path.expanduser("~"), "Videos", "Camino")), "_work")
 NEAR = os.environ.get("CAMINO_NEAR") or os.path.join(WORK, "inside", "near.json")  # private: the houses round each scan, houses.py
 SUGGESTED = os.environ.get("CAMINO_SUGGESTED") or os.path.join(WORK, "inside", "suggestions.json")  # private: names nobody has confirmed
@@ -118,7 +118,7 @@ def lay(journey, scenes, names, hand=None, say=print, studio=False):
         if (t := b.get("town") or town(first, journey, names)): q["town"] = t
         q["position"] = at
         # An outline says as much as a name.
-        if q["named"] and house: q["footprint"] = {"source": "osm:" + b["osm"], "outline": house["outline"], "courts": house["courts"]}
+        if q["named"] and house: q["footprint"] = {"source": "osm:" + b["osm"], "outline": house["outline"], "courts": house["courts"], **({"roof": roof} if len(rooms) > 1 and (roof := read(ROOFS).get(b["osm"])) else {})}
         q |= {"door": None, "eaves": b.get("eaves", 7.5), "look": b.get("look", "stone"), "stops": rooms, "outside": [i for i in b.get("outside", []) if q["named"] and i in by_id]}
         if len(rooms) > 1: q["layout"] = b.get("layout", "arranged")
         q["when"] = "passing"

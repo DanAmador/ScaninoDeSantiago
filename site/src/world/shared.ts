@@ -39,9 +39,11 @@ export const U = {
   uFocus: { value: new THREE.Vector4(1, 1, 0, 0) },
   /** 1 while an indoor scan is looked at closely: no land and no sky around it, only a dark tone of its floor. */
   uRoom: { value: 0 },
-  /** The floor of a building with several rooms, see hall.ts: its middle (relative to the rendering origin), half its size, and how far it lies there. */
+  /** Where a building with several rooms stands, see hall.ts: its middle (relative to the rendering origin), half its size, and 1 while it does. */
   uHall: { value: new THREE.Vector4(0, 0, 1, 0) },
   uHallMap: { value: null as THREE.Texture | null },
+  /** In such a building: height above which no points of a scan are drawn, and metres round the eye within which that holds. See splats.ts. */
+  uLid: { value: new THREE.Vector2(1e6, 0) },
 }
 
 U.uHoles.value.format = THREE.RedFormat
@@ -67,6 +69,13 @@ uniform vec4 uFocus;
 uniform float uRoom;
 uniform vec4 uHall;
 uniform sampler2D uHallMap;
+uniform vec2 uLid;
+// A building with a floor of its own stands here (hall.ts): the land under it is not drawn.
+bool underHall(vec2 at) {
+  if (uHall.w <= 0.0) return false;
+  vec2 q = (at - uHall.xy) / (2.0 * uHall.z) + 0.5;
+  return min(q.x, q.y) > 0.0 && max(q.x, q.y) < 1.0 && textureLod(uHallMap, q, 0.0).r > 0.5;
+}
 ${GRADED}
 // The sky and all haze. Its bright side follows the real sun.
 vec3 sky(vec3 d) {

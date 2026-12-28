@@ -45,8 +45,8 @@ export function shoot(c: Ctx): Frame[] {
   const n = comes(c)
   const last = way.stops[i - 1]
   const next = way.stops[i + 1]
-  const start = Math.max(0, way.of(Math.max(0, v.s - n.from - 250)), last ? last.u1 + 1 : 0)
-  const most = next ? next.u0 - 1 : way.end
+  const start = Math.max(0, way.of(Math.max(0, v.s - n.from - 250)), last ? last.d1 + 1 : 0)
+  const most = next ? next.d0 - 1 : way.end
   const end = Math.min(most, Math.max(v.u1 + 1, way.of(Math.min(c.world.route.length, v.s + n.gone + 250))))
   const { scene } = c.p
   const full = rig.full(c.p)

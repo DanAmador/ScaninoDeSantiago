@@ -2,7 +2,8 @@ import { type PagedSplatsFetcher, SparkRenderer, SplatAccumulator, SplatFileType
 import * as THREE from 'three'
 import { HttpError, ask, file, final, later, patient } from '../net'
 import { ballCut, met } from './ball'
-import { Hall } from './hall'
+import { type Near, blockOf, near as nearIn } from './block'
+import type { Hall } from './hall'
 import { inflate } from './inflate'
 import type { Terrain } from './terrain'
 import { DATA_BASE, DEFAULT_METRES_PER_UNIT, DEFAULT_ROTATION, MAX_LIVE, MAX_PREVIEWS, REDUCED_MOTION, PHONE, SPLAT_BLOCKS, SPLAT_BUDGET, splatUrl } from '../config'
@@ -11,6 +12,7 @@ import { get, set } from '../store'
 import { GRADED, ballOf, coming, fogOf, gradeOf, graded, largest, roundOf, said, takes, wayOf } from './setup'
 import { carried, spun, turnPatch, turned, unspun } from './shift'
 import { GLSL, HOLE, PLACE_SLOTS, U, near as beside } from './shared'
+import { overOf } from './inside'
 import { type Room, WALL, along as inAxes, roomOf } from './room'
 import { Rooms } from './rooms'
 import { REACH, seen } from './seats'
@@ -118,7 +120,8 @@ export function several(p: PlaceNode, piece: { x: number; z: number; edge: numbe
 /** How far a room is there, from how far off the eye is: it opens as the camera comes in. */
 export function entered(p: PlaceNode, full: number, dist: number, x: number, z: number) {
   // A room with walls of its own may be seen from a little further off, unless it was only filmed from one side.
-  const [from, to] = roomOf(p) && p.room!.over !== false ? [1.5, 2.3] : [1.18, 1.65]
+  // One whose front is left out on the way in (`away`) opens last of all: from further off that front is a smear.
+  const r = roomOf(p), [from, to] = r && r.over !== false ? [1.5, 2.3] : r?.away ? [1.15, 1.35] : [1.18, 1.65]
   return 1 - smooth(Math.log(from), Math.log(to), Math.log(Math.hypot(dist, 1.5 * beyond(p, x, z)) / full))
 }
 
@@ -512,7 +515,7 @@ ${SITTER(i)}
     vAxis.value.set(0, 0, 1).applyQuaternion(back).multiplyScalar(f.scale / size)
     uv0.value.set((f.offset.x - mx) / size + 0.5, (f.offset.z - mz) / size + 0.5, uv0.value.z)
   }
-  return { stand, modifier, mask, field, across, along, flow, glow, seat, land, tint, slope, lean, nearCut, top, floor, sift, mist, veil, t, crop, dusk, eye, look, bulk, wash, melt, sitter, present, move, wide, whole, subject, kept, tone, blur, grow, gap, frame: walls?.frame }
+  return { stand, modifier, mask, field, across, along, flow, glow, seat, land, tint, slope, lean, nearCut, top, floor, sift, mist, veil, t, crop, dusk, eye, look, bulk, wash, melt, sitter, present, move, wide, whole, subject, kept, tone, blur, grow, gap, frame: walls?.frame, cut: walls?.cut, grown: walls?.grown, bound: walls?.bound }
 }
 
 type Num<K extends 'dynoFloat' | 'dynoVec3' | 'dynoVec4' | 'dynoMat4'> = ReturnType<(typeof dyno)[K]>
@@ -526,11 +529,18 @@ function inRoom(r: Room, q: Record<'t' | 'dusk' | 'radius' | 'nearCut' | 'presen
   const eight = Array.from({ length: 8 }, (_, i) => at[i] ?? at[0])
   const [ringA, ringB] = [eight.slice(0, 4), eight.slice(4)].map((c) => dyno.dynoMat4(new THREE.Matrix4().fromArray([...c.flat(), ...Array(8).fill(0)])))
   const wall = r.wall ?? WALL
+  /** Nothing above this height is shown while one looks in from above. */
+  const cut = dyno.dynoFloat(1e3)
+  /** What is shown while one looks in from above, see Room.heart, and metres round it that have come. */
+  const heart = dyno.dynoVec4(new THREE.Vector4(...(r.heart ?? [0, 0, 0, 0])))
+  const grown = dyno.dynoFloat(1e3)
+  /** "Show only up to" chosen by hand for a room of a building: its middle along the walls, and metres. 0: all of it. */
+  const bound = dyno.dynoVec3(new THREE.Vector3())
   /** Floor, ceiling, how far behind the walls it goes on, and the size from which on a point is a blur. */
   const size = dyno.dynoVec4(new THREE.Vector4(r.floor, r.top, wall, r.blur))
   const modifier = dyno.dynoBlock({ gsplat: dyno.Gsplat }, { gsplat: dyno.Gsplat }, ({ gsplat }) => {
     const d = dyno.dyno({
-      inTypes: { gsplat: dyno.Gsplat, t: 'float', dusk: 'float', eye: 'vec3', origin: 'vec3', up: 'vec3', R: 'float', tint: 'vec3', nearCut: 'float', seat: 'vec3', look: 'vec4', sitter: 'vec4', present: 'float', wide: 'vec4', whole: 'vec4', subject: 'vec4', kept: 'mat4', frame: 'mat4', ringA: 'mat4', ringB: 'mat4', size: 'vec4' },
+      inTypes: { gsplat: dyno.Gsplat, t: 'float', dusk: 'float', eye: 'vec3', origin: 'vec3', up: 'vec3', R: 'float', tint: 'vec3', nearCut: 'float', seat: 'vec3', look: 'vec4', sitter: 'vec4', present: 'float', wide: 'vec4', whole: 'vec4', subject: 'vec4', kept: 'mat4', frame: 'mat4', ringA: 'mat4', ringB: 'mat4', size: 'vec4', cut: 'float', heart: 'vec4', grown: 'float', bound: 'vec3' },
       outTypes: { gsplat: dyno.Gsplat },
       globals: () => [GRADED, HASH],
       statements: ({ inputs: i, outputs: o }) =>
@@ -566,6 +576,9 @@ function inRoom(r: Room, q: Record<'t' | 'dusk' | 'radius' | 'nearCut' | 'presen
           ${o.gsplat}.rgba.rgb = c;
           float alpha = ${i.gsplat}.rgba.a * ${i.t} * (1.0 - smoothstep(0.75 * ${i.size}.z, ${i.size}.z, over)) * (1.0 - back);
           alpha *= smoothstep(${i.size}.x - 0.5, ${i.size}.x - 0.25, spot.y) * (1.0 - smoothstep(${i.size}.y + 0.6 * ${i.size}.z, ${i.size}.y + ${i.size}.z, spot.y));
+          alpha *= 1.0 - smoothstep(${i.cut} - 0.15, ${i.cut} + 0.05, spot.y + 0.5 * big);
+          if (${i.grown} < 100.0) alpha *= 1.0 - smoothstep(-0.4, 0.4, length(max(max(${i.heart}.xy - spot.xz, spot.xz - ${i.heart}.zw), 0.0)) + big + (rnd.x - 0.5) * 0.4 - ${i.grown});
+          if (${i.bound}.z > 0.0) alpha *= 1.0 - smoothstep(0.85, 1.0, length(spot.xz - ${i.bound}.xy) / ${i.bound}.z);
           // Points this large were hardly seen: they are a fog in the room.
           alpha *= 1.0 - smoothstep(0.7 * ${i.size}.w, ${i.size}.w, big);
 
@@ -585,9 +598,9 @@ ${SITTER(i)}
           ${o.gsplat}.rgba.a = alpha;
         `),
     })
-    return { gsplat: d.apply({ gsplat, t: q.t, dusk: q.dusk, eye: q.eye, origin: q.origin, up: q.up, R: q.radius, tint: q.tint, nearCut: q.nearCut, seat: q.seat, look: q.look, sitter: q.sitter, present: q.present, wide: q.wide, whole: q.whole, subject: q.subject, kept: q.kept, frame, ringA, ringB, size }).gsplat }
+    return { gsplat: d.apply({ gsplat, t: q.t, dusk: q.dusk, eye: q.eye, origin: q.origin, up: q.up, R: q.radius, tint: q.tint, nearCut: q.nearCut, seat: q.seat, look: q.look, sitter: q.sitter, present: q.present, wide: q.wide, whole: q.whole, subject: q.subject, kept: q.kept, frame, ringA, ringB, size, cut, heart, grown, bound }).gsplat }
   })
-  return { modifier, frame }
+  return { modifier, frame, cut, grown, bound }
 }
 
 const WHITE = new THREE.Vector3(1, 1, 1)
@@ -660,6 +673,8 @@ interface Live {
   grown: number
   /** How far its surroundings have come, and where houses stand on them, see plotOf(). */
   open: number
+  /** Of a room: what it was told last, as the version of its points, and how far it was there then. */
+  sent: [number, number][]
   plot?: { edge: number; closer: boolean; spots: Spots }
 }
 /** Spots 2 m apart that belong to a scan: east, south, and how far it has to open to reach there. */
@@ -746,7 +761,8 @@ export class Splats {
   spark: SparkRenderer
   rooms: Rooms
   live = new Map<string, Live>()
-  private hall = new Hall()
+  /** The buildings with several rooms: they lie on a floor of their own, and what is in them is there as the way through them has it. */
+  hall?: Hall
   private feet = new Map<string, Footing>()
   private cooldown = 0
   /** Whose ground plan is in which slot. */
@@ -789,6 +805,12 @@ export class Splats {
     this.spark.renderOrder = 4
     waters.know(places)
     this.rooms = new Rooms(places)
+    this.rooms.bound = (p) => {
+      const { clean, shift } = p.scene ?? {}, size = shift?.size ?? 1, ball = ballOf(p.scene), room = roomOf(p)
+      if (!room || (!ball && !clean?.reach)) return
+      const piece = this.pieceOf(p), [x, , z] = inAxes(room, unspun(ball?.c ?? [piece.x, 0, piece.z], shift))
+      return [x, z, (ball?.r ?? clean!.reach!) / size]
+    }
     this.group.add(this.spark, this.rooms.group)
   }
 
@@ -801,6 +823,11 @@ export class Splats {
         float way = length(ray);
         // Where mist lies on the land it lies on the scan and on the plants too. A photograph holds some of it already.
         rgba.rgb = mix(rgba.rgb, sky(ray / max(way, 1e-4)), max(murk(way), 0.85 * haze(way, (cameraPosition + ray).y)));
+      }
+      if (uLid.y > 0.0) {
+        // The points are laid out some pictures after the camera has moved. What the eye is just about to fly through goes at once.
+        vec3 off = transpose(mat3(viewMatrix)) * viewCenter;
+        if ((cameraPosition + off).y + 0.5 * max(scales.x, max(scales.y, scales.z)) > uLid.x && length(off.xz) < uLid.y) rgba.a = 0.0;
       }
       if (uFocus.w > 0.0) rgba.a *= 1.0 - uFocus.w * closeBy(length(viewCenter), max(scales.x, max(scales.y, scales.z)));
       vRgba = rgba;`],
@@ -842,7 +869,7 @@ export class Splats {
     const around = !foot.metric && (__STUDIO__ || shownOf(p, this.info[p.splat!.url])) ? this.info[p.splat!.url]?.around : undefined
     const fx = emergence(foot, foot.metric && patch ? { size: patch.n * patch.cell } : around && this.square(p, around), roomOf(p))
     const group = new THREE.Group()
-    const l: Live = { place: p, foot, piece: this.pieceOf(p), group, fx, cut: __STUDIO__ || ballOf(p.scene) ? ballCut() : undefined, cuts: [], abort: new AbortController(), shaders: new Set(), ready: false, form: 0, slow: 0, land: 0, shut: !foot.metric && shut(p), room: roomOf(p), mine: 0, behind: 0, held: walk.on ? 1 : 0, idle: 0, stay: 0, settled: '', ground: foot.color.clone(), grown: 0, open: 0 }
+    const l: Live = { place: p, foot, piece: this.pieceOf(p), group, fx, cut: __STUDIO__ || ballOf(p.scene) ? ballCut() : undefined, cuts: [], abort: new AbortController(), shaders: new Set(), ready: false, form: 0, slow: 0, land: 0, shut: !foot.metric && shut(p), room: roomOf(p), mine: 0, behind: 0, held: walk.on ? 1 : 0, idle: 0, stay: 0, settled: '', ground: foot.color.clone(), grown: 0, open: 0, sent: [] }
     fx.melt.value = 1
     this.seat(l)
     this.lodge(l)
@@ -1175,7 +1202,7 @@ export class Splats {
     near.forEach(({ q }, k) => { v.set(ox + q[0], oy + q[1], oz + q[2]); put(CUP).toArray(m, 4 * k) })
   }
   /** v.near: how near the camera is to the scan it is at; v.full: from how far each scan is looked at. */
-  update(dt: number, v: { fx: number; fz: number; dist: number; ox: number; oz: number; speed: number; ground: (x: number, z: number) => number; near: number; /** How far the surroundings of the phone scan it is at have come. */ open: number; /** That scan, while it is not the active one. */ opens?: string; /** The film view, see rig.focus. */ focus?: { dist: number; half: number; fog: number }; full: (p: PlaceNode) => number; eye: THREE.Vector3; /** Half the height of the picture, one metre before the eye. */ tall: number; tint: THREE.Vector3; ahead?: string; /** The scan that the camera is at or comes to. */ by?: PlaceNode; /** The other rooms of its building that come next, see rig.rooms(). */ rooms?: string[] }) {
+  update(dt: number, v: { fx: number; fz: number; dist: number; ox: number; oz: number; speed: number; ground: (x: number, z: number) => number; near: number; /** How far the surroundings of the phone scan it is at have come. */ open: number; /** That scan, while it is not the active one. */ opens?: string; /** The film view, see rig.focus. */ focus?: { dist: number; half: number; fog: number }; full: (p: PlaceNode) => number; /** The furthest of the way along it. */ along: (p: PlaceNode) => number; eye: THREE.Vector3; /** Half the height of the picture, one metre before the eye. */ tall: number; tint: THREE.Vector3; ahead?: string; /** The scan that the camera is at or comes to. */ by?: PlaceNode; /** The other rooms of its building that come next, see rig.rooms(). */ rooms?: string[]; /** Those it is at or goes between, see rig.between(). */ between?: Near[] }) {
     const { active, failed, mode } = get()
     this.cooldown -= dt
     const here = active ? this.places.find((p) => p.id === active) : undefined
@@ -1252,6 +1279,10 @@ export class Splats {
     let room = 0
     this.grounds.length = 0
     this.rooms.begin()
+    const between = (this.rooms.near = v.between ?? (v.by ? [{ p: v.by, k: 1 }] : []))
+    const lid = U.uLid.value.set(1e6, 0)
+    const drawn = (this.spark as unknown as { display: SplatAccumulator }).display.mapping
+    this.hall?.update({ ...v, exag: U.uExag.value, off: v.full })
     beside.scan = 0
     const murk = U.uMurk.value.setX(0)
     let air: { much: number; rim: number } | undefined
@@ -1297,11 +1328,13 @@ export class Splats {
       const look = gradeOf(scene)
       const aside = Math.hypot(x - v.fx, z - v.fz)
       const mid = metric ? { x, z } : { x: x + l.piece.x, z: z + l.piece.z }
-      const h = metric || l.wide ? (this.terrain.baseOf(l.place.id) ?? this.terrain.survey(x, z)) + this.raise(l) : v.ground(mid.x, mid.z) + (scene?.shift?.up ?? 0)
+      const block = this.hall && blockOf(l.place)
+      const h = this.hall?.seat(l.place) ?? (metric || l.wide ? (this.terrain.baseOf(l.place.id) ?? this.terrain.survey(x, z)) + this.raise(l) : v.ground(mid.x, mid.z) + (scene?.shift?.up ?? 0))
       l.group.position.set(x - v.ox, h * U.uExag.value, z - v.oz)
       const isActive = active === l.place.id
       let up = risen(v.full(l.place), v.dist, aside)
       if (l.shut && mode !== 'place') up = Math.min(up, inside(l))
+      if (block) up = nearIn(block, l.place, v.fx, v.fz, v.dist, v.full(block.rooms[0]), between)
       // In a visit there are no metres of path to count.
       if (walk.on && !l.place.visit) up = coming(scene, walk.s - l.place.s) ?? up
       const rise = REDUCED_MOTION ? 1 : 1 + (up - 1) * smooth(0, 1, l.held)
@@ -1314,7 +1347,7 @@ export class Splats {
       const { wide } = l
       l.grown = Math.min(1, Math.max(0, l.grown + (wide && isActive && mode === 'place' && !this.walked ? dt : -dt) / 1.2))
       // For whoever looks closer the land follows the ground of the scan further out.
-      if (wide) this.terrain.open(l.place.id, l.grown > 0.5)
+      if (wide && !block) this.terrain.open(l.place.id, l.grown > 0.5)
       // Only the scan one stands at is shown with its surroundings: those of its neighbours would stand in the picture.
       const want_ = this.walked && isActive ? this.walked.open : wide && (isActive || v.opens === l.place.id) ? v.open : 0
       // A room closes as fast as the camera leaves: it would fly through what is still there of the ceiling and the walls.
@@ -1322,9 +1355,9 @@ export class Splats {
       if (wide) {
         const to = disc(wide, l.piece.edge, l.open, l.grown > 0.5)
         l.fx.grow.value = to / l.piece.edge
-        this.terrain.spread(l.place.id, l.place.x + l.piece.x, l.place.z + l.piece.z, to)
+        if (!block) this.terrain.spread(l.place.id, l.place.x + l.piece.x, l.place.z + l.piece.z, to)
       }
-      if (metric || wide) {
+      if ((metric || wide) && !block) {
         // The ground comes first and goes last, at its own pace: every change of it re-lays the path.
         l.land = Math.min(1, Math.max(0, l.land + (t > 0.01 ? dt / 1.1 : -dt / 0.9)))
         this.terrain.setPatch(l.place.id, smooth(0, 1, l.land), look)
@@ -1344,7 +1377,7 @@ export class Splats {
       // Into a room one comes through its wall, and out again: what lies behind the way along it stays away as long as the eye is out there. The thing itself stays.
       const full = v.full(l.place)
       const wall = walled && mode === 'path' && aside < 3 * full ? Math.max(0, Math.min(1.6 * (v.dist - full), (v.dist - 0.75 * full) / 1.2)) : 0
-      const clear = Math.min(lerp(l.room?.clear ?? 0, l.room?.away ?? l.room?.clear ?? 0, smooth(1.02, 1.25, v.dist / full)), 0.8 * v.dist)
+      const clear = Math.min(lerp(l.room?.clear ?? 0, l.room?.away ?? l.room?.clear ?? 0, smooth(1.02, 1.25, v.dist / v.along(l.place))), 0.8 * v.dist)
       l.fx.nearCut.value = Math.max(this.front ? front * close : 0, wall, clear) / l.foot.scale
       if (wide) l.fx.wide.value.set(l.fx.wide.value.x, smooth(0, 1, l.grown), lerp(lerp(wide.alone, wide.low, smooth(0, 0.6, l.open)), wide.top, smooth(0, 1, l.grown)), this.front ? wide.aside * smooth(0, 0.6, close) : 0)
       if (isActive && scene?.setting === 'indoor') U.uGround.value.copy(l.ground).multiplyScalar(0.82)
@@ -1382,10 +1415,21 @@ export class Splats {
         g.multiplyScalar(U.uExag.value).applyQuaternion(l.foot.rotation.clone().invert())
       }
       // Water lies level, so what holds it does not lean with the hillside.
-      l.fx.lean.value = metric || waters.list(l.place).length ? 0 : 1
+      l.fx.lean.value = metric || block || waters.list(l.place).length ? 0 : 1
       if (waters.update(l.place, l, t, l.fx.tint.value)) l.settled = ''
       l.fx.dusk.value = 1 - 0.85 * close
-      if (l.room) this.rooms.show(l.place, wanted ? stands : t, l.group.position, v.eye, { tint: l.fx.tint.value, look: l.fx.look.value, dusk: l.fx.dusk.value }, l.ground)
+      if (l.room) this.rooms.show(l.place, wanted ? stands : t, l.group.position, v.eye, { tint: l.fx.tint.value, look: l.fx.look.value, dusk: l.fx.dusk.value }, l.ground, v.full(l.place), this.hall?.state(l.place), Math.min(t, this.drawn(l, drawn)))
+      const state_ = this.rooms.states.get(l.place.id)
+      if (l.fx.cut) l.fx.cut.value = state_?.cut ?? 1e3
+      if (l.fx.grown) l.fx.grown.value = state_?.grown ?? 1e3
+      if (l.fx.bound) {
+        // A ball cuts the points by itself.
+        l.fx.bound.value.set(...((!ball && this.rooms.bound(l.place)) || ([0, 0, 0] as const)))
+      }
+      if (block && state_ && t > 0 && state_.cut < 1e3 && state_.out < 1.5) {
+        const y = l.group.position.y + (state_.cut + 0.05) * (scene?.shift?.size ?? 1) * U.uExag.value
+        if (y < lid.x) lid.set(y, 9)
+      }
       landColour(l.fx.land.value, this.terrain.toneAt(mid.x, mid.z), l.ground, l.fx.tint.value)
       this.lay(l, v.dist)
       if ((close > 0 || wall > 0 || (l.room && t > 0)) && l.mesh) {
@@ -1404,11 +1448,14 @@ export class Splats {
       } else l.fx.gap.value.w = 0
       const e = l.fx.eye.value
       const land = l.fx.land.value
-      const state = t <= 0 ? 'hidden' : `${l.fx.tint.value.x.toFixed(2)},${l.fx.tint.value.z.toFixed(2)}|${land.x.toFixed(2)},${land.y.toFixed(2)}|${g.x.toFixed(3)},${g.z.toFixed(3)}|${t.toFixed(4)}|${l.fx.flow.value.x.toFixed(2)},${l.fx.flow.value.y.toFixed(3)},${l.fx.flow.value.z.toFixed(2)}|${close.toFixed(2)}|${l.fx.mist.value.toFixed(2)}|${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)}|${look}|${l.fx.crop.value.toFixed(3)}|${l.fx.bulk.value.y.toFixed(3)}|${l.fx.wash.value}|${l.fx.present.value.toFixed(2)}|${l.fx.nearCut.value.toFixed(2)}|${l.fx.subject.value.w && l.fx.subject.value.toArray().map((v) => v.toFixed(2))}|${l.fx.move.value}${wide ? `|${l.fx.wide.value.toArray().map((v) => v.toFixed(2))}|${l.fx.grow.value.toFixed(3)}` : `|${l.fx.gap.value.w.toFixed(2)}`}|${ball ? [...ball.c, ball.r].map((v) => v.toFixed(3)) : ''}|${l.foot.scale}`
+      const state = t <= 0 ? 'hidden' : `${l.fx.tint.value.x.toFixed(2)},${l.fx.tint.value.z.toFixed(2)}|${land.x.toFixed(2)},${land.y.toFixed(2)}|${g.x.toFixed(3)},${g.z.toFixed(3)}|${t.toFixed(4)}|${l.fx.flow.value.x.toFixed(2)},${l.fx.flow.value.y.toFixed(3)},${l.fx.flow.value.z.toFixed(2)}|${close.toFixed(2)}|${l.fx.mist.value.toFixed(2)}|${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)}|${look}|${l.fx.crop.value.toFixed(3)}|${l.fx.bulk.value.y.toFixed(3)}|${l.fx.wash.value}|${l.fx.present.value.toFixed(2)}|${l.fx.nearCut.value.toFixed(2)}|${l.fx.subject.value.w && l.fx.subject.value.toArray().map((v) => v.toFixed(2))}|${l.fx.move.value}${wide ? `|${l.fx.wide.value.toArray().map((v) => v.toFixed(2))}|${l.fx.grow.value.toFixed(3)}` : `|${l.fx.gap.value.w.toFixed(2)}`}|${l.fx.cut?.value.toFixed(2)},${l.fx.grown?.value.toFixed(2)},${l.fx.bound?.value.toArray().map((v) => v.toFixed(2))}|${ball ? [...ball.c, ball.r].map((v) => v.toFixed(3)) : ''}|${l.foot.scale}`
       if (l.mesh && state !== l.settled) {
         l.settled = state
         l.mesh.updateVersion()
+        if (l.room) l.sent = [...l.sent.slice(-40), [l.mesh.version, t]]
       }
+      // A house of its own stands around it: the land is that before the house, and whose place it takes is said there (house.ts).
+      if (block || overOf(l.place)) continue
       if (this.clear && room < PLACE_SLOTS) this.plan(l, room)
       // Houses make room for the ground of the scan itself, and for nothing more.
       if (!metric) this.grounds.push(wide ? { x: mid.x, z: mid.z, r: 0, on: +(t > 0.1), spots: l.rim && this.plotOf(l, wide), open: l.open, room: scene?.setting === 'indoor' } : { x: mid.x, z: mid.z, r: R, on: +(t > 0.1) })
@@ -1420,16 +1467,18 @@ export class Splats {
         slot++
       }
     }
-    // A room that one comes to before anything of its scan has: it stands all the same, or the land would be seen through it.
+    // A room that one comes to before anything of its scan has: it stands all the same, or the land would be seen through it. So do all rooms of a house
+    // that has opened, with a picture of what is in them on their floors.
     const { by } = v
-    if (by && !this.live.has(by.id) && roomOf(by)) {
-      const [x, z, close] = [by.x, by.z, active === by.id ? v.near : 0]
-      const stands = Math.min(risen(v.full(by), v.dist, Math.hypot(x - v.fx, z - v.fz)), entered(by, v.full(by), v.dist, v.fx, v.fz))
-      const look = gradeOf(by.scene)
-      this.rooms.show(by, stands, new THREE.Vector3(x - v.ox, this.base(by) * U.uExag.value, z - v.oz), v.eye, { tint: v.tint.clone().lerp(WHITE, 0.8 * close * beside.dawn), look: new THREE.Vector4(...look), dusk: 1 - 0.85 * close }, new THREE.Vector3(...graded(this.foot(by).color.toArray(), look)))
+    const others = this.hall?.opened() ?? []
+    for (const p of by && roomOf(by) && !others.includes(by) ? [by, ...others] : others) {
+      if (this.live.has(p.id)) continue
+      const [x, z, close] = [p.x, p.z, active === p.id ? v.near : 0]
+      const stands = Math.min(risen(v.full(p), v.dist, Math.hypot(x - v.fx, z - v.fz)), entered(p, v.full(p), v.dist, v.fx, v.fz))
+      const look = gradeOf(p.scene)
+      this.rooms.show(p, stands, new THREE.Vector3(x - v.ox, this.base(p) * U.uExag.value, z - v.oz), v.eye, { tint: v.tint.clone().lerp(WHITE, 0.8 * close * beside.dawn), look: new THREE.Vector4(...look), dusk: 1 - 0.85 * close }, new THREE.Vector3(...graded(this.foot(p).color.toArray(), look)), v.full(p), this.hall?.state(p), 0)
     }
-    const floor = this.hall.update(by, v)
-    if (floor) this.grounds.push(floor)
+    this.hall?.dress(this.rooms)
     for (const id of want) { const p = this.places.find((q) => q.id === id); if (p) this.rooms.fetch(p) }
     // The fog of a low view begins behind what is looked at and is full where the scan ends, so that its torn rim lies in the air of the
     // land. A fog that was chosen for a scan nearby is left as it is, as far as it is the thicker one.
@@ -1439,6 +1488,13 @@ export class Splats {
     }
     if (this.clear) for (; room < PLACE_SLOTS; room++) this.clear[room].w = 0
     for (; slot < PLACE_SLOTS; slot++) U.uPlace.value[slot].w = 0
+  }
+
+  /** How far the points of a scan are there in the picture itself, which follows some moments after what they are told: until then a picture lies on the floor. */
+  private drawn(l: Live, all: SplatAccumulator['mapping']) {
+    const q = l.mesh && all.find((m) => m.node === l.mesh)
+    if (!q) return 0
+    return (l.sent.filter(([v]) => v <= q.version).pop()?.[1] ?? 0) * smooth(500, 4000, q.count)
   }
 
   /** Two drone scans can show the same ground: 0027 reaches over all of 0030, 150 m further. Each has its own height and its own torn rim, so the
@@ -1534,6 +1590,8 @@ export class Splats {
   private raise = (l: Live) => (l.place.scene?.shift?.up ?? 0) - (l.up ?? 0)
   /** Ground height under a place, which a capture stands on. */
   base = (p: PlaceNode) => {
+    const floor = this.hall?.seat(p)
+    if (floor !== undefined) return floor
     const up = p.scene?.shift?.up ?? 0
     const l = this.live.get(p.id)
     if (this.foot(p).metric || l?.wide || this.stood.has(p.id)) {
@@ -1548,7 +1606,7 @@ export class Splats {
   dispose() {
     for (const l of [...this.live.values()]) this.drop(l)
     this.rooms.dispose()
-    this.hall.dispose()
+    this.hall?.dispose()
     this.spark.dispose()
   }
 }

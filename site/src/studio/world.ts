@@ -4,6 +4,7 @@ import { PHONE } from '../config'
 import { type Building, type Place, type PlaceNode, type SplatInfo, type World, house, meet } from '../journey'
 import { get, set } from '../store'
 import { type Stage, api, onView } from '../world/Scene'
+import { houses } from '../world/inside'
 import { U } from '../world/shared'
 import { moor } from '../world/shift'
 import { footing } from '../world/splats'
@@ -708,6 +709,7 @@ function view(w: Stage, cam: THREE.PerspectiveCamera, dt: number, gl: THREE.WebG
     p = undefined
   }
   ground.visible = !!p
+  houses.on = !p || running.on || now().camera === 'visitor'
   // The small picture, drawn below, needs them in any case.
   w.towns.group.visible = true
   if (p) {

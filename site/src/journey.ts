@@ -89,7 +89,7 @@ export interface Building {
   town?: string
   /** A point under its roof. */
   position: [number, number]
-  footprint?: { source?: string; outline: [number, number][]; courts?: [number, number][][] }
+  footprint?: { source?: string; outline: [number, number][]; courts?: [number, number][][]; /** Made by pipeline/roofs.py: see there. */ roof?: { rings: [number, number][][]; tops: [number, number, number][]; planes: number[][] } }
   door?: { at: [number, number]; faces?: number } | null
   eaves?: number
   look?: string
@@ -109,7 +109,7 @@ export interface BuildingNode extends Building {
   /** Where on the walk it comes, see spotOf(). Only where it has several rooms: a single one stays at its own spot. */
   spot?: { s: number; x: number; z: number }
   /** Its outline and its courts on the ground, its middle, and half its larger side, in metres. Only for one with several rooms. */
-  plan?: { rings: [number, number][][]; x: number; z: number; half: number }
+  plan?: { rings: [number, number][][]; x: number; z: number; half: number; /** The same as footprint.roof, in metres on the map. */ roof?: { rings: [number, number][][]; tops: [number, number, number][]; planes: number[][] } }
 }
 /** A town where paths meet. It belongs to none of them. */
 export interface Hub {
@@ -402,6 +402,8 @@ export interface Spot {
   day?: number
   /** This chapter is meant, and not only its first scan. */
   visit?: VisitNode
+  /** The building is meant, and not only its first room. */
+  house?: boolean
 }
 /** What an address points at: the id of a place, of a building (its first room), of a visit (its first scan) or of a stage. `s` is the exact metre, if it is known. */
 export function locate(world: World, hash: string, s?: number): Spot | undefined {
@@ -416,7 +418,7 @@ export function locate(world: World, hash: string, s?: number): Spot | undefined
   const visit = world.visits.find((v) => v.id === id)
   if (visit) return { place: visit.places[0], visit }
   const house = world.buildings.find((b) => b.id === id)
-  if (house) return { place: house.rooms[0] }
+  if (house) return { place: house.rooms[0], house: true }
   const stage = world.route.stages.findIndex((q) => q.id === id)
   // One metre in, or rounding could end in the day before.
   if (stage < 0) return
@@ -451,6 +453,8 @@ export function house(list: Building[], places: PlaceNode[], route: Route, stage
         const rings = [b.footprint.outline, ...(b.footprint.courts ?? [])].map((r) => r.map((q) => project(q[0], q[1])))
         const [[x0, x1], [z0, z1]] = [0, 1].map((k) => { const all = rings[0].map((q) => q[k]); return [Math.min(...all), Math.max(...all)] })
         node.plan = { rings, x: (x0 + x1) / 2, z: (z0 + z1) / 2, half: Math.max(x1 - x0, z1 - z0) / 2 + 1 }
+        const { roof } = b.footprint
+        if (roof) node.plan.roof = { ...roof, rings: roof.rings.map((r) => r.map((q) => project(q[0], q[1]))), tops: roof.tops.map(([lon, lat, h]) => [...project(lon, lat), h]) }
       }
     }
     rooms.forEach((p, i) => Object.assign(p, { of: node, nth: i }))

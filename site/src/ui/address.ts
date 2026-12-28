@@ -33,8 +33,10 @@ const url = (h: string) => (h ? '#' + h : location.pathname + location.search)
 const entry = (): Entry => ({ n, s: rigRef.current?.s, ...(close && { close }) })
 
 function wanted(world: World) {
-  const { mode, active, stage, visit } = get()
+  const { mode, active, stage, visit, above } = get()
   if (mode === 'overview') return ''
+  // Down in its first room that has an address of its own.
+  if (mode === 'path' && above) return above
   // Where a day begins beside the last scan of the day before, the address is the day: that scan's own would lead back into the other.
   const at = active ? world.byId.get(active) : undefined
   if (active && (mode !== 'path' || !at || dayOf(world, at) === stage)) return active
@@ -52,7 +54,8 @@ function write(world: World) {
   if (!rigRef.current?.running) return settle(world)
   const h = wanted(world)
   const place = world.byId.get(h)
-  document.title = place ? `${titled(place)}, ${world.journey.title}` : TITLE
+  const name = place ? titled(place) : world.buildings.find((b) => b.id === h)?.name
+  document.title = name ? `${name}, ${world.journey.title}` : TITLE
   if (days) {
     // Something was chosen in the days panel: its entry becomes the new place.
     days = false
@@ -97,8 +100,9 @@ export function say(notice: string) {
 export const LOST = 'That stop is not on this walk.'
 
 /** Goes where a spot says. */
-function go({ place, s, day, visit }: Spot) {
+function go({ place, s, day, visit, house }: Spot) {
   if (visit) rigRef.current?.toVisit(visit)
+  else if (place && house) rigRef.current?.toHouse(place)
   else if (place) api.visit(place)
   else if (day !== undefined) rigRef.current?.toDay(day)
   else rigRef.current?.jump(s!)
@@ -178,7 +182,7 @@ export function followAddress(world: World) {
       again = undefined
       setTimeout(() => get().mode === 'path' && get().active === p.id && rigRef.current?.explore(p), 1200)
     }
-    if (a.mode !== b.mode || a.active !== b.active || a.stage !== b.stage || a.visit !== b.visit || a.stagesOpen !== b.stagesOpen) settle(world)
+    if (a.mode !== b.mode || a.active !== b.active || a.stage !== b.stage || a.visit !== b.visit || a.above !== b.above || a.stagesOpen !== b.stagesOpen) settle(world)
     if (a.km === b.km) return
     clearTimeout(rest)
     rest = window.setTimeout(keep, 700)
