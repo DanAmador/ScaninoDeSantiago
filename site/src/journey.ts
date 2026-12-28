@@ -1,4 +1,5 @@
-import { DATA_BASE } from './config'
+import type { Room } from './world/room'
+import { DATA_BASE, timeZoneAt } from './config'
 import { file } from './net'
 import type { Setup } from './world/setup'
 import type { Around, Wide } from './world/wide'
@@ -69,7 +70,77 @@ export interface Place {
   stand?: { across?: number; tall?: number; edge?: number; /** East, up, south of the place. */ focus?: Vec3; azimuth?: number; pitch?: number; distance?: number; /** Dan stands to the right (1) or left (-1). */ side?: number; /** Metres above its ground from which on nothing of it is shown. */ top?: number; /** Where sky sticks to the top of the subject: from the first height on (metres above its ground) only what is not pale is shown, and up to the second, which then counts instead of `top`. */ end?: [number, number]; /** Metres above its ground up to which nothing is shown: reflections in a floor. */ floor?: number; /** Metres before the eye that stay free of it, seen from the path. */ front?: number; /** Metres that Dan stands higher than the land, where its ground does. */ foot?: number; /** Where Dan stands: metres to the right of its middle, and towards the eye. */ dan?: [number, number]; /** There is no free spot for the drawn Dan beside it, or none on upright screens. */ alone?: 'all' | 'tall'; /** Phone scans: shown further out than their subject. */ wide?: Wide; /** Somebody sitting in it, or a bench, that does not step out of the way of the camera in pieces: metres east and south, and how far around. */ whole?: [number, number, number] }
   /** How it is shown. Missing values mean the usual picture. */
   scene?: Setup
+  /** The building it was made in: an id of Journey.buildings. */
+  inside?: string
+  /** The room that an indoor scan was made in. */
+  room?: Room
   studio?: StudioInfo
+}
+/** A house with rooms that were scanned, see pipeline/buildings.py. Readers that do not know it go on without. */
+export interface Building {
+  /** Used in links, and different from every id of a place or a stage. */
+  id: string
+  /** Only once it is confirmed that this is where it was. */
+  name?: string
+  named?: boolean
+  /** "Inside the Museo do Pobo Galego", not "Inside Museo do Pobo Galego". */
+  the?: boolean
+  /** The village, for the words without a name. */
+  town?: string
+  /** A point under its roof. */
+  position: [number, number]
+  footprint?: { source?: string; outline: [number, number][]; courts?: [number, number][][] }
+  door?: { at: [number, number]; faces?: number } | null
+  eaves?: number
+  look?: string
+  /** Its rooms, in the order of the visit. */
+  stops: string[]
+  /** Scans of the same building from outside. */
+  outside?: string[]
+  /** arranged: how its rooms lie beside each other was made up, because nobody knows it. */
+  layout?: 'arranged' | 'known'
+  /** passing: it comes where the walk passes. later: once the path has come back to its town, see Visit. Only told: the walk goes by the visits. */
+  when?: string
+  /** In the studio only: when its answers were saved. */
+  rev?: number
+}
+export interface BuildingNode extends Building {
+  rooms: PlaceNode[]
+  /** Where on the walk it comes, see spotOf(). Only where it has several rooms: a single one stays at its own spot. */
+  spot?: { s: number; x: number; z: number }
+  /** Its outline and its courts on the ground, its middle, and half its larger side, in metres. Only for one with several rooms. */
+  plan?: { rings: [number, number][][]; x: number; z: number; half: number }
+}
+/** A town where paths meet. It belongs to none of them. */
+export interface Hub {
+  /** Different from every id of a place, a stage, a building and a visit. */
+  id: string
+  name: string
+  position: [number, number]
+}
+/** A path is in that town after one of its stages: between two of them, or, after its last one, because it ends there or has come back. */
+export interface Visit {
+  hub: string
+  after?: string
+  /** Instead of `after`: the path starts there, with this stage. */
+  before?: string
+  /** Stops of the path that belong to it, in their order. */
+  stops?: string[]
+  /** Only for a visit that is a chapter of its own: with a link, a name and a row among the days. */
+  id?: string
+  name?: string
+}
+/** A visit with scans on this walk. They stand 1, 2, 3 ... m behind the end of its stage. */
+export interface VisitNode extends Visit {
+  town: Hub
+  places: PlaceNode[]
+  /** The stage before it, as an index. */
+  stage: number
+  /** How many scans of other visits after that stage come first, and how many there are in all of them. */
+  at: number
+  of: number
+  /** Behind the end of the path, where no path leads any more, and a chapter of its own: the path has come back. */
+  back: boolean
 }
 export interface GuidedPath {
   id: string
@@ -77,12 +148,15 @@ export interface GuidedPath {
   type: string
   stages: string[]
   stops: string[]
+  visits?: Visit[]
 }
 export interface Journey {
   title: string
   stages: Stage[]
   places: Place[]
   paths: GuidedPath[]
+  buildings?: Building[]
+  hubs?: Hub[]
 }
 export interface SplatInfo {
   points: number
@@ -124,14 +198,21 @@ const json = async <T,>(name: string): Promise<T> => JSON.parse(new TextDecoder(
 export interface PlaceNode extends Place {
   x: number
   z: number
-  /** Position along the guided path, in route metres. */
+  /** Position along the guided path, in route metres. That of a scan in a visit after the last stage lies behind the end of the path. */
   s: number
+  /** Where the path passes it, in route metres: for everything that has to do with the land. The same as `s`, but for a scan in a visit. */
+  pass: number
+  /** The visit it belongs to. */
+  visit?: VisitNode
   /** When it was captured, or when the walk passed it. */
   when: number
   /** The moment whose light falls on it, if another was chosen. */
   lit?: number
   nearest: [number, number]
   splat?: Asset
+  /** The building it is a room of, and which of its rooms, from 0. */
+  of?: BuildingNode
+  nth?: number
 }
 
 /** The guided path flattened into arrays, in metres east/south of the origin. */
@@ -280,6 +361,7 @@ export class Route {
   }
 
   stageStart = (i: number) => this.s[this.first[i]]
+  stageEnd = (i: number) => this.s[(this.first[i + 1] ?? this.s.length) - 1]
 }
 
 /** Written by pipeline/bake_names.py */
@@ -306,6 +388,9 @@ export interface World {
   places: PlaceNode[]
   byId: Map<string, PlaceNode>
   stops: PlaceNode[]
+  buildings: BuildingNode[]
+  hubs: Hub[]
+  visits: VisitNode[]
   info: Record<string, SplatInfo>
 }
 
@@ -315,8 +400,10 @@ export interface Spot {
   s?: number
   /** The start of this day is meant, not an exact metre: the rig knows where that is. */
   day?: number
+  /** This chapter is meant, and not only its first scan. */
+  visit?: VisitNode
 }
-/** What an address points at: the id of a place or of a stage. `s` is the exact metre, if it is known. */
+/** What an address points at: the id of a place, of a building (its first room), of a visit (its first scan) or of a stage. `s` is the exact metre, if it is known. */
 export function locate(world: World, hash: string, s?: number): Spot | undefined {
   let id = hash.replace(/^#/, '')
   try {
@@ -326,10 +413,102 @@ export function locate(world: World, hash: string, s?: number): Spot | undefined
   }
   const place = world.byId.get(id)
   if (place) return { place }
+  const visit = world.visits.find((v) => v.id === id)
+  if (visit) return { place: visit.places[0], visit }
+  const house = world.buildings.find((b) => b.id === id)
+  if (house) return { place: house.rooms[0] }
   const stage = world.route.stages.findIndex((q) => q.id === id)
   // One metre in, or rounding could end in the day before.
   if (stage < 0) return
   return s !== undefined && world.route.at(s).stage === stage ? { s } : { s: world.route.stageStart(stage) + 1, day: stage }
+}
+
+/** Where on the walk a building comes: where the first of its rooms passes, by where they were scanned. All of its rooms go together, so nothing
+ *  else may work this out, and never for one room alone. */
+export function spotOf(b: BuildingNode, route: Route, stages: Stage[], project: (lon: number, lat: number) => [number, number]) {
+  const all = b.rooms.map((p) => route.nearest(...project(p.position[0], p.position[1]), stages.findIndex((s) => s.id === p.stage)))
+  const i = Math.min(...all)
+  return { s: route.s[i], x: route.x[i], z: route.z[i] }
+}
+
+/** The buildings with those of their rooms that are on this walk. A room knows its building and its number. Called again by the studio, where
+ *  the answers can change. elsewhere: scans that only another path has. */
+export function house(list: Building[], places: PlaceNode[], route: Route, stages: Stage[], project: (lon: number, lat: number) => [number, number], elsewhere?: Set<string>) {
+  const byId = new Map(places.map((p) => [p.id, p]))
+  const there = (id: string, b: Building) => {
+    const p = byId.get(id)
+    if (!p && !elsewhere?.has(id)) console.warn(`${b.id}: there is no scan ${id} for it`)
+    return p
+  }
+  for (const p of places) p.of = p.nth = undefined
+  return list.flatMap((b): BuildingNode[] => {
+    const rooms = b.stops.flatMap((id) => there(id, b) ?? []).filter((p) => p.splat && p.inside === b.id)
+    if (!rooms.length) return []
+    const node: BuildingNode = { ...b, rooms }
+    if (rooms.length > 1) {
+      node.spot = spotOf(node, route, stages, project)
+      if (b.footprint) {
+        const rings = [b.footprint.outline, ...(b.footprint.courts ?? [])].map((r) => r.map((q) => project(q[0], q[1])))
+        const [[x0, x1], [z0, z1]] = [0, 1].map((k) => { const all = rings[0].map((q) => q[k]); return [Math.min(...all), Math.max(...all)] })
+        node.plan = { rings, x: (x0 + x1) / 2, z: (z0 + z1) / 2, half: Math.max(x1 - x0, z1 - z0) / 2 + 1 }
+      }
+    }
+    rooms.forEach((p, i) => Object.assign(p, { of: node, nth: i }))
+    return [node]
+  })
+}
+
+/** The visits of a path with those of their scans that are on this walk. A scan knows its visit. The rooms of a building go in their order there. */
+export function meet({ visits = [] }: GuidedPath, hubs: Hub[], stops: PlaceNode[], stages: Stage[]) {
+  const byId = new Map(stops.map((p) => [p.id, p]))
+  for (const p of stops) p.visit = undefined
+  const nodes = visits.flatMap((v): VisitNode[] => {
+    if (v.before) return []
+    const town = hubs.find((h) => h.id === v.hub)
+    const stage = stages.findIndex((s) => s.id === v.after)
+    if (!town || stage < 0) return console.warn(`a visit to ${v.hub} after ${v.after}: there is no such ${town ? 'day' : 'town'}`), []
+    const places = (v.stops ?? []).flatMap((id) => {
+      const p = byId.get(id)
+      if (p && !p.visit && p.splat) return p
+      console.warn(`${v.id ?? v.hub}: there is no scan ${id} for it`)
+      return []
+    })
+    if (!places.length) return []
+    const rooms = new Map<BuildingNode, PlaceNode[]>()
+    for (const p of places) if (p.of) rooms.set(p.of, [...(rooms.get(p.of) ?? []), p].sort((a, b) => a.nth! - b.nth!))
+    const row = places.map((p) => (p.of ? rooms.get(p.of)!.shift()! : p))
+    const node: VisitNode = { ...v, town, places: row, stage, at: 0, of: 0, back: stage === stages.length - 1 && !!v.id }
+    for (const p of row) p.visit = node
+    return [node]
+  })
+  for (const v of nodes) for (const w of nodes) if (w.stage === v.stage) {
+    if (w === v) v.at = v.of
+    v.of += w.places.length
+  }
+  return nodes
+}
+/** The day a scan belongs to, as an index: that of its visit, or else the one that passed nearest to it. */
+export function dayOf({ route }: World, p: PlaceNode) {
+  const i = p.visit ? p.visit.stage : route.stages.findIndex((s) => s.id === p.stage)
+  return i < 0 ? route.at(p.s).stage : i
+}
+/** A scan in a visit that was made on another date than the day before it: neither that day nor the next one. */
+export function apart({ route }: World, p: PlaceNode) {
+  if (!p.visit) return false
+  const tz = timeZoneAt(p.position[1])
+  const [a, b] = [p.when, Date.parse(route.stages[p.visit.stage].start)].map((t) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(t))
+  return a !== b
+}
+/** The chapters after the last day: the path has come back to a town. */
+export const chaptersOf = (world: World) => world.visits.filter((v) => v.back)
+/** What lies before and behind a spot of the walk, by its number: days count from 0, and the first chapter after them comes after the last. own: a day
+ *  between two of the walk, of which the one before is not over yet, see apart(). */
+export function besides(world: World, stage: number, visit?: VisitNode, own = false) {
+  const n = world.route.stages.length
+  const all = n + chaptersOf(world).length
+  const i = visit?.back ? n + chaptersOf(world).indexOf(visit) : stage
+  const [a, b] = [own && !visit?.back ? i : i - 1, i + 1]
+  return { back: a < 0 ? undefined : a, on: b < all ? b : undefined }
 }
 
 export async function loadWorld(): Promise<World> {
@@ -348,14 +527,22 @@ export async function loadWorld(): Promise<World> {
     -(lat - terrain.origin[1]) * terrain.mPerLat,
   ]
   const route = new Route(stages, project)
-  const places = journey.places.filter((p) => p.display !== 'none').map((p): PlaceNode => {
+  // Of several paths this walk goes one: what only the others have is not on it.
+  const on = new Set(path.stops)
+  const elsewhere = new Set<string>()
+  const mine = (p: Place) => on.has(p.id) || !p.stage || path.stages.includes(p.stage) || (elsewhere.add(p.id), false)
+  const places = journey.places.filter((p) => p.display !== 'none' && mine(p)).map((p): PlaceNode => {
     const [x, z] = project(p.position[0], p.position[1])
     const stage = stages.findIndex((s) => s.id === p.stage)
     const i = route.nearest(x, z, stage)
-    const node: PlaceNode = { ...p, name: p.scene?.about?.name ?? p.name, x, z, s: route.s[i], when: p.date ? Date.parse(p.date) : route.time[i], nearest: [route.x[i], route.z[i]], splat: p.assets.find((a) => a.type === 'splat') }
-    moor(node, x, z, route, stage)
+    const node: PlaceNode = { ...p, name: p.scene?.about?.name ?? p.name, x, z, s: route.s[i], pass: route.s[i], when: p.date ? Date.parse(p.date) : route.time[i], nearest: [route.x[i], route.z[i]], splat: p.assets.find((a) => a.type === 'splat') }
     return node
   })
+  const buildings = house(journey.buildings ?? [], places, route, stages, project, elsewhere)
   const byId = new Map(places.map((p) => [p.id, p]))
-  return { journey, terrain, route, places, byId, stops: path.stops.flatMap((id) => byId.get(id) ?? []), info, names, words }
+  const stops = path.stops.flatMap((id) => byId.get(id) ?? [])
+  const hubs = journey.hubs ?? []
+  const visits = meet(path, hubs, stops, stages)
+  for (const p of places) moor(p, p.x, p.z, route, stages.findIndex((s) => s.id === p.stage))
+  return { journey, terrain, route, places, byId, stops, buildings, hubs, visits, info, names, words }
 }

@@ -142,7 +142,7 @@ export function danOf(c: Ctx, e = c.e): { at: Vec3; yaw: number } {
 // ---- the path
 /** A spot of the path, `ds` metres past where the walk stops. */
 export function onPath(c: Ctx, ds: number) {
-  const q = c.world.route.at(c.p.s + ds)
+  const q = c.world.route.at(c.p.pass + ds)
   const [x, z] = [q.x - c.p.x, q.z - c.p.z]
   return new THREE.Vector3(x, c.high(x, z), z)
 }
@@ -151,7 +151,8 @@ export const MOST = 5000
 let known: { key: string; from: number; whole: number; gone: number } | undefined
 /** Metres of path at which it appears, stands whole and is gone. When nobody chose them, what the walk does by itself. */
 export function comes(c: Ctx, e = c.e) {
-  const own = e.scene?.come
+  // In a visit there are no metres of path to count, so what was chosen has no effect there, see splats.ts.
+  const own = c.p.visit ? undefined : e.scene?.come
   if (own?.from !== undefined || own?.whole !== undefined || own?.gone !== undefined) return { ...COME, ...own, chosen: true }
   const { rig } = site.stage!
   const { way } = rig
@@ -164,7 +165,7 @@ export function comes(c: Ctx, e = c.e) {
     }
     // No further than the path goes, and than can be written down.
     const first = (dir: number) => {
-      let ds = Math.min(MOST, Math.floor((dir < 0 ? c.p.s : c.world.route.length - c.p.s) / 10) * 10)
+      let ds = Math.min(MOST, Math.floor((dir < 0 ? Math.min(c.p.s, c.world.route.length) : Math.max(0, c.world.route.length - c.p.s)) / 10) * 10)
       while (ds > 0 && up(dir * ds) <= 0.01) ds -= 10
       return Math.max(ds, 10)
     }

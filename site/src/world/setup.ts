@@ -32,6 +32,8 @@ export interface Setup {
   checked?: string[]
   /** covered: a roof but open sides. Drawn like outdoor. */
   setting?: 'outdoor' | 'indoor' | 'covered'
+  /** The building it was made in. For the studio only: the journey has it beside the scene (Place.inside). */
+  inside?: string
   move?: 'orbit' | 'path'
   look?: {
     /** In stops: 1 is twice as bright. */

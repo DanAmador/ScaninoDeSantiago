@@ -2,7 +2,7 @@ import { useFrame, useStore as useCanvas, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useState } from 'react'
 import * as THREE from 'three'
 import { DEFAULT_METRES_PER_UNIT, PHONE } from '../config'
-import { type PlaceNode, type World, locate } from '../journey'
+import { type PlaceNode, type VisitNode, type World, locate } from '../journey'
 import { later } from '../net'
 import { remember, resumeAt, watch } from '../recover'
 import { get, set } from '../store'
@@ -21,6 +21,7 @@ import { Splats } from './splats'
 import { type Box, Terrain } from './terrain'
 import { Towns } from './towns'
 import { waters } from './water/waters'
+import { houseOf } from '../ui/words'
 
 const ss = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
@@ -45,9 +46,9 @@ const bide = async (work: Promise<unknown>) => {
   for (let ms = 0; !over && ms < (get().waiting ? 1500 : 8000); ms += 50) await new Promise((r) => setTimeout(r, 50))
 }
 
-/** Land and houses around the walk, and where it is going to land. Behind the still picture nobody sees them rise, so there they stand at once. */
+/** Land and houses around the walk, and where it is going to come down. Behind the still picture nobody sees them rise, so there they stand at once. */
 function lay({ terrain, towns, rig, origin }: Stage, dt = 3) {
-  const at = [rig.pose.x, rig.pose.z, rig.pose.dist, origin.x, origin.z, rig.landing()] as const
+  const at = [rig.pose.x, rig.pose.z, rig.pose.dist, origin.x, origin.z, rig.coming()] as const
   terrain.update(dt, ...at)
   towns.update(dt, ...at)
 }
@@ -308,6 +309,7 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
       let best: PlaceNode | undefined
       let bd = 26
       for (const p of world.places) {
+        if (hides(p) && !((w.splats.live.get(p.id)?.form ?? 0) > 0.3)) continue
         // Beside a scan a press on it does nothing: it is explored with the button, or by turning it.
         if (get().mode === 'path' && get().active === p.id && w.rig.near > 0.6) continue
         const q = screen(p)
@@ -457,8 +459,8 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     U.uFog.value = 0.27 / Math.max(rig.pose.dist, 6500)
     U.uProgress.value = rig.s
     U.uRoom.value = rig.room
-    const visit = rig.visiting
-    const own = act && visit?.p.id !== act ? world.byId.get(act)! : undefined
+    const stop = rig.visiting
+    const own = act && stop?.p.id !== act ? world.byId.get(act)! : undefined
     const now = own ? own.lit ?? own.when : rig.moment
     const T = world.terrain
     w.light.update(dt, now, T.origin[1] - rig.pose.z / T.mPerLat, T.origin[0] + rig.pose.x / T.mPerLon, rig.landingIn)
@@ -470,12 +472,15 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     lay(w, get().ready ? dt : undefined)
     ribbon.update(origin.x, origin.z, rig.pose.dist, rig.pose.x, rig.pose.z)
     world.places.forEach((p, i) => {
-      markers.fade[i] = 1 - ss(0.3, 0.8, splats.formOf(p.id))
+      // One mark for a building: it goes while any of its rooms is there.
+      markers.fade[i] = hides(p) ? 0 : 1 - ss(0.3, 0.8, p.of?.spot ? Math.max(...p.of.rooms.map((q) => splats.formOf(q.id))) : splats.formOf(p.id))
     })
     w.scenery.update(dt, scene as THREE.Scene, camera, rig, origin)
     markers.fade[world.places.length] = w.scenery.light
     markers.update(origin.x, origin.z, world.route.at(rig.s))
-    splats.update(dt, { fx: rig.pose.x, fz: rig.pose.z, dist: rig.pose.dist, ox: origin.x, oz: origin.z, speed: rig.speed, ground: height, near: rig.near, open: rig.open, opens: rig.opens, focus: rig.focus, full: rig.full, eye: camera.position, tall: Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360), tint: w.light.tint, ahead: rig.ahead() })
+    splats.update(dt, { fx: rig.pose.x, fz: rig.pose.z, dist: rig.pose.dist, ox: origin.x, oz: origin.z, speed: rig.speed, ground: height, near: rig.near, open: rig.open, opens: rig.opens, focus: rig.focus, full: rig.full, eye: camera.position, tall: Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360), tint: w.light.tint, ahead: rig.ahead(), by: rig.now.by?.p, rooms: rig.rooms() })
+    // Between the walls of a room nothing of the land can be seen, so none of it is drawn.
+    for (const g of [terrain.group, w.towns.group, ribbon.group, w.sky]) g.visible = !splats.rooms.inside
 
     w.finder.update(dt)
 
@@ -492,7 +497,9 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     const steep = rig.pose.pitch > 0.62 && rig.pose.dist < 60000
     const brightSky = !steep && e > (st.brightSky ? 4 : 6)
     const stage = rig.stage
-    if (st.brightSky !== brightSky || st.km !== km || st.stage !== stage || st.zoom !== zoom) set({ brightSky, s: rig.s, km, stage, time: here.time, lat: here.lat, zoom })
+    const visit = rig.town
+    const { rests } = rig
+    if (st.visit !== visit || !!st.rests !== rests || (visit?.back && Math.abs(st.s - rig.s) > 0.1) || st.brightSky !== brightSky || st.km !== km || st.stage !== stage || st.zoom !== zoom) set({ brightSky, s: rig.s, km, stage, visit, rests, time: here.time, lat: here.lat, zoom })
     const up = st.mode === 'path' ? rig.now.up ?? 0 : 0
     const ending = up > 0.85 && !rig.flying ? 2 : up > 0.02 ? 1 : 0
     if (st.ending !== ending) set({ ending })
@@ -500,21 +507,25 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
     const { goal } = w
     const [a, b] = [before, (before = rig.s)]
     const arrived = !!goal && st.mode === 'path' && a < goal.s && b >= goal.s && b - a < STRIDE
+    // And back to one, where the way over the land is over its top. Not for a link that begins there, nor going backwards.
+    const [home, back] = [town, (town = st.mode === 'overview' ? undefined : visit)]
+    const returned = st.mode === 'path' && !!back?.back && home !== back && a < b && b - a < STRIDE
     // A new day is announced once, near its start and away from the scans.
     if (rig.begun) {
-      announced = rig.begun.stage
+      if (!rig.begun.visit) announced = rig.begun.stage
       set({ title: { ...rig.begun, asked: performance.now() } })
       rig.begun = undefined
     } else if (arrived) set({ title: { stage: goal!.stage, asked: performance.now(), arrival: true } })
+    else if (returned) set({ title: { stage, asked: performance.now(), visit: back } })
     else if (st.mode === 'overview') announced = -1
-    else if (st.mode === 'path' && !visit && !act && here.stage !== announced && !st.title?.arrival) {
+    else if (st.mode === 'path' && !stop && !visit?.back && !act && here.stage !== announced && !st.title?.arrival) {
       const into = rig.s - world.route.stageStart(here.stage)
       if (into > 9000) announced = here.stage
       else if (rig.clearance > 1000 && rig.now.near < 0.02 && !rig.flying) set({ title: { stage: (announced = here.stage) } })
     }
     // What was set just now is not yet in st.
     const { title } = get()
-    if (title?.asked !== undefined ? performance.now() - title.asked > shows(title) || st.mode !== 'path' || (title.arrival && act && rig.s < goal!.s) : title && title === st.title && (act || rig.now.near > 0.12 || st.mode !== 'path' || title.stage !== here.stage)) set({ title: undefined })
+    if (title?.asked !== undefined ? performance.now() - title.asked > shows(title) || st.mode !== 'path' || (title.arrival && act && rig.s < goal!.s) || (title.visit && title.visit !== visit) : title && title === st.title && (act || rig.now.near > 0.12 || st.mode !== 'path' || title.stage !== here.stage)) set({ title: undefined })
     layoutLabels(world, labels.current, rig)
   })
   return null
@@ -522,10 +533,14 @@ export function Scene({ world, labels }: { world: World; labels: React.RefObject
 
 export const api: { screen: (p: PlaceNode, lift?: number) => { x: number; y: number } | undefined; visit: (p: PlaceNode) => void; press: (p: PlaceNode) => void; /** Is Dan here? For whoever cannot point at them. */ ask: (id: string) => boolean } = { screen: () => undefined, visit: () => {}, press: () => {}, ask: () => false }
 let hovered: string | undefined
+/** The further rooms of a building have no mark and no name on the map: the first one stands for all of them. */
+const hides = (p: PlaceNode) => !!p.of?.spot && p.nth! > 0
 /** The last day whose title was shown. */
 let announced = -1
 /** Where the walk was in the frame before. */
 let before = 0
+/** And in which town. */
+let town: VisitNode | undefined
 /** Metres of path in one step, up to which the walk has come by there: also from one scan to the next, but not to another day. */
 const STRIDE = 6000
 /** Milliseconds a title stays, as in style.css. */
@@ -556,6 +571,7 @@ function layoutLabels(world: World, root: HTMLDivElement | null, rig: Rig) {
   const ahead = get().mode === 'path' && rig.near < 0.3 ? rig.neighbour(1)?.id : undefined
   if (get().mode !== 'place' && !get().title) {
     for (const p of world.places) {
+      if (hides(p)) continue
       const hov = p.id === hovered && rig.near < 0.6
       const d = Math.hypot(p.x - rig.pose.x, p.z - rig.pose.z)
       if (!hov && (rig.pose.dist > 16000 || !p.assets.length || rig.near > 0.6 || d > (p.id === ahead ? 9000 : 600 + rig.pose.dist * 0.9))) continue
@@ -573,11 +589,11 @@ function layoutLabels(world: World, root: HTMLDivElement | null, rig: Rig) {
     const el = kids[n++]
     const { loading } = get()
     const pct = loading[s.p.id]
-    const note = !s.p.assets.length ? (__STUDIO__ ? 'from the air, not ready yet' : '') : pct !== undefined && pct < 1 && s.d < 1500 && s.p.id !== ahead ? 'gathering…' : s.p.id === ahead && s.p.s - rig.s > 300 ? `in ${((s.p.s - rig.s) / 1000).toFixed(1)} km` : ''
+    const note = !s.p.assets.length ? (__STUDIO__ ? 'from the air, not ready yet' : '') : pct !== undefined && pct < 1 && s.d < 1500 && s.p.id !== ahead ? 'gathering…' : s.p.id === ahead && !s.p.visit?.back && s.p.s - rig.s > 300 ? `in ${((s.p.s - rig.s) / 1000).toFixed(1)} km` : ''
     if (el.dataset.id !== s.p.id || el.dataset.note !== note) {
       el.dataset.id = s.p.id
       el.dataset.note = note
-      el.firstElementChild!.textContent = s.p.name
+      el.firstElementChild!.textContent = s.p.of?.spot ? houseOf(s.p.of) : s.p.name
       el.lastElementChild!.textContent = note
     }
     el.style.transform = `translate(${Math.min(innerWidth - 90, Math.max(90, s.x)).toFixed(1)}px, ${(s.y - 16).toFixed(1)}px) translate(-50%, -100%)`

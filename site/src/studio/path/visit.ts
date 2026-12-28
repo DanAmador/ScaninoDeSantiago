@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { coming } from '../../world/setup'
-import { beyond, risen, shut } from '../../world/splats'
-import { type Stop, type Way, most, smooth } from '../../world/way'
+import { entered, risen, shut } from '../../world/splats'
+import { type Stop, type Way, most } from '../../world/way'
 import { site } from '../frame'
 import type { Ctx } from '../handles/look'
 import { sphere, track } from '../handles/parts'
@@ -96,9 +96,9 @@ function past(c: Ctx, side: 0 | 1, share: number): At {
   above(c, eye, look, m.by?.chosen ? m.near : 0)
   // Under way the horizon is in the picture, see rig.ts.
   look.y += dist * 0.05 * (1 - m.close)
-  const up = coming(c.p.scene, m.s - c.p.s) ?? risen(v.full, dist, Math.hypot(c.p.x - x, c.p.z - z))
+  const up = (c.p.visit ? undefined : coming(c.p.scene, m.s - c.p.s)) ?? risen(v.full, dist, Math.hypot(c.p.x - x, c.p.z - z))
   // A room or an alley stands only for whoever is almost inside, see splats.ts.
-  const inside = shut(c.p) ? 1 - smooth(Math.log(1.18), Math.log(1.65), Math.log(Math.hypot(dist, 1.5 * beyond(c.p, x, z)) / v.full)) : 1
+  const inside = shut(c.p) ? entered(c.p, v.full, dist, x, z) : 1
   return { eye, look, close: m.close, form: Math.min(up, inside), on: { stop: v, u }, lens, blur, fog }
 }
 function along(c: Ctx, t: number, tall: boolean): At {

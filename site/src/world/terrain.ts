@@ -438,6 +438,21 @@ void main() {
     }
   }
 
+  // Between the rooms of a building lies one calm floor, see hall.ts.
+  if (uHall.w > 0.0) {
+    vec2 q = (vWorld.xz - uHall.xy) / (2.0 * uHall.z) + 0.5;
+    if (q.x > 0.0 && q.y > 0.0 && q.x < 1.0 && q.y < 1.0) {
+      float in_ = textureLod(uHallMap, q, 0.0).r;
+      // Large slabs, hardly seen, so that it is a floor and not a sheet of paper; and a darker line where the building ends.
+      vec2 slab = (vWorld.xz - uHall.xy) / 1.6;
+      vec2 off_ = abs(fract(slab) - 0.5), wide_ = max(fwidth(slab), vec2(1e-4));
+      float joint = max(smoothstep(0.485 - wide_.x, 0.495, off_.x) / (1.0 + 20.0 * wide_.x), smoothstep(0.485 - wide_.y, 0.495, off_.y) / (1.0 + 20.0 * wide_.y));
+      vec3 stone = vec3(0.47, 0.435, 0.385) * (0.97 + 0.06 * hash12(floor(slab) + 7.0)) * (1.0 - 0.14 * joint);
+      stone *= mix(0.62, 1.0, smoothstep(0.45, 0.95, in_));
+      col = mix(col, stone * (skyFill() + 0.75 * max(uSun.y, 0.0) * smoothstep(-0.02, 0.05, uSun.y) * sunLight()), smoothstep(0.15, 0.45, in_) * uHall.w);
+    }
+  }
+
   float f = haze(dist, vH);
   float edgeKm = uFine > 0.5 ? 0.0 : smoothstep(15000.0, 32000.0, vD + (n1 - 0.5) * 2500.0);
   col = mix(col, air, clamp(max(f, edgeKm), 0.0, 1.0));
@@ -1164,8 +1179,8 @@ export class Terrain {
     return c + (to[k] - c) * sunkBy(this.coastBox.value.w)
   }
 
-  /** `next`: where a flight is going to land. The land there is made ready before the camera arrives. */
-  update(dt: number, fx: number, fz: number, dist: number, ox: number, oz: number, next?: { x: number; z: number; dist: number }) {
+  /** `next`: where the camera is going to come down. The land there is made ready before the camera arrives. */
+  update(dt: number, fx: number, fz: number, dist: number, ox: number, oz: number, next: { x: number; z: number; dist: number }[] = []) {
     this.drawn = true
     this.shore(dt, fx, fz, dist, ox, oz)
     this.ebb()
@@ -1177,7 +1192,6 @@ export class Terrain {
     const L = this.meta.fine
     const range = (d: number) => (d > 45000 ? 0 : Math.min(PHONE ? 11000 : 19000, 5500 + d * 1.3))
     const reach = range(dist)
-    const landing = next ? range(next.dist) : 0
     const changed: Box[] = []
     /** Land that is on its way to another height. Around the eye all that stands on it goes with it, further off it follows at half way and at the end. */
     const moving: Box[] = []
@@ -1205,10 +1219,10 @@ export class Terrain {
       // Far away every second point is enough, and seen from low down the far land is a thin strip.
       // Never where one stands: heights are read from the full surface (height()).
       f.far = d > (PHONE ? 3500 + dist : Math.min(8000 + dist, 4500 + 6 * dist))
-      const e = next ? Math.hypot((f.bx + 0.5) * L.size - next.x, (f.bz + 0.5) * L.size - next.z) : Infinity
+      const off = next.map((q) => Math.hypot((f.bx + 0.5) * L.size - q.x, (f.bz + 0.5) * L.size - q.z))
       const slack = f.state === 'empty' ? 1 : 1.35
-      f.want = d < reach * slack || e < landing * slack
-      if (f.want && f.state === 'empty') queue.push([Math.min(d, e), f])
+      f.want = d < reach * slack || off.some((e, i) => e < range(next[i].dist) * slack)
+      if (f.want && f.state === 'empty') queue.push([Math.min(d, ...off), f])
       const to = f.want && f.state === 'ready' ? 1 : 0
       if (go && f.morph !== to) {
         const before = f.morph

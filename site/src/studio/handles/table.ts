@@ -15,7 +15,8 @@ import { type Ctx, MOST, bounds, circle, comes, danOf, deg, metres, rad, round, 
 // Every number the site is told about a place, once. The panel, the names on the picture and the list in docs/scene-settings.md
 // are all made from this. Another kind of setting (water, shapes that clean up) adds its lines with add() and its handles in kinds.ts.
 
-export type Group = 'simple' | 'stand' | 'shown' | 'clear' | 'look' | 'way' | 'mood' | 'about'
+/** where: "Where was this?" under the five (Where.tsx). It has no fold under "More". */
+export type Group = 'simple' | 'where' | 'stand' | 'shown' | 'clear' | 'look' | 'way' | 'mood' | 'about'
 /** Everything under "More". The five parts above it are the group 'simple' (partLines.ts). */
 export const GROUPS: [Group, string, string][] = [
   ['stand', 'Where it stands', 'The scan on the map.'],
@@ -260,9 +261,9 @@ const items: Item[] = [
     dials: (c) => [{ name: 'Melts over', min: 0, max: 0.9, step: 0.01, ...number('scene.clean.soft', SOFT), read: (v) => metres(circle(c).outer * v) }],
   },
   {
-    key: 'setting', group: 'shown', name: 'Kind of place', hint: 'Indoors: once somebody goes closer there is no sky, land or fog around it, only the dark. On the walk it stands in the land like all others.', paths: ['scene.setting'], sign: 'nothing to place in space; the sky and land around it change',
-    read: (_, e) => ({ indoor: 'indoors', covered: 'under a roof', outdoor: 'outdoors' })[e.scene?.setting ?? 'outdoor'], why: standard('outdoors'),
-    choice: { options: [['outdoor', 'Outdoors'], ['indoor', 'Indoors']], get: (e) => (e.scene?.setting === 'indoor' ? 'indoor' : 'outdoor'), put: (v) => ({ scene: { setting: v as 'indoor' } }) },
+    key: 'setting', group: 'where', name: 'Where was this?', hint: 'Inside: once somebody goes closer there is no sky, land or fog around it, only the dark. On the walk it stands in the land like all others.', paths: ['scene.setting'], sign: 'nothing to place in space; the sky and land around it change',
+    read: (_, e) => ({ indoor: 'inside', covered: 'under a roof', outdoor: 'outside' })[e.scene?.setting ?? 'outdoor'], why: standard('outside'),
+    choice: { options: [['outdoor', 'Outside'], ['indoor', 'Inside'], ['covered', 'Under a roof']], get: (e) => e.scene?.setting ?? 'outdoor', put: (v) => ({ scene: { setting: v as 'indoor' } }) },
   },
   {
     key: 'largest', group: 'shown', name: 'Hide blurs larger than', hint: 'Takes away single points that are larger than the ball in the middle.', paths: ['scene.clean.largest'], on: (c) => c.drone, sign: 'a ball of that size in the middle; drag its edge',

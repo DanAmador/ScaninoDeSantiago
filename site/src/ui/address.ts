@@ -1,6 +1,7 @@
-import { type Spot, type World, locate } from '../journey'
+import { type Spot, type World, dayOf, locate } from '../journey'
 import { get, set, useStore } from '../store'
 import { api, rigRef } from '../world/Scene'
+import { titled } from './words'
 
 /** Keeps the address in step with the walk: #place-id in a scan, #stage-id on the way, nothing over the
  *  whole route. Walking only rewrites the current entry. The browser's back button gets a new one for four
@@ -32,13 +33,13 @@ const url = (h: string) => (h ? '#' + h : location.pathname + location.search)
 const entry = (): Entry => ({ n, s: rigRef.current?.s, ...(close && { close }) })
 
 function wanted(world: World) {
-  const { mode, active, stage } = get()
+  const { mode, active, stage, visit } = get()
   if (mode === 'overview') return ''
   // Where a day begins beside the last scan of the day before, the address is the day: that scan's own would lead back into the other.
-  const of = active && world.byId.get(active)?.stage
-  if (active && (mode !== 'path' || !of || of === world.route.stages[stage].id)) return active
+  const at = active ? world.byId.get(active) : undefined
+  if (active && (mode !== 'path' || !at || dayOf(world, at) === stage)) return active
   // Away from the path the last address stays.
-  return mode === 'free' && shown() ? shown() : world.route.stages[stage].id
+  return mode === 'free' && shown() ? shown() : visit?.back ? visit.id! : world.route.stages[stage].id
 }
 
 const settle = (world: World) => {
@@ -51,7 +52,7 @@ function write(world: World) {
   if (!rigRef.current?.running) return settle(world)
   const h = wanted(world)
   const place = world.byId.get(h)
-  document.title = place ? `${place.name}, ${world.journey.title}` : TITLE
+  document.title = place ? `${titled(place)}, ${world.journey.title}` : TITLE
   if (days) {
     // Something was chosen in the days panel: its entry becomes the new place.
     days = false
@@ -96,8 +97,9 @@ export function say(notice: string) {
 export const LOST = 'That stop is not on this walk.'
 
 /** Goes where a spot says. */
-function go({ place, s, day }: Spot) {
-  if (place) api.visit(place)
+function go({ place, s, day, visit }: Spot) {
+  if (visit) rigRef.current?.toVisit(visit)
+  else if (place) api.visit(place)
   else if (day !== undefined) rigRef.current?.toDay(day)
   else rigRef.current?.jump(s!)
 }
@@ -176,7 +178,7 @@ export function followAddress(world: World) {
       again = undefined
       setTimeout(() => get().mode === 'path' && get().active === p.id && rigRef.current?.explore(p), 1200)
     }
-    if (a.mode !== b.mode || a.active !== b.active || a.stage !== b.stage || a.stagesOpen !== b.stagesOpen) settle(world)
+    if (a.mode !== b.mode || a.active !== b.active || a.stage !== b.stage || a.visit !== b.visit || a.stagesOpen !== b.stagesOpen) settle(world)
     if (a.km === b.km) return
     clearTimeout(rest)
     rest = window.setTimeout(keep, 700)

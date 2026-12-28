@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { timeZoneAt } from '../config'
-import type { Place, PlaceNode, Route, Vec3 } from '../journey'
+import type { Place, PlaceNode, Route, Vec3, VisitNode } from '../journey'
 import { type Setup } from './setup'
 
 /** A scan moved against the map by hand (scene.shift). The visitors' page and the studio both do it here, so nothing has to be
@@ -37,9 +37,19 @@ export function moor(p: PlaceNode, x: number, z: number, route: Route, stage: nu
   p.x = x + (shift?.east ?? 0)
   p.z = z + (shift?.south ?? 0)
   const i = route.nearest(p.x, p.z, stage)
-  p.nearest = [route.x[i], route.z[i]]
-  p.s = Math.min(route.length, Math.max(0, route.s[i] + (come?.stop ?? 0)))
+  // The rooms of one building come one after the other, wherever each of them lies.
+  const at = p.of?.spot ?? { s: route.s[i], x: route.x[i], z: route.z[i] }
+  p.nearest = [at.x, at.z]
+  p.s = p.pass = Math.min(route.length, Math.max(0, at.s + (p.of?.spot ? 0.5 * p.nth! : 0) + (come?.stop ?? 0)))
+  if (p.visit) p.s = berthOf(p, p.visit, route)
   p.lit = look?.hour === undefined ? undefined : p.when + (look.hour - hourOf(p)) * 36e5
+}
+/** Where on the walk a scan of a visit comes: metre by metre behind the end of the stage before it, and always before the next stage begins. Behind the
+ *  last stage that is beyond the end of the path. */
+function berthOf(p: PlaceNode, { stage, places, at, of }: VisitNode, route: Route) {
+  const end = route.stageEnd(stage)
+  const room = stage + 1 < route.first.length ? route.stageStart(stage + 1) - end : Infinity
+  return end + Math.min(1, room / (of + 1)) * (at + places.indexOf(p) + 1)
 }
 /** What the clocks there said when it was filmed, 0 to 24. */
 export function hourOf(p: PlaceNode) {

@@ -358,10 +358,10 @@ let track: { key: string; s0: number; pts: THREE.Vector3[] } | undefined
 export function way(c: Ctx) {
   const { route } = c.world
   const n = comes(c)
-  const s0 = Math.max(0, c.p.s - Math.min(5000, n.from + 300))
-  const s1 = Math.min(route.length, c.p.s + Math.min(5000, n.gone + 300))
-  const key = `${c.id}|${c.p.x}|${c.p.z}|${c.p.s}|${Math.round(s0 / 50)}|${Math.round(s1 / 50)}|${scan.ready()}`
-  if (track?.key !== key) track = { key, s0, pts: Array.from({ length: Math.ceil((s1 - s0) / STEP) }, (_, i) => onPath(c, s0 + i * STEP - c.p.s)) }
+  const s0 = Math.max(0, c.p.pass - Math.min(5000, n.from + 300))
+  const s1 = Math.min(route.length, c.p.pass + Math.min(5000, n.gone + 300))
+  const key = `${c.id}|${c.p.x}|${c.p.z}|${c.p.pass}|${Math.round(s0 / 50)}|${Math.round(s1 / 50)}|${scan.ready()}`
+  if (track?.key !== key) track = { key, s0, pts: Array.from({ length: Math.ceil((s1 - s0) / STEP) }, (_, i) => onPath(c, s0 + i * STEP - c.p.pass)) }
   return track
 }
 /** A post beside the path, with a bar over it. */
@@ -378,7 +378,7 @@ const mark = (key: 'from' | 'whole' | 'gone', name: string): Kind => {
   const ds = (c: Ctx, e = c.e) => (key === 'gone' ? 1 : -1) * comes(c, e)[key]
   return {
     key, spot: (c) => topOf(c, ds(c)), lines: (c, e) => post(c, ds(c, e)),
-    grips: (c) => [{ id: 'along', at: topOf(c, ds(c)), icon: 'along', name, drag: ({ c, px }) => { const t = reachable(c); const i = nearest(t.pts, px); return i < 0 ? undefined : setCome(c, key, (key === 'gone' ? 1 : -1) * (t.s0 + i * STEP - c.p.s)) } }],
+    grips: (c) => [{ id: 'along', at: topOf(c, ds(c)), icon: 'along', name, drag: ({ c, px }) => { const t = reachable(c); const i = nearest(t.pts, px); return i < 0 ? undefined : setCome(c, key, (key === 'gone' ? 1 : -1) * (t.s0 + i * STEP - c.p.pass)) } }],
   }
 }
 /** The path with more to both sides, so that a mark can be drawn out. Not made anew while it is. */
@@ -386,9 +386,9 @@ let wide: typeof track
 const reachable = (c: Ctx) => {
   const key = `${c.id}|${c.p.x}|${c.p.z}`
   if (wide?.key !== key) {
-    const s0 = Math.max(0, c.p.s - 3200)
-    const n = Math.floor((Math.min(c.world.route.length, c.p.s + 3200) - s0) / STEP)
-    wide = { key, s0, pts: Array.from({ length: n }, (_, i) => { const p = onPath(c, s0 + i * STEP - c.p.s); return p.setY(p.y + c.size * 0.22) }) }
+    const s0 = Math.max(0, c.p.pass - 3200)
+    const n = Math.floor((Math.min(c.world.route.length, c.p.pass + 3200) - s0) / STEP)
+    wide = { key, s0, pts: Array.from({ length: n }, (_, i) => { const p = onPath(c, s0 + i * STEP - c.p.pass); return p.setY(p.y + c.size * 0.22) }) }
   }
   return wide
 }
@@ -397,7 +397,7 @@ add(
   {
     key: 'stop', spot: (c) => topOf(c, 0),
     lines: (c, e) => { const d = (e.scene?.come?.stop ?? 0) - (c.e.scene?.come?.stop ?? 0); const p = onPath(c, d); return [...figure(p, Math.max(1.75, c.size * 0.12), side.az), { pts: [p, lifted(c, 0, 0)] }] },
-    grips: (c) => [{ id: 'along', at: topOf(c, 0), icon: 'along', name: 'Where the walker stops', drag: ({ c, px }) => { const t = reachable(c); const i = nearest(t.pts, px); if (i < 0) return; const v = Math.round(t.s0 + i * STEP - (c.p.s - (c.e.scene?.come?.stop ?? 0))); return { scene: { come: { stop: Math.abs(v) < STEP ? null : clamp(v, 3000) } } } } }],
+    grips: (c) => [{ id: 'along', at: topOf(c, 0), icon: 'along', name: 'Where the walker stops', drag: ({ c, px }) => { const t = reachable(c); const i = nearest(t.pts, px); if (i < 0) return; const v = Math.round(t.s0 + i * STEP - (c.p.pass - (c.e.scene?.come?.stop ?? 0))); return { scene: { come: { stop: Math.abs(v) < STEP ? null : clamp(v, 3000) } } } } }],
   },
 )
 scenery.set('way', (c) => [{ pts: way(c).pts }])

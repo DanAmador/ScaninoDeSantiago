@@ -26,6 +26,8 @@ export interface Room {
   /** Middle and half. */
   yaw?: [number, number]
   pitch: [number, number]
+  /** Metres that the eye can go back from what it looks at before it comes to a wall. */
+  back?: (a: Aim) => number
 }
 export const aimOf = (p: Pose, land: number): Aim => ({ x: p.x, y: land + p.lift, z: p.z, far: Math.log(p.dist), az: p.az, pitch: p.pitch })
 export const poseOf = (a: Aim, land: number): Pose => ({ x: a.x, z: a.z, dist: Math.exp(a.far), az: a.az, pitch: a.pitch, lift: a.y - land })
@@ -34,12 +36,15 @@ export const poseOf = (a: Aim, land: number): Pose => ({ x: a.x, z: a.z, dist: M
 export function within(a: Aim, q: Room): Aim {
   const [dx, dy, dz] = [a.x - q.c.x, a.y - q.c.y, a.z - q.c.z]
   const k = Math.min(1, q.r / (Math.hypot(dx, dy, dz) || 1))
-  return {
+  const b = {
     x: q.c.x + dx * k, y: q.c.y + dy * k, z: q.c.z + dz * k,
     far: clamp(a.far, Math.log(q.near), Math.log(q.far)),
     az: q.yaw && q.yaw[1] < Math.PI ? a.az + turn(a.az, q.yaw[0] + clamp(turn(q.yaw[0], a.az), -q.yaw[1], q.yaw[1])) : a.az,
     pitch: clamp(a.pitch, q.pitch[0], q.pitch[1]),
   }
+  // The walls of a room come before all other limits.
+  if (q.back) b.far = Math.min(b.far, Math.log(Math.max(0.2, q.back(b))))
+  return b
 }
 /** How far outside, where 1 is as far as anybody gets. */
 function outside(a: Aim, q: Room) {

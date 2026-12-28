@@ -1,0 +1,16 @@
+{
+  "buildings": [
+    {"id": "vila-cha-indoors", "rooms": ["luma-villa-cha"]},
+    {"id": "belinho-indoors", "rooms": ["luma-che-gue-bar-a"]},
+    {"id": "padron-indoors", "rooms": ["luma-padron-church"], "town": "Padrón"},
+    {"id": "museo-do-pobo-galego", "name": "Museo do Pobo Galego", "the": true, "named": true, "osm": "r207169", "rooms": ["luma-gallego-boats", "luma-baskets", "luma-galician-spring-costumes", "luma-facistol", "luma-carts"],
+     "arranged": {"from": [-8.5388, 42.88287], "rooms": {
+       "luma-gallego-boats": {"lies": 0.2793, "middle": [2.71, 0.72], "size": [22.5, 8.4], "turned": 0, "at": [-1.85, -13.4]},
+       "luma-baskets": {"lies": 0.0175, "middle": [2.72, 0.23], "size": [18.5, 5.4], "turned": 180, "at": [-21.85, -20.9]},
+       "luma-galician-spring-costumes": {"lies": 0.1396, "middle": [-0.8, -0.05], "size": [5.0, 5.0], "turned": 270, "at": [-21.6, -8.1]},
+       "luma-facistol": {"lies": 0.1396, "middle": [-0.47, -0.04], "size": [18.5, 18.0], "turned": 90, "at": [-23.1, 4.65]},
+       "luma-carts": {"lies": 0.0524, "middle": [2.61, 0.52], "size": [24.7, 7.1], "turned": 90, "at": [-16.55, 36.75]}
+     }}},
+    {"id": "lires-indoors", "rooms": ["luma-weirdest-fucking-shower-ever"]}
+  ]
+}

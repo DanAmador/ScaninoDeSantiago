@@ -82,11 +82,11 @@ export class Scenery {
     const { x, z, edge } = this.splats.pieceOf(p)
     this.rim = this.splats.live.get(p.id)?.wide
     const metric = this.splats.foot(p).metric
-    this.verge.settle(this.ground, { x: p.x + x, z: p.z + z, edge: metric ? 0 : edge, ring: this.splats.live.get(p.id)?.wide?.r }, [p.s - 60, p.s + 48])
+    this.verge.settle(this.ground, { x: p.x + x, z: p.z + z, edge: metric ? 0 : edge, ring: this.splats.live.get(p.id)?.wide?.r }, [p.pass - 60, p.pass + 48])
   }
   private move(p: Stop['p']) {
     this.at = p
-    this.ground = new Ground(this.world, this.terrain, this.towns, this.splats, p.s - LEAD - EARLY, p.s + LEAD + EARLY)
+    this.ground = new Ground(this.world, this.terrain, this.towns, this.splats, p.pass - LEAD - EARLY, p.pass + LEAD + EARLY)
     if (this.plants) this.plants.ground = this.ground
     this.dress()
   }
@@ -112,9 +112,11 @@ export class Scenery {
     near.walk = rig.near
 
     const [far, dist] = [Math.abs(v.s - rig.s), rig.pose.dist]
+    // Metres of path as the ground of this scan counts them: in a visit the walk stands behind the end of its day.
+    const s = rig.s - v.p.s + v.p.pass
     if (far > LEAD + EARLY || dist > 4500 || rig.pose.lift > 1e4 || this.bare) {
       this.plants?.update(origin, camera.position, rig.pose, false)
-      this.verge?.update(origin, rig.s, companion.feet, camera.position, false)
+      this.verge?.update(origin, s, companion.feet, camera.position, false)
       return
     }
     if (this.at !== v.p) this.move(v.p)
@@ -125,7 +127,7 @@ export class Scenery {
     if (!this.asked) void this.fetchVerge(scene, camera)
     this.plants.update(origin, camera.position, rig.pose, dist < 1700 && rig.room < 0.4)
     const l = this.splats.live.get(v.p.id)
-    this.verge?.update(origin, rig.s, companion.feet, camera.position, dist < 75 && rig.room < 0.4, l?.wide ? l.fx.grow.value * l.piece.edge : 0)
+    this.verge?.update(origin, s, companion.feet, camera.position, dist < 75 && rig.room < 0.4, l?.wide ? l.fx.grow.value * l.piece.edge : 0)
     eyes.uShy.value.set(v.p.x + (l?.piece.x ?? 0) - origin.x, v.p.z + (l?.piece.z ?? 0) - origin.z, l?.wide?.mean ?? 0, l?.wide ? l.wide.wood * l.open * smooth(0, 0.5, l.fx.t.value) : 0)
     if (rig.near > 0.5) heed(dt)
   }

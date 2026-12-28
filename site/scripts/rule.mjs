@@ -17,6 +17,7 @@ const own = (contents) => ({ ...usual, stdin: { contents, resolveDir: site + '/s
 
 /** What each script asks of the site. */
 export const PHONE = `export { shownOf } from './world/wide'`
+export const ROOM = `export { along, holds } from './world/room'`
 export const DRONE = `export { trimmed, sunk, drawable } from './world/shown'; export { largest } from './world/setup'; export { turnPatch, turned } from './world/shift'; export { fieldOf } from './world/water/field'; export { sound, moved } from './world/water/settings'; export { rebase } from './world/water/rebase'; export { REACH } from './world/seats'`
 
 /** Loads these exports of the site. beside: a folder in which a file may lie for a moment. */

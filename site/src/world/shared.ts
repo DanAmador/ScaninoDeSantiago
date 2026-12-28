@@ -39,6 +39,9 @@ export const U = {
   uFocus: { value: new THREE.Vector4(1, 1, 0, 0) },
   /** 1 while an indoor scan is looked at closely: no land and no sky around it, only a dark tone of its floor. */
   uRoom: { value: 0 },
+  /** The floor of a building with several rooms, see hall.ts: its middle (relative to the rendering origin), half its size, and how far it lies there. */
+  uHall: { value: new THREE.Vector4(0, 0, 1, 0) },
+  uHallMap: { value: null as THREE.Texture | null },
 }
 
 U.uHoles.value.format = THREE.RedFormat
@@ -62,6 +65,8 @@ uniform vec3 uPlaceColor[SLOTS];
 uniform vec3 uMurk;
 uniform vec4 uFocus;
 uniform float uRoom;
+uniform vec4 uHall;
+uniform sampler2D uHallMap;
 ${GRADED}
 // The sky and all haze. Its bright side follows the real sun.
 vec3 sky(vec3 d) {

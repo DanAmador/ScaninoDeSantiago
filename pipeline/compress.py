@@ -16,7 +16,8 @@ load it.
 
 What the camera of the walk sees (site/scripts/ways.mjs) always stays, and is thinned last. manifest.json beside the light files says of
 each what it was made from (signs(), below): the original, its clean-up, the part that is shown, where the phone was, the way of the
-camera, and the rules. A scan is converted again when one of these changes, and only then, on this computer as on GitHub: no
+camera, and the rules. An indoor scan that has a room (places[].room) is kept up to the walls of that room (site/scripts/shown-room.mjs): then
+the room counts, and neither the phone nor the way. A scan is converted again when one of these changes, and only then, on this computer as on GitHub: no
 times of files count and no folders. GitHub keeps the light files with their manifest from one time to the next.
 
     python pipeline/compress.py --check <manifest.json or folder or address> ...
@@ -42,15 +43,16 @@ SOURCES = [*filter(None, [os.environ.get("CAMINO_SPLATS")]), os.path.join(ROOT, 
 THIN = os.path.join(WORK, "tools/splat-transform/node_modules/@playcanvas/splat-transform/bin/cli.mjs")
 if not os.path.exists(THIN):  # on GitHub, where the site brings its own copy
     THIN = os.path.join(SITE, "node_modules/@playcanvas/splat-transform/bin/cli.mjs")
-SHOWN, SHOWN_PHONE, CUT, WAYS = (os.path.join(SITE, "scripts", f) for f in ("shown.mjs", "shown-phone.mjs", "clean.mjs", "ways.mjs"))
-NEEDS = [SHOWN, SHOWN_PHONE, CUT, WAYS, *(os.path.join(SITE, f) for f in ("scripts/rule.mjs", "scripts/ground.mjs", "src/world/shown.ts", "src/studio/clean/cut.js"))]
+SHOWN, SHOWN_PHONE, SHOWN_ROOM, CUT, WAYS = (os.path.join(SITE, "scripts", f) for f in ("shown.mjs", "shown-phone.mjs", "shown-room.mjs", "clean.mjs", "ways.mjs"))
+NEEDS = [SHOWN, SHOWN_PHONE, SHOWN_ROOM, CUT, WAYS, *(os.path.join(SITE, f) for f in ("scripts/rule.mjs", "scripts/ground.mjs", "src/world/shown.ts", "src/studio/clean/cut.js"))]
 CUTS = os.path.join(ROOT, "pipeline", "cuts.json")  # the clean-ups without anything else of the studio, for GitHub
 from build_journey import SAVED as SCENES  # what was saved in the studio
 import parts
 SPARK = os.path.join(SITE, "node_modules/@sparkjsdev/spark/dist")
 DRONES, LIMIT, AIM = 41, 1000e6, 900e6
+ROOM = 300_000  # points kept of a room besides its subject. With more a phone, which draws 400,000 in all, had too few left for the subject
 MOST, AROUND, WELL, REST, MOST_DRONE, BASE = 900_000, 200_000, 240_000, 100_000, 720_000, 3  # points kept: of the subject of a phone scan; around it; there of what the walk sees well, and at least of the rest; of a drone scan. The scans trained for the shown part have 675,000 and are never thinned
-VERSION, VERSION_PHONE = 2, 3  # raise when convert() does something else. ENCODER and the scripts are looked at by themselves
+VERSION, VERSION_PHONE, VERSION_ROOM = 2, 3, 1  # raise when convert() does something else. ENCODER and the scripts are looked at by themselves
 
 ENCODER = r'''
 // Written by pipeline/compress.py. Usage: node encode.mjs <spark dist> <in.ply> <out.rad> <base> [x,y,z,radius of the subject]
@@ -269,6 +271,12 @@ def views():
         if p.get("transformCertain") is False:
             if not stand.get("focus") or not stand.get("edge"): continue
             job = {"phone": True, "place": {"id": p["id"], "transform": p["transform"], "transformCertain": False, "stand": stand, "scene": {"setting": s.get("setting")}}}
+            # An indoor scan is kept as far as the walls of its room, unless how far it is shown was chosen by hand: roomOf() in room.ts.
+            clean = s.get("clean") or {}
+            if p.get("room") and s.get("setting") == "indoor" and not clean.get("ball") and clean.get("reach") is None:
+                out[p["id"]] = {"phone": True, "room": {k: v for k, v in p["room"].items() if k in ("outline", "turn", "floor", "top", "blur", "wall")},
+                                "place": {"id": p["id"], "transform": p["transform"], "stand": {k: stand[k] for k in ("focus", "edge")}}}
+                continue
             # "Show only up to" of the studio, in the measure of the scan before it was made larger there.
             # Under the ball of a sphere the scan keeps its own measures, and goes further only where the ball does: within() in wide.ts.
             if s.get("clean", {}).get("ball"): job["place"]["scene"] |= {"sphere": s["sphere"], "clean": {"ball": True, **{k: v for k, v in s["clean"].items() if k == "soft"}}}
@@ -321,14 +329,15 @@ def work(file=False):
     jobs, seen, said = cuts(), views(), ways()
     of = eyes(json.load(open(os.path.join(DATA, "journey.json"), encoding="utf8"))["places"], file)
     for i, v in seen.items():
-        if phone(v): v["eyes"], v["ways"] = of.get(i, []), said["ways"][i]
+        if phone(v) and not v.get("room"): v["eyes"], v["ways"] = of.get(i, []), said["ways"][i]
     return jobs, seen, said["rules"]
 
 
 def signs(id, path, kept, job, view, rules):
     """What a light file is made from, each part by a short name. kept: the numbers of points and `base`. The same on every computer."""
     out = {"original": digest(path), "clean": short(job, rules["clean"]) if job else "", "shown": "", "eyes": "", "way": ""}
-    if phone(view):
+    if room(view): out["shown"] = short(view["place"], view["room"])
+    elif phone(view):
         # The patch by what is in it, not by where it lies. Another colour is no reason.
         p, patch, around = view["place"], view.get("patch"), view.get("around") or {}
         stand = {k: v for k, v in p["stand"].items() if k in ("edge", "focus", "tall", "top", "end", "distance", "azimuth", "pitch")}
@@ -337,8 +346,8 @@ def signs(id, path, kept, job, view, rules):
         out |= {"shown": short(p["transform"], lit, stand, wide, [around.get("n"), around.get("cell")], digest(patch) if patch else None), "eyes": short(view["eyes"]), "way": short(view["ways"])}
     elif view: out["shown"] = short(view)
     tool = lambda d: json.load(open(os.path.join(d, "package.json"), encoding="utf8"))["version"]
-    out["rule"] = short(VERSION_PHONE if phone(view) else VERSION, hashlib.sha256(ENCODER.encode()).hexdigest(), kept,
-                        rules["phone"] if phone(view) else rules["drone"] if view else None, tool(os.path.dirname(os.path.dirname(THIN))), tool(os.path.dirname(SPARK)))
+    out["rule"] = short(VERSION_ROOM if room(view) else VERSION_PHONE if phone(view) else VERSION, hashlib.sha256(ENCODER.encode()).hexdigest(), kept,
+                        rules["room"] if room(view) else rules["phone"] if phone(view) else rules["drone"] if view else None, tool(os.path.dirname(os.path.dirname(THIN))), tool(os.path.dirname(SPARK)))
     return out
 
 
@@ -393,7 +402,7 @@ def save(done):
 def usual(view, a=None):
     """How many points are kept of a scan, and how much coarser each level of its tree is."""
     a = a or argparse.Namespace(points=MOST, around=AROUND, drone_points=MOST_DRONE, base=BASE)
-    return [[a.points, a.around, WELL, REST] if phone(view) else a.drone_points if view else a.points, a.base]
+    return [[a.points, ROOM, "room"] if room(view) else [a.points, a.around, WELL, REST] if phone(view) else a.drone_points if view else a.points, a.base]
 
 
 def stale():
@@ -407,6 +416,10 @@ def stale():
 
 def phone(view):
     return bool(view and view.get("phone"))
+
+
+def room(view):
+    return bool(view and view.get("room"))
 
 
 def run(*cmd):
@@ -434,7 +447,18 @@ def convert(id, path, points, base, job=None, view=None):
             if not view: points = max(1000, round(points * (1 - told["gone"] / told["points"])))
         if view:
             with open(note, "w", encoding="utf8") as f: json.dump(view, f)
-        if phone(view):
+        if room(view):
+            most, rest, _ = points
+            told = json.loads(run("node", SHOWN_ROOM, source, note, os.path.join(TEMP, id), path))
+            cleaned |= {k: told[k] for k in ("near", "far")} | {"unseen": told["points"] - told["near"] - told["far"]}
+            middle, sources = [",".join(map(str, told["middle"]))], []
+            keep = {"near": most, "far": rest}
+            for k in filter(told.get, keep):
+                spz, small = (os.path.join(TEMP, f"{id}.{k}{end}") for end in (".spz", ".ply"))
+                if told[k] > keep[k]: thin([spz], small, "--decimate-adaptive", str(keep[k]))
+                sources.append(small if told[k] > keep[k] else spz)
+            thin(sources, ply)
+        elif phone(view):
             most, around, well, rest = points
             told = json.loads(run("node", SHOWN_PHONE, source, note, os.path.join(TEMP, id), path))
             cleaned |= {k: told[k] for k in ("near", "far", "hidden")} | {"unseen": told["points"] - told["near"] - told["far"]}
@@ -510,7 +534,7 @@ def main():
             sys.exit(f"unknown scan: {i}")
     jobs, seen, rules = work()
     import phone_eyes
-    if phone_eyes.raw() and (new := [i for i, v in seen.items() if phone(v) and phone_eyes.kept().get(i) != v["eyes"]]):
+    if phone_eyes.raw() and (new := [i for i, v in seen.items() if phone(v) and not room(v) and phone_eyes.kept().get(i) != v["eyes"]]):
         print(f"phone_eyes.json is out of date for {', '.join(new)}: GitHub would make other light files. Run python pipeline/phone_eyes.py and commit it")
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(TEMP, exist_ok=True)

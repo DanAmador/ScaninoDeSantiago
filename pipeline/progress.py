@@ -689,7 +689,7 @@ def ready(id):
 
 def journey(host):
     """The site's journey.json with every finished drone splat in it, published or not, and the settings saved so far."""
-    import parts
+    import buildings, hubs, parts
     from build_journey import chosen, indoors, merge, moved, settle, starts
     inside_, begin = indoors(), starts()
     try: cut = {i for i, d in read(MADE).items() if d.get("cut")}
@@ -718,6 +718,10 @@ def journey(host):
             merge(p, anchors.get("places", {}).get(p["id"], {}))
         merge(p, extra)
         parts.lay(p)
+    # The rooms of one building lie beside each other. That is where they begin, so "Reset" goes back to it.
+    buildings.begin(data["places"], said, read(os.path.join(SITE or os.path.join(HERE, "..", "site", "public"), "data", "terrain.json")))
+    for p in data["places"]:
+        r, mine = rows.get(p["id"]), said["places"].get(p["id"], {})
         p.setdefault("studio", {})["base"] = {k: copy.deepcopy(p[k]) for k in ("view", "scene") if k in p}  # what "Reset" goes back to
         chosen(p, mine, studio=True)
         if moved(p, mine): p["studio"]["moved"] = True
@@ -725,7 +729,7 @@ def journey(host):
     for path in data["paths"]:
         stops = set(path["stops"]) | {i for i, r in rows.items() if r["verdict"] != "out"} | {i for i in off if talk.get(i, {}).get("verdict") != "out"}
         path["stops"] = [p["id"] for p in data["places"] if p["id"] in stops and p["stage"] in path["stages"]]
-    return data
+    return hubs.lay(buildings.lay(data, said, read(os.path.join(SITE or os.path.join(HERE, "..", "site", "public"), "data", "names.json")), say=lambda t: None, studio=True), say=lambda t: None)
 
 
 # The ground a scan stands on, so that the land of the site can grow into it. Published scans have theirs in the site; the others are measured here.
@@ -903,10 +907,10 @@ def rank(b):
 
 
 # What may be saved for a place. Each rule takes a value and its name, and returns the clean value or says what is wrong.
-def number(low, high):
+def number(low, high, digits=4):
     def rule(v, at):
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high: raise ValueError(f"{at} must be a number from {low} to {high}")
-        return round(v, 4)
+        return round(v, digits)
     return rule
 
 
@@ -966,6 +970,11 @@ def keys(v, at):
     return v
 
 
+def name_of(v, at):  # the id of a building, see buildings.py
+    if not isinstance(v, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", v): raise ValueError(f"{at} must be the short name of a building")
+    return v
+
+
 SPOT, TURN = row(*[number(-5000, 5000)] * 3), 6.2832  # metres east, up and south of the place; a full turn
 FORM = group({"kind": choice("ball", "box", "cylinder", "plane"), "at": SPOT, "size": row(*[number(.01, 5000)] * 3), "turn": row(*[number(-TURN, TURN)] * 3), "keep": yes, "off": yes}, ("kind", "at"))
 
@@ -1019,7 +1028,7 @@ RULES = {
         "come": group({"from": number(5, 5000), "whole": number(0, 5000), "gone": number(5, 5000), "style": choice("wave", "fade"), "seconds": number(.2, 20), "stop": number(-3000, 3000)}),
         "walk": group({**STAND, "portrait": group(STAND)}), "dan": group({"at": SPOT, "yaw": number(-TURN, TURN)}, ("at",)), "find": yes,
         "about": group({"name": words(80), "text": words(600)}), "checked": many(words(40), 0, 60),
-        "setting": choice("outdoor", "indoor", "covered"), "move": choice("orbit", "path"),
+        "setting": choice("outdoor", "indoor", "covered"), "inside": name_of, "move": choice("orbit", "path"),
         "limits": group({"yaw": row(number(-TURN, TURN), number(0, 3.1416)), "pitch": row(number(-1.5, 1.5), number(-1.5, 1.5), rising=True), "distance": row(number(.1, 5000), number(.1, 5000), rising=True)}),
         "path": group({"seconds": number(1, 600), "loop": choice("none", "repeat", "pingpong"), "keys": keys,
                        "in": SPOT, "via": many(SPOT, 0, DOTS), "out": SPOT, "look": looks, "metres": number(1, 5000), "lens": each(number(20, 90)), "blur": each(number(0, 1)), "fog": each(number(0, 1))}),
@@ -1084,6 +1093,52 @@ def settings(b, host):
         else: all_["places"].pop(b["id"], None)
         put_down(SCENES, all_, keep=True)
     return all_["places"].get(b["id"], {})
+
+
+def on_map(v, at):  # a house of OpenStreetMap
+    if not isinstance(v, str) or not re.fullmatch(r"[nwr][0-9]{1,15}", v): raise ValueError(f"{at} must be a house of the map")
+    return v
+
+
+# What can be answered about a building. Anything may be missing, and null takes an answer away.
+BUILDING = group({"name": words(80), "the": yes, "named": yes, "osm": on_map, "at": row(number(-180, 180, 7), number(-90, 90, 7)), "order": many(name_of, 0, 40)})
+
+
+def building(b, host):
+    """Save what was answered about one building. It has its own `rev`, so that it does not get in the way of the settings of its rooms.
+    homes: {scan: building it was made in, or null for what buildings.json says}. All of it is saved at the same moment, or nothing."""
+    import buildings
+    if not isinstance(b, dict) or not b.keys() <= {"id", "rev", "homes", "set"}: raise ValueError("only id, rev, homes and set belong here")
+    id, new, homes = name_of(b.get("id"), "id"), BUILDING(b.get("set") or {}, "set"), b.get("homes") or {}
+    if not isinstance(homes, dict) or not new and not homes: raise ValueError("nothing to save")
+    data = journey(host); there = {p["id"]: p for p in data["places"]}; taken = there.keys() | {s["id"] for s in data["stages"] + data.get("hubs", []) + [v for q in data["paths"] for v in q.get("visits", []) if "id" in v]}
+    if id in taken: raise ValueError("a place, a day or a town has this short name already")
+    for r, home in homes.items():
+        if r not in there: raise ValueError("no such place")
+        if home is not None and name_of(home, "homes") in taken: raise ValueError("a place, a day or a town has this short name already")
+    with writing:
+        all_ = {"places": {}, **read(SCENES)}; every = dict(all_.get("buildings") or {}); old = every.get(id, {})
+        if "rev" in b and b["rev"] != old.get("rev", 0): raise Later("Another device saved at the same moment. Please save once more.")
+        stamp = {"rev": time.time_ns() // 1000000, "saved": time.strftime("%Y-%m-%d %H:%M")}
+        mine = {k: v for k, v in {**old, **new}.items() if v is not None and k not in stamp}
+        by_hand = next((q for q in buildings.read(buildings.HAND).get("buildings", []) if q["id"] == id), {})
+        if mine.get("named") and not mine.get("name") and not by_hand.get("name"): raise ValueError("a building without a name cannot be confirmed")
+        if mine: every[id] = {**mine, **stamp}
+        else: every.pop(id, None)
+        for r, home in homes.items():
+            q = dict(all_["places"].get(r, {})); scene = {k: v for k, v in q.get("scene", {}).items() if k != "inside"}
+            if home: scene["inside"] = home
+            if scene: q["scene"] = scene
+            else: q.pop("scene", None)
+            if not q.keys() & RULES.keys(): all_["places"].pop(r, None); continue
+            q.setdefault("seat", {"position": there[r]["position"][:2], "offset": there[r].get("transform", {}).get("offset")})
+            all_["places"][r] = {**q, **stamp}
+        all_.pop("buildings", None)
+        if every: all_["buildings"] = every
+        put_down(SCENES, all_, keep=True)
+    now = journey(host); rooms = {p["id"]: p for p in now["places"] if p.get("inside")}
+    return {"answers": every, "buildings": now["buildings"], "inside": {i: p["inside"] for i, p in rooms.items()},
+            "base": {i: p["studio"]["base"] for i, p in rooms.items()}, "places": {r: all_["places"].get(r, {}) for r in homes}}
 
 
 HOME = ipaddress.ip_network(os.environ.get("PROGRESS_NETWORK", "192.168.0.0/16"))  # who may look, besides this computer
@@ -1192,6 +1247,8 @@ class Page(BaseHTTPRequestHandler):
         elif u.path == "/photo" and id in NAMES: self.reply(photo(id, q.get("name", ""), 256 if q.get("w") == "256" else 2400), "image/jpeg", keep=True)
         elif u.path[:5] == "/lib/" and u.path[5:] in LIB: self.file(os.path.join(NODE, LIB[u.path[5:]]), "text/javascript")
         elif u.path == "/scenes": self.told(scenes)
+        elif u.path == "/houses" and re.fullmatch(r"[a-z0-9-]{1,80}", id or ""):  # names that nobody has confirmed: never in the public site
+            import buildings; self.told(lambda: buildings.suggest(id))
         elif u.path == "/bring" and bring: self.reply(bring.page(), "text/html; charset=utf-8")
         elif u.path == "/bring/have" and bring: self.told(lambda: bring.ask(q))
         elif u.path == "/ready" and re.fullmatch(r"[a-z0-9-]{1,80}", id or ""): self.told(lambda: ready(id))
@@ -1205,7 +1262,7 @@ class Page(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed(): return
         size = self.headers.get("Content-Length") or ""; size = int(size) if re.fullmatch(r"[0-9]{1,9}", size) else 0
-        if self.path == "/scenes": return self.save(size)
+        if self.path in ("/scenes", "/building"): return self.save(size)
         if self.path.startswith("/bring?") and bring: return self.bring(size)
         if self.path not in ("/comment", "/rank") or self.headers.get("Content-Type") != "application/json" or not 0 < size < 20000: return self.reply(b"no", code=400)
         try: body = json.loads(self.rfile.read(size))
@@ -1232,7 +1289,7 @@ class Page(BaseHTTPRequestHandler):
         except OSError: return
         try: scenes(), notes()  # a damaged file is not the sender's mistake
         except (ValueError, OSError): return said(500, error="The saved settings or comments could not be read. Nothing was changed.")
-        try: now = settings(body, self.headers["Host"])
+        try: now = (settings if self.path == "/scenes" else building)(body, self.headers["Host"])
         except Later as e: return said(409, error=str(e))
         except ValueError as e: return said(400, error=str(e))
         except (OSError, KeyError, TypeError, AttributeError) as e: print("settings not saved", type(e).__name__, e, flush=True); return said(500, error="The settings could not be saved. Nothing was changed.")

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { create } from 'zustand'
 import { PHONE } from '../config'
-import type { Place, PlaceNode, SplatInfo, World } from '../journey'
+import { type Building, type Place, type PlaceNode, type SplatInfo, type World, house, meet } from '../journey'
 import { get, set } from '../store'
 import { type Stage, api, onView } from '../world/Scene'
 import { U } from '../world/shared'
@@ -9,7 +9,7 @@ import { moor } from '../world/shift'
 import { footing } from '../world/splats'
 import { ballOf } from '../world/setup'
 import { waters } from '../world/water/waters'
-import { API, type Change, type Entry, type Ground, type Row, type Scenes, type Stored } from './api'
+import { API, type Answer, type Change, type Entry, type Ground, type Row, type Scenes, type Stored, type Tell } from './api'
 import * as camera from './camera'
 import { carry } from './carry'
 import * as clean from './clean/live'
@@ -224,6 +224,43 @@ export async function save(id: string): Promise<string> {
     if (!got.seat?.look) useWork.setState((q) => ({ moved: q.moved.filter((m) => m !== id) }))
     return ''
   }
+}
+
+/** What was answered about the buildings, and which state that was. */
+export const useAnswers = create<{ all: Record<string, Answer>; n: number }>(() => ({ all: {}, n: 0 }))
+export const answers = async () => {
+  const all = (await fetched<Scenes>('scenes')).buildings ?? {}
+  useAnswers.setState({ all })
+  return all
+}
+/** Saves an answer about a building at once: it is never a draft. The rooms on this page move to where it belongs now. '' when it is done. */
+export async function answer(body: Tell): Promise<string> {
+  let r: Response
+  try {
+    const rev = (await answers())[body.id]?.rev ?? 0
+    r = await fetch(API + 'building', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, rev }) })
+  } catch {
+    return 'Not saved. Is the laptop still on?'
+  }
+  const got = (await r.json().catch(() => ({}))) as { error?: string; answers: Record<string, Answer>; buildings: Building[]; inside: Record<string, string>; base: Record<string, Entry>; places: Scenes['places'] }
+  if (!r.ok) return got.error ? `Not saved: ${got.error}` : 'Not saved. The laptop had a problem.'
+  for (const [id, e] of Object.entries(got.base)) {
+    const g = given.get(id)
+    if (g?.studio) given.set(id, { ...g, studio: { ...g.studio, base: e } })
+  }
+  for (const p of world.places) p.inside = got.inside[p.id]
+  const T = world.terrain
+  world.buildings = house(got.buildings, world.places, world.route, world.route.stages, (lon, lat) => [(lon - T.origin[0]) * T.mPerLon, -(lat - T.origin[1]) * T.mPerLat])
+  // Rooms in another order: so they are in their visit.
+  world.visits = meet(world.journey.paths.find((q) => q.type === 'guided') ?? world.journey.paths[0], world.hubs, world.stops, world.route.stages)
+  for (const [id, s] of Object.entries(got.places)) {
+    revs.set(id, s.rev ?? 0)
+    settled(id, fitted(id, s))
+  }
+  for (const id of Object.keys(got.inside)) if (editable(id)) dress(world.byId.get(id)!)
+  site.stage?.rig.replan()
+  useAnswers.setState((q) => ({ all: got.answers, n: q.n + 1 }))
+  return ''
 }
 
 /** Takes back what was saved: on the laptop it is again as in `was`, and what was changed then is here once more, not saved. What was

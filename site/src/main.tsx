@@ -10,7 +10,7 @@ import { Canvas } from '@react-three/fiber'
 import { Component, type ReactNode, Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { DATA_BASE, PHONE, PIXELS } from './config'
-import { loadWorld, locate } from './journey'
+import { dayOf, loadWorld, locate } from './journey'
 import { early, final, later } from './net'
 import { REST, drawable, fall, resumeAt } from './recover'
 import { set, useStore } from './store'
@@ -61,7 +61,7 @@ function App() {
           if (studio) await (await studio).prepare(w)
           // A link to one stop goes there without showing the whole route first.
           const at = locate(w, location.hash)
-          const stage = at?.place ? Math.max(0, w.route.stages.findIndex((s) => s.id === at.place!.stage)) : w.route.at(at?.s ?? 0).stage
+          const stage = at?.place ? dayOf(w, at.place) : w.route.at(at?.s ?? 0).stage
           return set({ world: w, error: undefined, offline: false, mode: at || resumeAt !== undefined ? 'path' : 'overview', stage, active: at?.place?.splat && at.place.id })
         } catch (e) {
           // A lost connection comes back; a file that is missing or broken does not.

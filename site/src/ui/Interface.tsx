@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PHONE, timeZoneAt } from '../config'
 import { countEvent } from '../count'
-import type { PlaceNode, World } from '../journey'
+import type { PlaceNode, VisitNode, World } from '../journey'
 import { type Quality, choose, useQuality } from '../quality'
 import { get, set, useStore } from '../store'
 import { foundAt, plays, tally } from '../world/hidden'
@@ -10,10 +10,11 @@ import { Days } from './Days'
 import { Arrival, End } from './End'
 import { Strip, Today } from './Today'
 import { closeDays, followAddress, openDays, say, share } from './address'
-import { chapter, clock, day, nearby } from './words'
+import { type Strip as Row, STEP, stripOf } from './strip'
+import { chapter, clock, datesOf, day, grouped, houseOf, insideOf, nearby, titled, whereOf } from './words'
 
 export function Interface({ world }: { world: World }) {
-  const { mode, playing, stage, km, time, lat, active, loading, failed, zoom, brightSky, townCredit, stagesOpen, title, notice, missed, ready, progress, waiting, offline, lost, met, ending, unseen } = useStore()
+  const { mode, playing, stage, km, time, lat, active, loading, failed, zoom, brightSky, townCredit, stagesOpen, title, notice, missed, ready, progress, waiting, offline, lost, met, ending, unseen, visit, rests } = useStore()
   const { route, journey } = world
   const rig = () => rigRef.current
   /** The world takes a moment to stand; an early click waits for it. */
@@ -28,6 +29,7 @@ export function Interface({ world }: { world: World }) {
   const placeTz = timeZoneAt(place?.position[1] ?? lat)
   // Beside a scan, or looking at it closely.
   const inside = !!place && (mode === 'place' || mode === 'path')
+  const within = place && insideOf(place)
   const known = useKnown(km, mode === 'path')
   /** When exploring began: a double click on its button must not end it at once. */
   const since = useRef(0)
@@ -51,7 +53,7 @@ export function Interface({ world }: { world: World }) {
 
   return (
     <div className={`ui ${mode} ${inside ? 'inside' : ''} ${brightSky && !inside ? 'sky' : ''} ${playing ? 'playing' : ''} ${ending ? 'ending' : ''} ${ready ? '' : 'early'} ${mode === 'place' && !__STUDIO__ ? 'exploring' : ''}`}>
-      <p className='sr' role='status'>{notice ?? (title?.arrival ? `${world.words.arrival!.title}, ${world.words.arrival!.place}` : inside ? `${place.name}, ${day(place.when, placeTz)}` : title && mode === 'path' ? `Day ${title.stage + 1}, ${chapter(world, title.stage)}` : '')}</p>
+      <p className='sr' role='status'>{notice ?? (title?.arrival ? `${world.words.arrival!.title}, ${world.words.arrival!.place}` : inside ? `${place.name}, ${within ? `${within.said}, ` : ''}${day(place.when, placeTz)}` : title?.visit && mode === 'path' ? `${title.visit.name}, ${datesOf(title.visit)}` : title && mode === 'path' ? `Day ${title.stage + 1}, ${chapter(world, title.stage)}` : '')}</p>
       <header>
         <h1>{journey.title}</h1>
         <p>{new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(new Date(route.stages[0].start))}</p>
@@ -80,18 +82,22 @@ export function Interface({ world }: { world: World }) {
 
       {inside && (
         <section key={place.id} className={unseen ? 'place unseen' : 'place'}>
+          {within && <p className='within'>{within.line}</p>}
           <h2>{place.name}</h2>
-          <p>
-            {place.date ? `${otherDay(place, (route.stages.find((q) => q.id === place.stage) ?? st).start, placeTz)}${day(place.date, placeTz)}, ${clock(Date.parse(place.date), placeTz)}` : ''}
+          <p className='when'>
+            {within?.room && <span>{within.room}</span>}
+            {place.date ? `${place.visit ? '' : otherDay(place, (route.stages.find((q) => q.id === place.stage) ?? st).start, placeTz)}${day(place.date, placeTz)}, ${clock(Date.parse(place.date), placeTz)}` : ''}
             {place.date && place.dateCertain === false ? ' (date uncertain)' : ''}
           </p>
+          {within?.brief && <p className='brief'>{within.brief}</p>}
           {failed[place.id] ? <p>This scan could not be loaded.</p> : pct !== undefined && pct < 1 && <p className='soft wait'>Gathering the points… {Math.round(pct * 100)}%</p>}
           <Facts items={[
-            ['Position', degrees(place.position[1], place.position[0])],
-            ['Height', `${Math.round(place.position[2] ?? route.at(place.s).alt)} m`],
-            ['On the walk', `${route.at(place.s).km.toFixed(1)} km`],
+            ['Position', degrees(...((place.of?.spot ? [place.of.position[1], place.of.position[0]] : [place.position[1], place.position[0]]) as [number, number]))],
+            ['Height', `${Math.round(place.position[2] ?? route.at(place.pass).alt)} m`],
+            // Where the path had ended nobody walked to it.
+            ...(place.visit?.back ? [] : [['On the walk', `${route.at(place.s).km.toFixed(1)} km`] as [string, string]]),
           ]} />
-          <p className='soft'>{place.id.startsWith('drone') ? `Filmed from the air. ${place.fitted?.by === 'map' ? 'Fitted to the map.' : 'Placed by the drone’s GPS.'}` : place.fitted?.by === 'map' ? 'Scanned by phone. Fitted to the map.' : 'Scanned by phone. Placed by GPS; size and direction are estimated.'}</p>
+          <p className='soft'>{place.id.startsWith('drone') ? `Filmed from the air. ${place.fitted?.by === 'map' ? 'Fitted to the map.' : 'Placed by the drone’s GPS.'}` : place.fitted?.by === 'map' ? 'Scanned by phone. Fitted to the map.' : within?.note ?? 'Scanned by phone. Placed by GPS; size and direction are estimated.'}</p>
           {plays(place) && foundAt(place.id) && <p className='met'><svg viewBox='0 0 20 20' aria-hidden><path d='M10 16 3 9M10 16 5.5 5M10 16V3M10 16l4.5-11M10 16l7-7M7 17.5h6' /></svg>You found me here</p>}
           <div className='acts'>
             {mode === 'place' ? (
@@ -106,7 +112,8 @@ export function Interface({ world }: { world: World }) {
               if (e.detail) e.currentTarget.blur()
               rig()?.explore(place)
             }}>Explore freely</button>}
-            {mode !== 'place' && <button onClick={() => void share(`${place.name}, ${journey.title}`, place.id)}>Share</button>}
+            {mode !== 'place' && <button onClick={() => void share(`${titled(place)}, ${journey.title}`, place.id)}>Share</button>}
+            {mode !== 'place' && place.of && place.nth! < place.of.rooms.length - 1 && <button onClick={() => rig()?.behind(place.of!.rooms[place.of!.rooms.length - 1])}>Walk past the other rooms</button>}
             {/* For whoever cannot point at things: seen only when the keyboard comes to it, and the same at every scan. */}
             {!failed[place.id] && <button className='ask' onClick={() => { if (!api.ask(place.id)) say('Not here.') }}>Is Dan here?</button>}
           </div>
@@ -114,20 +121,31 @@ export function Interface({ world }: { world: World }) {
       )}
 
       {ending === 2 && <End world={world} />}
-      {!inside && mode !== 'overview' && !ending && (
+      {!inside && mode !== 'overview' && !ending && visit?.back && (
+        <section className='now'>
+          <h2>{visit.name}</h2>
+          <p>{datesOf(visit)}</p>
+          {missed && mode === 'path' && <p>The scan here could not be loaded.</p>}
+          <Facts items={[['Walked', `${km.toFixed(1)} of ${total} km`]]} />
+        </section>
+      )}
+      {!inside && mode !== 'overview' && !ending && !visit?.back && (
         <section className='now'>
           <h2>{nearby(world, here.stage, here.index)}</h2>
-          <p>{clock(time || Date.parse(st.start), tz)}</p>
+          {!rests && <p>{clock(time || Date.parse(st.start), tz)}</p>}
           {missed && mode === 'path' && <p>The scan here could not be loaded.</p>}
           <Facts items={[
             ['Walked', `${km.toFixed(1)} of ${total} km`],
-            ['Height', `${Math.round(here.alt)} m`],
-            ['Pace', route.pace(rigRef.current?.s ?? 0) > 0.4 ? `${route.pace(rigRef.current?.s ?? 0).toFixed(1)} km/h` : 'resting'],
-            ['Position', degrees(here.lat, world.terrain.origin[0] + here.x / world.terrain.mPerLon)],
+            // Between two scans in a town nobody has walked: only what stays true is said.
+            ...(rests ? [] : [
+              ['Height', `${Math.round(here.alt)} m`],
+              ['Pace', route.pace(rigRef.current?.s ?? 0) > 0.4 ? `${route.pace(rigRef.current?.s ?? 0).toFixed(1)} km/h` : 'resting'],
+              ['Position', degrees(here.lat, world.terrain.origin[0] + here.x / world.terrain.mPerLon)],
+            ] as [string, string][]),
           ]} />
         </section>
       )}
-      {(!inside || title?.asked) && mode === 'path' && title && (title.arrival ? <Arrival key={title.asked} world={world} /> : <Title key={`${title.stage} ${title.asked}`} world={world} stage={title.stage} brief={title.brief} />)}
+      {(!inside || title?.asked) && mode === 'path' && title && (title.arrival ? <Arrival key={title.asked} world={world} /> : title.visit ? <Back key={title.asked} visit={title.visit} brief={title.brief} /> : <Title key={`${title.stage} ${title.asked}`} world={world} stage={title.stage} brief={title.brief} />)}
 
       {notice && <p className='notice-line' aria-hidden>{notice}</p>}
 
@@ -288,6 +306,17 @@ function Title({ world, stage, brief }: { world: World; stage: number; brief?: b
   )
 }
 
+/** The same for the town the walk has come back to. */
+function Back({ visit, brief }: { visit: VisitNode; brief?: boolean }) {
+  const year = new Date(visit.places[0].when).getFullYear()
+  return (
+    <div className={brief ? 'title brief' : 'title'}>
+      <h2>{visit.name}</h2>
+      <p>{datesOf(visit)} {year}</p>
+    </div>
+  )
+}
+
 const hint = (mode: string) =>
   mode === 'place'
     ? PHONE ? 'One finger turns, two move and zoom, tap twice to go nearer' : 'Drag to turn, right-drag to move, scroll to zoom, double-click to go nearer, Esc for the walk'
@@ -295,26 +324,29 @@ const hint = (mode: string) =>
       ? mode === 'path' ? 'Slide up to walk, sideways to look around' : 'Slide up to walk, two fingers move the map'
       : mode === 'path' ? 'Scroll to walk from scan to scan, drag to look around' : 'Scroll to walk, drag to move the map, right-drag to turn it'
 
-/** Scans whose marks would touch share one; clicking it goes through them in turn. */
-function Marks({ world, width }: { world: World; width: number }) {
+/** Scans whose marks would touch share one; clicking it goes through them in turn. The rooms of one building always do, however wide the screen is. */
+function Marks({ world, width, row }: { world: World; width: number; row: Row }) {
   const active = useStore((q) => q.active)
   const [over, setOver] = useState<number>()
   const groups = useMemo(() => {
     const out: { x: number; places: PlaceNode[] }[] = []
     for (const p of [...world.stops].filter((q) => q.splat).sort((a, b) => a.s - b.s)) {
-      const x = p.s / world.route.length
+      const x = row.at(p.s)
       const last = out[out.length - 1]
-      if (last && (x - last.x) * width < 13) last.places.push(p)
+      // What lies behind the path never goes together with what is still on it.
+      if (last && !p.visit?.back === !last.places[0].visit?.back && ((x - last.x) * width < 13 || (p.nth && last.places.some((q) => q.of === p.of)))) last.places.push(p)
       else out.push({ x, places: [p] })
     }
     return out
-  }, [world, width])
+  }, [world, width, row])
   const rest = useMemo(() => world.places.filter((p) => !p.splat), [world])
   const g = over === undefined ? undefined : groups[over]
+  // Seven names at the most, and the present one is among them.
+  const from = g ? Math.max(0, Math.min(g.places.findIndex((p) => p.id === active) - 6, g.places.length - 7)) : 0
   return (
     <div className='marks'>
       {rest.map((p) => (
-        <s key={p.id} style={{ left: `${(p.s / world.route.length) * 100}%` }} />
+        <s key={p.id} style={{ left: `${row.at(p.s) * 100}%` }} />
       ))}
       {groups.map(({ x, places }, i) => {
         const at = places.findIndex((p) => p.id === active)
@@ -324,7 +356,7 @@ function Marks({ world, width }: { world: World; width: number }) {
             tabIndex={-1}
             className={`${places.length > 1 ? 'many' : ''} ${places.some((p) => p.id.startsWith('drone')) ? 'air' : ''}`}
             aria-current={at >= 0 || undefined}
-            aria-label={places.map((p) => p.name).join(', ')}
+            aria-label={grouped(places).map((q) => (q.house ? `${houseOf(q.house)}: ` : '') + q.places.map((p) => p.name).join(', ')).join('; ')}
             style={{ left: `${x * 100}%` }}
             onPointerEnter={() => setOver(i)}
             onPointerLeave={() => setOver(undefined)}
@@ -334,9 +366,10 @@ function Marks({ world, width }: { world: World; width: number }) {
       })}
       {g && (
         <div className='tip' style={{ left: `clamp(110px, ${g.x * 100}%, calc(100% - 110px))` }}>
-          {g.places.slice(0, 7).map((p) => (
-            <b key={p.id} aria-current={p.id === active || undefined}>{p.name}</b>
-          ))}
+          {grouped(g.places.slice(from, from + 7)).map(({ house, places }) => {
+            const names = places.map((p) => <b key={p.id} aria-current={p.id === active || undefined}>{p.name}</b>)
+            return house ? <div key={house.id} className='house'><em>{houseOf(house)}</em>{names}</div> : names
+          })}
           {g.places.length > 7 && <span>and {g.places.length - 7} more</span>}
           <span>{day(g.places[0].when, timeZoneAt(g.places[0].position[1]), false)}</span>
         </div>
@@ -349,6 +382,9 @@ function Marks({ world, width }: { world: World; width: number }) {
 function Timeline({ world }: { world: World }) {
   const { route } = world
   const s = useStore((q) => q.s)
+  const visit = useStore((q) => q.visit)
+  const stage = useStore((q) => q.stage)
+  const near = useStore((q) => (q.active ? world.byId.get(q.active) : undefined))
   const box = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(900)
   useEffect(() => {
@@ -366,10 +402,12 @@ function Timeline({ world }: { world: World }) {
     }
     return { line: d + 'L1000 40Z', ticks: route.first.slice(1).map((i) => (route.s[i] / route.length) * 1000) }
   }, [route])
-  const at = (s / route.length) * 1000
+  const row = useMemo(() => stripOf(world, width), [world, width])
+  const at = Math.min(1, s / route.length) * 1000
+  const here = route.at(s)
   return (
     <div className='timeline' ref={box}>
-      <svg viewBox='0 0 1000 40' preserveAspectRatio='none' aria-hidden>
+      <svg viewBox='0 0 1000 40' preserveAspectRatio='none' aria-hidden style={{ width: `${row.path * 100}%` }}>
         <clipPath id='walked'>
           <rect x='0' y='0' width={Math.max(0, at)} height='40' />
         </clipPath>
@@ -379,23 +417,24 @@ function Timeline({ world }: { world: World }) {
           <line key={t} x1={t} x2={t} y1='4' y2='40' />
         ))}
       </svg>
-      <i style={{ left: `${at / 10}%` }} />
+      {row.visit && <u className={s > route.length ? 'met' : ''} style={{ left: `${row.piece * 100}%`, right: 0 }} />}
+      <i style={{ left: `${row.at(s) * 100}%` }} />
       {/* For the keyboard and for screen readers. Pointers and fingers are the business of Strip. */}
       <input
         type='range'
         aria-label='Position along the walk'
-        aria-valuetext={`Day ${route.at(s).stage + 1}, ${Math.round(route.at(s).km)} of ${Math.round(route.km[route.km.length - 1])} km`}
+        aria-valuetext={whereOf(world, stage, here.km, visit, near).said}
         min={0}
-        max={Math.round(route.length)}
-        step={100}
-        value={Math.round(s)}
+        max={row.most}
+        step={STEP}
+        value={row.step(s)}
         onChange={(e) => {
           set({ playing: false })
-          rigRef.current?.scrub(+e.target.value)
+          rigRef.current?.scrub(row.back(+e.target.value))
         }}
       />
-      <Strip world={world} width={width} />
-      <Marks world={world} width={width} />
+      <Strip world={world} width={width} row={row} />
+      <Marks world={world} width={width} row={row} />
     </div>
   )
 }

@@ -96,6 +96,29 @@ export type Note = { id: string; way: string } & (
   | { text: string; reasons?: Reason[]; view?: Comment['view']; part?: Name; spot?: Vec3; photo?: Comment['photo']; key?: string }
 )
 
+/** What was answered about a building (scenes.json, `buildings`). Without an answer buildings.json counts. */
+export interface Answer {
+  name?: string
+  the?: boolean
+  named?: boolean
+  osm?: string
+  at?: [number, number]
+  order?: string[]
+  rev?: number
+}
+/** GET /houses?id=: what is round a scan on the map. Nobody has confirmed any of it. */
+export interface Near {
+  suggested: { name: string; the: boolean; osm?: string; at?: [number, number]; why: string }[]
+  houses: { osm: string; name?: string; kind: string; off: number; at?: [number, number]; outline?: [number, number][] }[]
+}
+/** POST /building: set and homes are saved together or not at all. null takes an answer away. */
+export interface Tell {
+  id: string
+  set?: { [K in keyof Omit<Answer, 'rev'>]: Answer[K] | null }
+  /** Which building each of these scans was made in. */
+  homes?: Record<string, string | null>
+}
+
 /** GET /opinions: what Claude thought of each splat at first sight. */
 export type Opinions = Record<string, { grade: string; reason: string }>
 
@@ -156,6 +179,7 @@ export interface Entry {
 /** GET /scenes */
 export interface Scenes {
   places: Record<string, Stored>
+  buildings?: Record<string, Answer>
 }
 /** seat: where the scan stood then, so all points count from there (carry.ts). look: it was placed again, and no view or point has been
  *  chosen since. rev: changes with every save. */

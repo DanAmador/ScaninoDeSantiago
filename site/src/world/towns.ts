@@ -657,8 +657,8 @@ export class Towns {
   /** Something of each kind, so that the shaders can be prepared before the first town. */
   samples = () => [this.mat, this.shadeMat].map((m) => new THREE.Mesh(SAMPLE, m))
 
-  /** `next`: where a flight is going to land. */
-  update(dt: number, fx: number, fz: number, dist: number, ox: number, oz: number, next_?: { x: number; z: number; dist: number }) {
+  /** `coming`: where the camera is going to come down. */
+  update(dt: number, fx: number, fz: number, dist: number, ox: number, oz: number, coming: { x: number; z: number; dist: number }[] = []) {
     const m = this.meta
     if (!m) return
     this.focus = { x: fx, z: fz, dist, ox, oz }
@@ -670,19 +670,19 @@ export class Towns {
     }
     const range = (d: number) => (d > 7000 ? 0 : PHONE ? 3500 : 5500)
     const reach = range(dist)
-    const landing = next_ ? range(next_.dist) : 0
+    const lands = coming.filter((q) => range(q.dist))
     const from = (b: Block, x: number, z: number) => Math.hypot(Math.max(0, Math.abs((b.bx + 0.5) * m.block - x) - m.block / 2), Math.max(0, Math.abs((b.bz + 0.5) * m.block - z) - m.block / 2))
     let next: Block | undefined
     let best = Infinity
     for (const b of this.blocks) {
       const d = from(b, fx, fz)
-      const e = landing ? from(b, next_!.x, next_!.z) : Infinity
-      if (b.state === 'empty' && (d < reach || e < landing) && Math.min(d, e) < best && this.terrain.firm(b.bx, b.bz)) {
+      const e = Math.min(...lands.map((q) => (from(b, q.x, q.z) < range(q.dist) ? from(b, q.x, q.z) : Infinity)))
+      if (b.state === 'empty' && (d < reach || e < Infinity) && Math.min(d, e) < best && this.terrain.firm(b.bx, b.bz)) {
         best = Math.min(d, e)
         next = b
       }
       if (b.state === 'ready' && b.mesh) {
-        if ((!(e < landing) && (d > 11000 || dist > 30000)) || !this.terrain.settled(b.bx, b.bz)) {
+        if ((e === Infinity && (d > 11000 || dist > 30000)) || !this.terrain.settled(b.bx, b.bz)) {
           for (const q of [b.mesh, b.shade]) {
             if (!q) continue
             this.group.remove(q)
@@ -703,8 +703,8 @@ export class Towns {
     }
     if (next && !this.busy) void this.fetch(next)
     // Building the shapes takes a few milliseconds of each frame until done.
-    // Before the walk can start nobody sees a slow picture.
-    const end = performance.now() + (!get().ready ? (get().mode === 'overview' ? 10 : 24) : dist > 45000 && next_ ? 8 : 3)
+    // Before the walk can start nobody sees a slow picture, and high over the land a town below must be there before the camera is.
+    const end = performance.now() + (!get().ready ? (get().mode === 'overview' ? 10 : 24) : dist > 400 && lands.length ? 8 : 3)
     while (this.job && performance.now() < end) if (this.job.next().done) this.job = undefined
   }
 

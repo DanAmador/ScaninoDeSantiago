@@ -158,6 +158,9 @@ section.place .soft { margin-top: 8px; font-size: 15px; }
 .title.arrival p { font-size: 21px; }
 @keyframes title { 0%, 6% { opacity: 0; } 20%, 72% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
 .timeline u { position: absolute; top: 0; bottom: 0; background: #f4e8d61c; border-radius: 3px; }
+/* Behind the end of the path: a quiet line without heights, for nobody walked there. */
+.timeline > u { top: auto; height: 6px; background: #f4e8d638; }
+.timeline > u.met { background: var(--amber); opacity: 0.85; }
 
 .credit { position: absolute; right: 34px; top: 26px; font-size: 14px; color: var(--soft); text-align: right; max-width: 330px; }
 .credit a { color: inherit; }

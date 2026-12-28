@@ -70,7 +70,7 @@ export function shoot(c: Ctx): Frame[] {
       now_ = rig.picture(u)
       pose = { ...now_.pose }
       const ds = now_.s - c.p.s
-      const up = coming(scene, ds) ?? risen(full, pose.dist, Math.hypot(c.p.x - pose.x, c.p.z - pose.z))
+      const up = (c.p.visit ? undefined : coming(scene, ds)) ?? risen(full, pose.dist, Math.hypot(c.p.x - pose.x, c.p.z - pose.z))
       form = seconds ? (up > form ? Math.min(up, form + dt / seconds) : Math.max(up, form - dt / seconds)) : up
       const by = now_.by === v ? now_.near : 0
       const part = now_.stop === v ? 'Arrival view' : u < v.u0 ? (form <= 0.01 ? 'On the path' : by > 0.35 ? 'Coming down to it' : form < 0.99 ? 'It begins to appear' : 'It stands whole') : form <= 0.01 ? 'Gone' : form < 0.99 ? 'It goes again' : 'Going on'

@@ -1,0 +1,11 @@
+{
+  "hubs": [
+    {"id": "santiago", "name": "Santiago de Compostela", "position": [-8.545572, 42.880406]}
+  ],
+  "visits": {
+    "the-walk": [
+      {"hub": "santiago", "after": "stage-12", "stops": ["luma-compostela-stairs", "luma-cathedral-santiago-side"]},
+      {"hub": "santiago", "after": "stage-19", "id": "back-in-santiago", "name": "Back in Santiago", "stops": ["museo-do-pobo-galego", "drone-0103"]}
+    ]
+  }
+}

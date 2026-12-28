@@ -252,3 +252,23 @@ body.placing .hands > :not(.diamond.picked), body.placing .hands > :not(.diamond
 .cards .parts .whose { font-size: 13px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 14px; }
 .board .onward small { display: block; font-size: 14px; }
+
+/* ---- "Where was this?", see Where.tsx */
+.where h4 { margin: 4px 0 0; font: 500 17px/1.3 var(--serif); }
+.where .together { display: grid; gap: 10px; }
+.where .together ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.where .together img { width: 100%; height: auto; display: block; border-radius: 6px; }
+.where .together span { font-size: 14px; line-height: 1.2; display: block; margin-top: 3px; }
+.where .choose { display: grid; gap: 6px; }
+.studio .where .choose button { width: 100%; min-height: 44px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 12px; text-align: left; }
+.where .choose b { font-weight: 500; }
+.where .choose small { color: #c9c4bf; }
+.where .another { display: grid; gap: 10px; }
+.where .another label { display: grid; gap: 4px; }
+.where svg { width: 100%; aspect-ratio: 1; border-radius: 10px; background: #161a29; }
+.where polygon { fill: #4a4f66; stroke: #161a29; stroke-width: 0.6; cursor: pointer; }
+.where polygon:hover, .where polygon:focus-visible { fill: #7a7f96; }
+.where polygon.on { fill: var(--amber); }
+.where circle { fill: #fff; pointer-events: none; }
+.studio .where .article { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.studio .where .article input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; }

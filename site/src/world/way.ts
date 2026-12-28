@@ -317,6 +317,8 @@ const speed = (dist: number, high: number) => Math.min(2.1 * (dist / high) ** 0.
 const QUICK = 0.0019
 /** And at most, wherever it is. */
 const HOP = 0.002
+/** On the way from the last scan on the path back to a town where paths meet: the share of it at which the path is over. The camera does not go by it. */
+const LEFT = 0.3
 /** Scrolling that even the shortest way from scan to scan takes, besides what passes in the picture. */
 const LEAP = 1500
 /** How far a way from scan to scan arches, so that its top is `up` higher (in logarithms) than its higher end. `apart`: how much the two ends
@@ -414,7 +416,8 @@ export class Way {
       const leg: Leg = { a, b, s0: a?.s ?? 0, s1: b?.s ?? route.length, u0: u, u1: u, short: false, ss: [], us: [], vs: [], r0: 0, r1: 0 }
       const gap = leg.s1 - leg.s0
       const apart = a && b ? Math.hypot(a.out.pose.x - b.in.pose.x, a.out.pose.z - b.in.pose.z) : 0
-      leg.short = !!a && !!b && (gap < 3 * (a.out.pose.dist + b.in.pose.dist) || apart > 1.6 * gap)
+      // Behind the end of the path there is no path to go along.
+      leg.short = !!a && !!b && (leg.s1 > route.length || gap < 3 * (a.out.pose.dist + b.in.pose.dist) || apart > 1.6 * gap)
       if (a && b && leg.short) {
         // Each piece takes as long as what passes in the picture there. By its quickest moment alone all of it would drag on.
         const n = 80
@@ -482,6 +485,18 @@ export class Way {
     return l.ss[i] * (2 * t3 - 3 * t2 + 1) + l.vs[i] * h * (t3 - 2 * t2 + t) + l.ss[i + 1] * (3 * t2 - 2 * t3) + l.vs[i + 1] * h * (t3 - t2)
   }
 
+  /** Metres of path on a short way, by the share of it that has passed, and back. Where it leaves the path for good the rest of that is walked first. */
+  private met({ s0, s1 }: Leg, e: number) {
+    const { length } = this.route
+    if (s0 >= length || s1 <= length) return lerp(s0, s1, e)
+    return e < LEFT ? lerp(s0, length, e / LEFT) : lerp(length, s1, (e - LEFT) / (1 - LEFT))
+  }
+  private share({ s0, s1 }: Leg, s: number) {
+    const { length } = this.route
+    if (s0 >= length || s1 <= length) return (s - s0) / (s1 - s0 || 1)
+    return s < length ? (LEFT * (s - s0)) / (length - s0) : LEFT + ((1 - LEFT) * (s - length)) / (s1 - length)
+  }
+
   /** The way of the camera along a scan: the one that was chosen, or a turn round the view it is seen from. */
   private along(p: PlaceNode, shape: Shape, dist: number, az: number, drift: number, tall: boolean): { track: Track; chosen: boolean; seconds?: number; metres?: number } {
     const own = wayOf(p.scene)
@@ -506,7 +521,7 @@ export class Way {
     const { route } = this
     const on = trail(route, p.s)
     const dist = distance(shape, aspect)
-    const az = shape.az ?? this.course(p.s)
+    const az = shape.az ?? this.course(p.pass)
     let drift = shape.drift ?? DRIFT
     if (shape.yaw && shape.yaw[1] < Math.PI) {
       const room = shape.yaw[1] - Math.abs(turn(shape.yaw[0], az))
@@ -535,7 +550,8 @@ export class Way {
     const v = { p, track }
     const edge = (t: number): Edge => {
       const pose = this.pose(v, t)
-      const { x, z } = this.over(p.s, pose.dist)
+      // Where the walk is there, or the picture would not come to it: not where the path passed it.
+      const { x, z } = this.over(Math.min(p.s, route.length), pose.dist)
       return { pose, on: [x, z], off: Math.hypot(pose.x - x, pose.z - z) }
     }
     const best = chosen ? bestOf(track, shape.az, shape.focus) : 0.5
@@ -630,10 +646,17 @@ export class Way {
   /** How large a scan is in the picture. */
   private close = (v: Stop, dist: number) => 1 - smooth(0, Math.log(7), Math.log(dist / v.full))
 
+  /** The last scan stands behind the end of the path: the walk has come back to a town. */
+  get back() {
+    return (this.stops[this.stops.length - 1]?.s ?? 0) > this.route.length
+  }
   look(u_: number): Moment {
     const u = clamp(u_, 0, this.end)
     const i = this.stops.findIndex((v) => u <= v.u1)
     const v = this.stops[i]
+    const last = this.stops[this.stops.length - 1]
+    // Behind the end of the path the camera rises straight from the last scan (rig.ts): the way along it dies away meanwhile.
+    if (this.back && u_ > last.u1) return { pose: this.at(last, 1 + this.past(last, u_ - last.u1)), s: last.s, t: 0, by: last, near: 1, close: 1, land: 0 }
     if (v && u >= v.u0) {
       const t = (u - v.u0) / (v.u1 - v.u0)
       return { pose: this.at(v, t), s: v.s, stop: v, t, by: v, near: 1, close: 1, land: 0 }
@@ -704,7 +727,7 @@ export class Way {
     this.frame(pose, w.in, smooth(0.4, 0.7, e))
     // As on a long way: how far off the camera is already, in the air or beside it.
     const near = (end: Pose) => 1 - smooth(0, Math.log(14), Math.log(Math.hypot(pose.dist, pose.x - end.x, pose.z - end.z) / end.dist))
-    return { pose, s: lerp(l.s0, l.s1, e), t: 0, by: e < 0.5 ? v : w, near: Math.abs(2 * e - 1) * near(e < 0.5 ? p : q), close: lerp(this.close(v, pose.dist), this.close(w, pose.dist), e), land: 0 }
+    return { pose, s: this.met(l, e), t: 0, by: e < 0.5 ? v : w, near: Math.abs(2 * e - 1) * near(e < 0.5 ? p : q), close: lerp(this.close(v, pose.dist), this.close(w, pose.dist), e), land: 0 }
   }
 
   // ---- the drawn Dan, for whoever switches the figure on again (FIGURE in config.ts)
@@ -718,7 +741,7 @@ export class Way {
   private stride(l: Leg, s: number, e = 0) {
     const [x, z] = this.step(l, s, e)
     const h = l.short ? 0.02 : 1
-    const at = (k: number) => (l.short ? this.step(l, lerp(l.s0, l.s1, clamp(e + k * h, 0, 1)), clamp(e + k * h, 0, 1)) : this.step(l, clamp(s + k * h, l.s0, l.s1)))
+    const at = (k: number) => (l.short ? this.step(l, this.met(l, clamp(e + k * h, 0, 1)), clamp(e + k * h, 0, 1)) : this.step(l, clamp(s + k * h, l.s0, l.s1)))
     const [a, b] = [at(-1), at(1)]
     return { x, z, yaw: Math.atan2(b[0] - a[0], b[1] - a[1]) }
   }
@@ -744,7 +767,7 @@ export class Way {
     const l = this.legs.find((q) => s <= q.s1) ?? this.legs[this.legs.length - 1]
     // The first scan may stand where the route begins: there is no way to it.
     if (l.s1 <= l.s0) return l.u0
-    const to = l.short ? (s - l.s0) / (l.s1 - l.s0 || 1) : s
+    const to = l.short ? this.share(l, s) : s
     let [lo, hi] = [0, l.u1 - l.u0]
     for (let k = 0; k < 40; k++) {
       const m = (lo + hi) / 2

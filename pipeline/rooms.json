@@ -1,0 +1,14 @@
+{
+ "about": "The rooms of the indoor scans, kept by hand: see rooms.py. Metres of the place as it was measured, corners east and south after a turn to the left by `turn`.",
+ "rooms": {
+  "luma-villa-cha": {"outline": [[-4.4, -4.6], [4.4, -4.6], [4.4, 6.4], [-1.5, 6.4], [-1.5, 2.6], [-4.4, 2.6]], "turn": 1.2741, "floor": -0.05, "top": 3.15, "cut": 2.4, "blur": 1.5},
+  "luma-che-gue-bar-a": {"outline": [[-4.68, -2.74], [3.72, -2.74], [3.72, 2.86], [-4.68, 2.86]], "turn": 1.2217, "floor": -0.6, "top": 1.95, "cut": 1.8, "blur": 1.5, "over": false},
+  "luma-padron-church": {"outline": [[-24.6, -4], [-16, -4], [-16, -11.5], [-0.6, -11.5], [-0.6, 13.7], [-16, 13.7], [-16, 6], [-24.6, 6]], "turn": 0.6458, "floor": -0.5, "top": 18.5, "cut": 3, "blur": 6, "wall": 1.2, "over": false, "clear": 11, "away": 16},
+  "luma-weirdest-fucking-shower-ever": {"outline": [[-0.61, -1.15], [0.99, -1.15], [0.99, 0.75], [-0.61, 0.75]], "turn": 0.0873, "floor": -0.7, "top": 2.0, "cut": 2, "blur": 1},
+  "luma-gallego-boats": {"outline": [[-8.1, -3.91], [13.7, -3.91], [13.7, 3.79], [-8.1, 3.79]], "turn": 0.2793, "floor": -0.2, "top": 5.9, "cut": 3, "blur": 3, "wall": 0.9},
+  "luma-baskets": {"outline": [[-6.18, -2.17], [11.62, -2.17], [11.62, 2.53], [-6.18, 2.53]], "turn": 0.0175, "floor": 0, "top": 3.6, "cut": 3, "blur": 0.8, "away": 1.6},
+  "luma-galician-spring-costumes": {"outline": [[-2.95, -2.09], [1.35, -2.09], [1.35, 2.21], [-2.95, 2.21]], "turn": 0.1396, "floor": 0, "top": 2.5, "cut": 2.2, "blur": 1.2, "over": false},
+  "luma-facistol": {"outline": [[-9.37, -8.63], [8.43, -8.63], [8.43, 8.67], [-9.37, 8.67]], "turn": 0.1396, "floor": -0.3, "top": 7, "cut": 3, "blur": 3, "over": false},
+  "luma-carts": {"outline": [[-9.37, -2.82], [14.63, -2.82], [14.63, 3.58], [-9.37, 3.58]], "turn": 0.0524, "floor": -0.45, "top": 2.6, "cut": 2.2, "blur": 2}
+ }
+}

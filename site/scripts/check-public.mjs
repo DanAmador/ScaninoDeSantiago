@@ -26,14 +26,17 @@ const POSE = ['azimuth', 'pitch', 'distance', 'focus', 'turn']
 const under = (at, names) => [at, ...names.map((n) => `${at}.${n}`)]
 const KNOWN = new Set([
   'format', 'version', 'title',
+  ...under('buildings', ['id', 'name', 'the', 'named', 'town', 'position', 'door', 'eaves', 'look', 'stops', 'outside', 'layout', 'when']), ...under('buildings.footprint', ['source', 'outline', 'courts']), ...under('buildings.door', ['at', 'faces']),
   ...under('stages', ['id', 'name', 'start', 'end', 'distance', 'coordinates', 'times']),
-  ...under('paths', ['id', 'name', 'type', 'stages', 'stops']),
-  ...under('places', ['id', 'name', 'stage', 'date', 'dateCertain', 'position', 'positionCertain', 'routeDistance', 'display', 'coverage', 'seconds', 'clips', 'transformCertain']),
+  ...under('paths', ['id', 'name', 'type', 'stages', 'stops']), ...under('paths.visits', ['hub', 'after', 'before', 'stops', 'id', 'name']),
+  ...under('hubs', ['id', 'name', 'position']),
+  ...under('places', ['id', 'name', 'stage', 'date', 'dateCertain', 'position', 'positionCertain', 'routeDistance', 'display', 'coverage', 'seconds', 'clips', 'transformCertain', 'inside']),
   ...under('places.assets', ['type', 'source', 'url']),
   ...under('places.transform', ['rotation', 'scale', 'offset']),
   ...under('places.fitted', ['by', 'within', 'lineup']),
   ...under('places.view', [...POSE, 'fixed']), ...under('places.view.portrait', [...POSE, 'fixed']),
   ...under('places.stand', ['across', 'tall', 'edge', 'focus', 'azimuth', 'pitch', 'distance', 'side', 'top', 'end', 'floor', 'front', 'foot', 'dan', 'alone', 'whole']), ...under('places.stand.wide', ['r', 'close', 'soft', 'top', 'over', 'core', 'even', 'aside', 'blur', 'sky', 'wood']),
+  ...under('places.room', ['outline', 'turn', 'floor', 'top', 'cut', 'blur', 'wall', 'clear', 'away', 'colours', 'over', 'low']),
   ...under('places.scene', ['setting', 'move', 'find', 'fog']), ...under('places.scene.sphere', ['c', 'r']), ...under('places.scene.me', ['at', 'from', 'sure']),
   ...under('places.scene.shift', ['east', 'south', 'up', 'turn', 'size']), ...under('places.scene.come', ['from', 'whole', 'gone', 'style', 'seconds', 'stop']),
   ...under('places.scene.walk', POSE), ...under('places.scene.walk.portrait', POSE), ...under('places.scene.dan', ['at', 'yaw']), ...under('places.scene.about', ['name', 'text']),
@@ -48,11 +51,14 @@ const unknown = (v, at = '') =>
   Array.isArray(v) ? v.flatMap((x) => unknown(x, at))
   : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => (KNOWN.has(at + k) ? unknown(x, `${at}${k}.`) : [at + k]))
   : []
+/** Buildings that were given their id by hand in pipeline/buildings.json, so not after anything that was said in the review page. */
+const list = path.join(site, '../pipeline/buildings.json')
+const HAND = new Set(fs.existsSync(list) ? JSON.parse(fs.readFileSync(list, 'utf8')).buildings.map((b) => b.id) : [])
 const NOTES = /^(comments|first-opinions|opinions|grades|scenes|waiting|picks|splats|rawRequest|overrides|anchors|state|result)[\w-]*\.json/i
 /** Everything the site is made of. A file that is not in this list was not meant to be here. */
 const FILES = [
   /^(index\.html|404\.html|share\.jpg|\.nojekyll|robots\.txt|CNAME|favicon\.(ico|svg|png))$/, /^assets\/[\w.-]+\.(js|css|woff2?|wasm)$/, /^splats\/[^/]+\.(rad|spz)$/i,
-  /^data\/(coast|journey|landcover|names|palette|splat-info|terrain|towns|water|words)\.json$/, /^data\/(landcover\.bin|opening-(tall|wide)\.webp)$/, /^data\/(coast|patches|terrain|towns|water)\/[\w-]+\.bin$/, /^data\/(stills|water)\/[\w-]+\.webp$/,
+  /^data\/(coast|journey|landcover|names|palette|splat-info|terrain|towns|water|words)\.json$/, /^data\/(landcover\.bin|opening-(tall|wide)\.webp)$/, /^data\/(coast|patches|terrain|towns|water)\/[\w-]+\.bin$/, /^data\/(shells|stills|water)\/[\w-]+\.webp$/,
 ]
 
 const all = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? all(path.join(d, f.name)) : [path.join(d, f.name)]))
@@ -79,8 +85,17 @@ for (const f of files) {
     const all = JSON.parse(data.toString('utf8'))
     const { places } = all
     for (const k of new Set(unknown(all))) wrong.push(`${name}: "${k}" is not known to be meant for visitors (list KNOWN in scripts/check-public.mjs)`)
+    // What Dan has not confirmed is not said, and an outline on the map would say as much as a name.
+    // Neither is it by the id, which is in the links and can be made from a name, or by a house on the map.
+    for (const b of all.buildings ?? []) if (!b.named) {
+      const at = b.stops.map((id) => places.find((p) => p.id === id)?.position ?? [NaN, NaN])
+      const middle = [0, 1].every((i) => Math.abs(at.reduce((s, q) => s + q[i], 0) / at.length - b.position[i]) < 1e-6)
+      const plain = HAND.has(b.id) || b.stops.some((id) => [b.id, b.id.replace(/-\d+$/, '')].includes(`house-${id}`))
+      if ('name' in b || 'footprint' in b || !middle || !plain) wrong.push(`${name}: ${b.id} says where a scan was made, but nobody has confirmed that`)
+    }
     for (const p of places) {
       if ('studio' in p) wrong.push(`${name}: ${p.id} has notes of the studio`)
+      if (p.room && !fs.existsSync(path.join(root, 'data', p.room.colours))) wrong.push(`${name}: the walls of ${p.id} have no colours (${p.room.colours})`)
       if (p.assets.some((a) => /^https?:/i.test(a.url) || 'way' in a)) wrong.push(`${name}: ${p.id} points at a scan on the laptop`)
     }
   }

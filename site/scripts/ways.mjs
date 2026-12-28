@@ -2,11 +2,11 @@
 // chosen or worked out (scene.path), or round the view it is seen from; on a wide and on an upright screen, a little beyond both ends, and
 // on the way in and out. pipeline/compress.py keeps every point that is seen from there. It asks for the names of the rules here as well.
 //   node scripts/ways.mjs <out.json> <folder of journey.json and splat-info.json> [another folder, for what the first has not got]
-// out: { rules: { phone, drone, clean }, ways: { id: [[east, up, south, and the direction it looks in, lens in degrees, 1: upright screen], ...] } }
+// out: { rules: { phone, room, drone, clean }, ways: { id: [[east, up, south, and the direction it looks in, lens in degrees, 1: upright screen], ...] } }
 // Metres of the place, as the scan was measured: before scene.shift. Only the scan itself counts, not its neighbours on the walk.
 import fs from 'node:fs'
 import path from 'node:path'
-import { DRONE, PHONE, load, named } from './rule.mjs'
+import { DRONE, PHONE, ROOM, load, named } from './rule.mjs'
 
 const [out, ...folders] = process.argv.slice(2)
 if (!folders.length) throw new Error('usage: ways.mjs <out.json> <folder of journey.json> [another folder]')
@@ -44,5 +44,5 @@ for (const p of world.places) {
     for (const t of [0, 1]) add(t, 1.8)
   }
 }
-fs.writeFileSync(out, JSON.stringify({ rules: { phone: await named('shown-phone.mjs', PHONE), drone: await named('shown.mjs', DRONE), clean: await named('clean.mjs') }, ways }))
+fs.writeFileSync(out, JSON.stringify({ rules: { phone: await named('shown-phone.mjs', PHONE), room: await named('shown-room.mjs', ROOM), drone: await named('shown.mjs', DRONE), clean: await named('clean.mjs') }, ways }))
 console.log(`${Object.keys(ways).length} ways, ${Object.values(ways).reduce((n, w) => n + w.length, 0)} looks`)

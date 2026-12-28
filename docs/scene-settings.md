@@ -78,6 +78,7 @@ It draws every scan from above and from the side, and writes `overview.json` wit
 | Field | Allowed | Meaning |
 |---|---|---|
 | `setting` | `outdoor`, `indoor`, `covered` | What kind of place. `covered`: a roof but open sides |
+| `inside` | short name of a building | In which building it was made, if not the one of `buildings.json`. Only in `scenes.json`; the journey has it as `places[].inside` |
 | `move` | `orbit`, `path` | Old; kept for data that has it. `path` can only be saved when there are `path.keys` |
 | `limits.yaw` | `[centre, half]`, centre ±6.2832, half 0 to 3.1416 | The camera stays within `half` either side of `centre`, on the walk and close to the scan. 17 phone scans filmed from one side bring one along (`turn` in `pipeline/stands.json`); a chosen one wins |
 | `limits.pitch` | `[low, high]`, ±1.5 | Lowest and highest angle close to the scan; low must be smaller. Missing: 0.04 to 1.35 |
@@ -227,6 +228,11 @@ Today's site ignores `view.azimuth` for drone places filmed all the way round (`
 `seat` is written by the server: where the scan stood when a view, limits, a path or notes were last saved. A new training or map fit can shift a place by some metres. Then the studio's `journey.json` has `studio.moved: true`, and `build_journey.py` prints a line. Everything counted in metres (water, path, notes, views, shapes, where Dan stood) is moved along by the difference of `offset`, in the studio as for visitors (`along` in `build_journey.py`); `moved` only asks to look at it once more.
 
 `rev` counts what is saved: whoever sends a change names the `rev` it was made on. If somebody else saved in between, the server refuses and the page joins both and sends again.
+
+### Where was this?
+
+`scenes.json` also has `buildings: {id: {name, the, named, osm, at, order, rev, saved}}`: what was answered about a building. `POST /building` with `{id, rev, set: {…}, homes: {place: building}}` saves both together or nothing; `null` takes an answer away, an old `rev` gives 409. The answer has `answers`, `buildings`, `inside`, `base` and `places` as they are now.
+`GET /houses?id=<place>` gives what is round a scan on the map, and suggestions with a reason. Nothing of it is saved before somebody says Yes in the panel. Both come from private files (`CAMINO_NEAR`, `CAMINO_SUGGESTED`, by default in `_work/inside`); without them the list is empty and a name can still be typed.
 
 ## What the studio reads
 

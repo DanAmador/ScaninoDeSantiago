@@ -1,16 +1,17 @@
 import * as THREE from 'three'
 import { PHONE, REDUCED_MOTION } from '../config'
-import type { PlaceNode, Spot, Vec3, World } from '../journey'
+import { type PlaceNode, type Spot, type Vec3, type VisitNode, type World, apart, besides, chaptersOf, dayOf } from '../journey'
 import { type Mode, get, set } from '../store'
-import { Explorer, aimOf, glide, poseOf } from './explore'
+import { type Aim, Explorer, aimOf, glide, poseOf } from './explore'
 import { USUAL, angle, between as widened, open } from './film'
 import { Glance } from './glance'
 import { over } from './over'
+import { back, roomOf } from './room'
 import { plays } from './hidden'
 import { seatOf } from './seats'
 import { PITCH, wayOf } from './setup'
 import { shapeOf, sphereOf } from './shapes'
-import { carried } from './shift'
+import { carried, unspun } from './shift'
 import { type Footing, entered, shut, walk } from './splats'
 import type { Sight } from './towns'
 import { EASE, type Mark, type Moment, PACE, type Pose, type Stop, Way, clamp, haste, lens, lerp, mix, most, opened, smooth, stir, turn } from './way'
@@ -40,12 +41,17 @@ const FELT = 40
 const FOLLOW = 7
 /** The same while the walk plays by itself. */
 export const STROLL = 5
+/** So near to a scan its name is shown. */
+const NAMED = 0.72
 /** Seconds without a push after which the next one is a new one. For whoever wants no motion: one push, one scan. */
 const PAUSE = 0.25
 /** Scrolling that "Walk on" does by itself. */
 const AWAY = 1500
 /** Scrolling after the end of the path, over which the camera rises to the whole route. */
 const LIFT = 6000
+/** The same where no path is left: from the last scan on. The nearer that one is looked at, the longer, so that no picture runs away from the one before:
+ *  out of a room it is a longer way up than from over a town. */
+const rise = (dist: number) => Math.max(7200, 1060 * Math.log(230000 / dist))
 /** The closer view of the studio, outdoors: how near it starts, as a share of the distance on the walk. */
 const CLOSER = 0.7
 /** Scrolling between two spots at which the houses in the way are looked for. */
@@ -59,6 +65,8 @@ const CLEAR = 16
 const OVER = 400
 const MIN = 14
 const MAX = 420000
+/** Scrolling before the last scan on the path at which the town behind it begins to load: a wild hand is over there in five seconds. */
+const SOON = 3000
 /** Seconds a flight takes. */
 export const airtime = (a: Pose, b: Pose) =>
   REDUCED_MOTION ? 0.001 : clamp(1.4 + 0.4 * Math.abs(Math.log(a.dist / b.dist)) + 0.65 * Math.log1p(Math.hypot(a.x - b.x, a.z - b.z) / Math.max(a.dist, b.dist)), 1.4, 4.6)
@@ -111,6 +119,9 @@ export class Rig {
    *  dies away, and then the picture is again exactly the one of this spot of the walk. */
   private left?: { x: number; z: number; dist: number; az: number; pitch: number; lift: number; near: number; lens: number; blur: number; fog: number }
   speed = 0
+  /** Which way the walk goes: 1 on, -1 back. turned: how far it was when that was last looked at, so that a little to and fro changes nothing. */
+  private heading: 1 | -1 = 1
+  private turned = 0
   /** How near the camera is to the scan it is at: 1 when it has come down to it, or closer. */
   near = 0
   /** 0 on the walk, 1 while somebody explores and may come lower. */
@@ -224,10 +235,24 @@ export class Rig {
   get visiting() {
     return this.now.stop
   }
+  /** The scan that the day goes by: the one the walk stands at, and one in a town where paths meet for as long as its name is shown. */
+  private get named() {
+    const { stop, by } = this.now
+    return stop ?? (by?.p.visit && by.p.id === get().active ? by : undefined)
+  }
+  /** The town where paths meet that the walk is in now: at a scan there, and from the top of the way back to it on. */
+  get town() {
+    return this.within({ ...this.now, stop: this.named })
+  }
+  /** In such a town, after the path of the day has come to its end and before the next one begins: nobody walks there, so there is no clock and no pace. */
+  get rests() {
+    const { route, visits } = this.world
+    return visits.some((v) => !v.back && this.s >= v.places[0]?.s && !(this.s >= route.stageStart(v.stage + 1)))
+  }
+  private within = ({ stop, by, s }: Moment) => (stop ?? (s > this.world.route.length ? by : undefined))?.p.visit
   /** The day the walk is in. Of two days that meet at a scan it is the one the scan belongs to. */
   get stage() {
-    const i = this.now.stop ? this.world.route.stages.findIndex((q) => q.id === this.now.stop!.p.stage) : -1
-    return i < 0 ? this.world.route.at(this.s).stage : i
+    return this.named ? dayOf(this.world, this.named.p) : this.dated(this.s)
   }
   /** Metres of path to the nearest scan. */
   get clearance() {
@@ -243,7 +268,9 @@ export class Rig {
     const last = this.stops[(i < 0 ? this.stops.length : i) - 1]
     const [a, b] = [last ? s - last.s : 1e9, next ? next.s - s : 1e9]
     const here = this.world.route.at(s).time
-    const t = last && next && a + b < 2 * DUSK ? between(this.hour(last.p), this.hour(next.p), smooth(0, a + b || 1, a))
+    // Back to a town there is no path: it turns over the whole way.
+    const t = last && next && next.s > this.world.route.length ? between(this.hour(last.p), this.hour(next.p), smooth(last.u1, next.u0, this.u))
+      : last && next && a + b < 2 * DUSK ? between(this.hour(last.p), this.hour(next.p), smooth(0, a + b || 1, a))
       : a < b ? between(this.hour(last.p), here, smooth(0, DUSK, a)) : next ? between(this.hour(next.p), here, smooth(0, DUSK, b)) : here
     return between(here, t, 1)
   }
@@ -274,7 +301,7 @@ export class Rig {
 
   /** The path ends a little sooner: the last scrolling lifts the camera to the whole route. */
   get end() {
-    return this.way.end + LIFT
+    return this.way.back ? this.brink + rise(this.stops[this.stops.length - 1].out.pose.dist) : this.way.end + LIFT
   }
   /** The walk: along the path, down to each scan and up again. */
   along = (u: number): Pose => this.picture(u).pose
@@ -288,7 +315,8 @@ export class Rig {
   }
   /** Behind the last scan, still on the path, the camera begins to rise. */
   private get brink() {
-    return Math.max(this.stops[this.stops.length - 1]?.u1 ?? 0, this.way.end - EASE)
+    const last = this.stops[this.stops.length - 1]?.u1 ?? 0
+    return this.way.back ? last : Math.max(last, this.way.end - EASE)
   }
   private rise(m: Moment, u: number): Moment {
     const from = this.brink
@@ -458,9 +486,12 @@ export class Rig {
   /** Goes on where the walk was when the page had to start afresh. Not if the address has since become another. */
   resume(mark: Mark, at?: Spot) {
     const u = this.way.spot(mark)
-    const { s, stop: v } = this.way.look(u)
+    const m = this.way.look(u)
+    const { s, stop: v } = m
     const { route } = this.world
-    if (at && (at.place ? v?.p !== at.place && Math.abs(at.place.s - s) > 3000 : route.at(at.s!).stage !== route.at(s).stage)) return false
+    const here = this.within(m)
+    // Back in a town is another place than the end of the path, however near.
+    if (at && (at.place ? v?.p !== at.place && (Math.abs(at.place.s - s) > 3000 || !!at.place.visit?.back !== !!here?.back) : here?.back || route.at(at.s!).stage !== route.at(s).stage)) return false
     this.u = this.uGoal = clamp(u, 0, this.end)
     this.put()
     set({ mode: 'path' })
@@ -473,6 +504,17 @@ export class Rig {
   /** Where the camera will come down, or would if the walk began now: so that the land there is ready by then. */
   landing(): Pose | undefined {
     return get().mode === 'overview' ? this.along(this.over ? this.way.of(0) : this.u) : this.flight?.to()
+  }
+  /** Everywhere that the camera comes down before the land there could be ready on its own: where a flight lands; on the way over the land back to
+   *  a town, and a little before it, at its two ends, both of them, so that it is the same picture whichever way it goes; and below the rise at the end. */
+  coming(): Pose[] {
+    const to = this.landing()
+    if (to) return [to]
+    if (!get().ready || get().mode !== 'path') return []
+    if (this.now.up) return [this.way.look(this.brink).pose]
+    const i = this.stops.findIndex((v) => v.s > this.world.route.length)
+    const [a, b] = [this.stops[i - 1], this.stops[i]]
+    return a && this.u >= a.u0 - SOON && this.u <= this.mid(b) ? [a.out.pose, b.in.pose] : []
   }
   /** Stands at u at once. */
   private put() {
@@ -490,16 +532,21 @@ export class Rig {
     this.fly(() => this.overview())
   }
   /** Opens the walk at one spot. A scan is seen from a little way before it, and then the camera comes down beside it. */
-  arrive({ place, s, day }: Spot) {
+  arrive({ place, s, day, visit }: Spot) {
     const v = this.stopOf(place)
     this.u = this.uGoal = v ? Math.max(0, v.u0 - 1400) : day !== undefined ? this.dawn(day) : this.way.of(place?.s ?? s ?? 0)
     this.put()
-    if (v) this.visit(v.p)
+    if (visit) this.toVisit(visit)
+    else if (v) this.visit(v.p)
     else if (place) this.look(place)
     else set({ mode: 'path' })
   }
   jump(s: number) {
-    this.go(this.way.of(clamp(s, 0, this.world.route.length)))
+    this.go(this.way.of(clamp(s, 0, this.last)))
+  }
+  /** The last metre of the walk: the end of the path, or the last scan behind it. */
+  private get last() {
+    return Math.max(this.world.route.length, this.stops[this.stops.length - 1]?.s ?? 0)
   }
   /** Goes to the start of a day, and has it announced. */
   toDay(i: number) {
@@ -510,20 +557,53 @@ export class Rig {
     if (this.told !== i) this.begun = { stage: i, brief: this.way.look(u).near > 0.3 }
     this.told = i
   }
-  /** Where a day begins. One metre in, or rounding could end in the day before; where that day ends at a scan, this one begins behind it. */
+  /** Where a day begins. One metre in, or rounding could end in the day before; where that day ends at a scan, this one begins behind it, and behind its
+   *  name if that tells of another date. */
   private dawn(i: number) {
-    let u = this.way.of(this.world.route.stageStart(i) + 1)
-    while (u < this.end && this.dayAt(u) < i) u += 50
+    const { route } = this.world
+    let u = this.way.of(route.stageStart(i) + 1)
+    // What was visited in the evening before, or on a day of rest, belongs to the day before.
+    for (const v of this.stops) if (v.p.visit && v.p.visit.stage < i && v.u1 > u) u = v.u1 + 50
+    const shown = ({ near, by }: Moment) => near > NAMED && !!by?.p.visit && by.p.visit.stage < i
+    while (u < this.end && (this.dayAt(u) < i || shown(this.way.look(u)))) u += 50
     return u
   }
-  private dayAt = (u: number) => this.world.route.at(this.way.look(u).s).stage
+  private dayAt = (u: number) => this.dated(this.way.look(u).s)
+  /** The day at a metre. Between two days it is the one before, but behind what was visited on another date it does not go back to that. */
+  private dated(s: number) {
+    const { route, visits } = this.world
+    const i = route.at(s).stage
+    return visits.some((v) => v.stage === i && !v.back && i + 1 < route.stages.length && s > v.places[v.places.length - 1].s + 1e-6) ? i + 1 : i
+  }
+  /** Goes to the first scan of a visit that is a chapter of its own, and has it announced. */
+  toVisit(visit: VisitNode) {
+    const v = this.stopOf(visit.places[0])
+    if (!v) return
+    if (Math.abs(this.mid(v) - this.uGoal) > 1 || get().mode !== 'path') this.visit(v.p)
+    const i = this.world.route.stages.length + chaptersOf(this.world).indexOf(visit)
+    if (this.told !== i) this.begun = { stage: visit.stage, brief: true, visit }
+    this.told = i
+  }
+  /** To a day, or, counted on behind the last one, to a chapter after it. */
+  toChapter(i: number) {
+    const v = chaptersOf(this.world)[i - this.world.route.stages.length]
+    if (v) this.toVisit(v)
+    else this.toDay(i)
+  }
+  /** What lies before and behind the day the walk is in, as the day line names it. */
+  get around() {
+    const { active } = get()
+    const open = active ? this.world.byId.get(active) : undefined
+    return besides(this.world, this.stage, this.town, !!open && open.visit === this.town && apart(this.world, open))
+  }
   /** The day before or after this one. */
   day(d: 1 | -1) {
     // Pressed twice, it goes on from the day it is on the way to.
-    this.toDay((this.flight ? (this.told ?? this.dayAt(this.uGoal)) : this.stage) + d)
+    const i = this.flight && this.told !== undefined ? this.told + d : d > 0 ? this.around.on : this.around.back
+    if (i !== undefined) this.toChapter(i)
   }
   /** The day somebody just asked for: Scene.tsx shows its title. */
-  begun?: { stage: number; brief: boolean }
+  begun?: { stage: number; brief: boolean; visit?: VisitNode }
   private told?: number
   /** Fly to a point of the walk. */
   private go(u: number) {
@@ -548,6 +628,12 @@ export class Rig {
     const v = back ? [...this.stops].reverse().find((q) => q.u0 < this.u) : this.stops.find((q) => q.u1 > this.u)
     return v && Math.abs(v.s - this.s) < 9000 ? v.p.id : undefined
   }
+  /** The other rooms of the building one is in, those next to this one: first the one that comes next the way the walk goes. */
+  rooms() {
+    const p = get().mode === 'path' ? this.now.by?.p : undefined
+    if (!p?.of?.spot) return []
+    return [p.nth! + this.heading, p.nth! - this.heading].flatMap((i) => p.of!.rooms[i]?.id ?? [])
+  }
   /** The scan before or after where you are. */
   neighbour(dir: 1 | -1) {
     const past = (v: Stop) => this.mid(v) - this.uGoal
@@ -555,7 +641,7 @@ export class Rig {
     return dir > 0 ? this.stops.find((v) => v !== at && past(v) > 60)?.p : [...this.stops].reverse().find((v) => v !== at && past(v) < -60)?.p
   }
   scrub(s: number) {
-    const u = this.way.of(clamp(s, 0, this.world.route.length))
+    const u = this.way.of(clamp(s, 0, this.last))
     // A long way is flown, over the land in between.
     if (get().mode === 'path' && Math.abs(u - this.uGoal) < AHEAD[0] && !this.flight) return this.move(u)
     if (get().mode === 'path' && this.flight) return void (this.u = this.uGoal = u, this.rush = 0)
@@ -679,6 +765,20 @@ export class Rig {
     const [x, y, z] = stop.track.spots!.reduce((a, b) => (off(b) < off(a) ? b : a))
     this.hand.face({ x: p.x + x, y: this.stood + y, z: p.z + z })
   }
+  /** How far the eye may go back in the room of a scan: 0.25 m before its walls, or as near to them as it is now. Nothing for a scan without one, and for
+   *  an eye that is outside: whoever begins there is not caught. */
+  private walls(p: PlaceNode, now: Aim) {
+    const room = roomOf(p)
+    if (!room) return
+    const shift = p.scene?.shift
+    const of = (a: Aim, free?: number) => {
+      const c = Math.cos(a.pitch)
+      return back(room, unspun([a.x - p.x, a.y - this.base(p), a.z - p.z], shift), unspun([Math.sin(a.az) * c, Math.sin(a.pitch), Math.cos(a.az) * c], { turn: shift?.turn }), free) * (shift?.size ?? 1)
+    }
+    const dist = Math.exp(now.far)
+    const free = [0.25, 0.1, 0].find((f) => of(now, f) >= dist)
+    return free === undefined ? undefined : (a: Aim) => of(a, free)
+  }
   private take(p: PlaceNode) {
     const { x, z, dist, az, pitch } = this.pose
     const q = this.bounds(p)
@@ -692,7 +792,7 @@ export class Rig {
       // On a path that leads close by, one can still go nearer, unless somebody chose where it ends.
       near: Math.min(q.near, p.scene?.limits?.distance ? dist : 0.6 * dist), far: Math.max(q.far, dist * 1.02),
       yaw: q.yaw && [q.yaw[0], Math.max(q.yaw[1], Math.abs(turn(q.yaw[0], az)))],
-      pitch: [Math.min(q.pitch[0], pitch), Math.max(q.pitch[1], pitch)],
+      pitch: [Math.min(q.pitch[0], pitch), Math.max(q.pitch[1], pitch)], back: this.walls(p, at),
     }, REDUCED_MOTION)
     this.stood = base
     this.kept = { lens: this.pose.lens, blur: this.pose.blur ?? 0, fog: this.pose.fog ?? 0 }
@@ -748,6 +848,13 @@ export class Rig {
     const v = this.stopOf(this.world.byId.get(get().active ?? '')) ?? this.now.stop
     this.go(v ? v.u1 : this.uGoal)
     if (this.flight && !REDUCED_MOTION) this.flight.done = () => get().mode === 'path' && this.move(this.u + AWAY)
+  }
+  /** Past this scan, looking back at it from the way on: from the first rooms of a building to behind its last. */
+  behind(p: PlaceNode) {
+    const i = this.stops.findIndex((v) => v.p === p)
+    if (i < 0) return
+    const [v, next] = [this.stops[i], this.stops[i + 1]]
+    this.go(Math.min(v.u1 + AWAY, next ? (v.u1 + next.u0) / 2 : this.end))
   }
   free() {
     const { mode } = get()
@@ -833,12 +940,13 @@ export class Rig {
     if (walking && !REDUCED_MOTION) this.differ(this.picture(this.u))
     const s0 = this.s
     this.scroll(dt, playing)
+    if (Math.abs(this.u - this.turned) > 150) [this.heading, this.turned] = [this.u > this.turned ? 1 : -1, this.u]
     const now = (this.now = this.picture(this.u))
     walk.s = this.s = now.s
     walk.on = mode === 'path'
     // On a flight the scan you leave keeps its name until you are over the land between.
     if (mode === 'path' && !(this.flight && get().active && now.by?.p.id !== get().active && this.flight.t < 0.5)) {
-      const p = now.near > 0.72 ? now.by?.p : undefined
+      const p = now.near > NAMED ? now.by?.p : undefined
       const id = p && !get().failed[p.id] ? p.id : undefined
       const missed = p && !id ? p.id : undefined
       if (missed !== get().missed) set({ missed })
@@ -913,6 +1021,12 @@ export class Rig {
     if (mode !== 'path' && mode !== 'overview') this.glance.end()
     this.glance.update(dt)
     const p = this.glance.over(this.pose, now.by && now.near > 0.5 ? this.bounds(now.by.p).yaw : undefined)
+    // Looking around in a room one does not look through its walls from behind.
+    if (p !== this.pose && now.by && now.near > 0.5) {
+      const high = (q: Pose) => aimOf(q, ground(q.x, q.z))
+      const far = this.walls(now.by.p, high(this.pose))?.(high(p))
+      if (far) p.dist = Math.min(p.dist, Math.max(0.2, far))
+    }
     const act = get().active
     const place = act ? this.world.byId.get(act) : undefined
     if (flown === undefined && !walking) {

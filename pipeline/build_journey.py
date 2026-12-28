@@ -3,22 +3,26 @@
 Inputs: cached Komoot tracks, public/rawRequest.json (Luma) and the DJI .SRT sidecars.
 Format: docs/journey-format.md. Hand edits belong in pipeline/overrides.json. What was approved in the studio is in
 pipeline/scenes.json (docs/scene-settings.md) and comes last. Places marked "Leave out" there are not shown.
+Which building an indoor scan was made in comes from buildings.json (buildings.py) and from the studio, its walls from rooms.json (rooms.py).
 """
 import argparse, copy, glob, json, math, os, re, unicodedata
 from datetime import datetime, timezone
-import parts
+import buildings, hubs, parts
+import rooms as walls
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # What each flight filmed: found from GPS, gimbal direction and OpenStreetMap, then checked against the pictures.
 NAMES = json.load(open(os.path.join(ROOT, "pipeline", "drone_names.json"), encoding="utf8"))
-# Slips of spelling in the titles that were typed into Luma, by place id. Ids, links and files keep the old spelling.
-SPELLED = json.load(open(os.path.join(ROOT, "pipeline", "phone_names.json"), encoding="utf8"))
 # Real size of every phone scan and how it was filmed; and from which side it is seen on the walk, where that was chosen.
 LOWEST, HIGHEST, STEEPER = .04, 1.35, math.radians(15)  # as PITCH in site/src/world/setup.ts; and how much steeper than the phone one may look down
 # The page on 5230 runs from another folder and names the one of the studio (start_page.py).
 FITS = os.environ.get("CAMINO_FITS") or os.path.join(ROOT, "pipeline")
 SIZES, STANDS = os.path.join(FITS, "sizes.json"), os.path.join(FITS, "stands.json")
-OWN = os.path.join(ROOT, "pipeline", "own_scans.json")  # phone scans Luma never had, trained here from the recording; in the form of Luma's list
+# Slips of spelling in the titles that were typed into Luma, by place id. Ids, links and files keep the old spelling. The page that saves needs none of it, so
+# there it may be missing; needed() asks for it wherever a journey is written.
+SPELLINGS = os.path.join(FITS, "phone_names.json")
+SPELLED = json.load(open(SPELLINGS, encoding="utf8")) if os.path.exists(SPELLINGS) else {}
+OWN = os.path.join(FITS, "own_scans.json")  # phone scans Luma never had, trained here from the recording; in the form of Luma's list
 # What was saved in the studio. The page that saves it runs from the project's own folder, this file mostly from _work/studio.
 SAVED = os.environ.get("CAMINO_SCENES") or next((f for f in (os.path.join(ROOT, "pipeline", "scenes.json"), os.path.join(os.path.expanduser("~"), "OneDrive", "Documents", "Coding", "ScaninoDeSantiago", "pipeline", "scenes.json"))
                                                  if os.path.exists(f)), os.path.join(ROOT, "pipeline", "scenes.json"))
@@ -99,6 +103,16 @@ def starts():
 def read(path):
     if not os.path.exists(path): return {}
     with open(path, encoding="utf8") as f: return json.load(f)
+
+
+def needed(*more):
+    """Stops, if a list that is kept by hand is not in the folder that is used: without it a museum would fall apart, or lose its walls, and nobody would hear of it."""
+    if gone := [f for f in (buildings.HAND, buildings.FOOTPRINTS, walls.KEPT, *more) if not os.path.exists(f)]: raise SystemExit("not found: " + ", ".join(gone))
+
+
+def site(name):
+    """A file of the site that does not depend on the scans, for example names.json."""
+    return read(os.path.join(ROOT, "site", "public", "data", name))
 
 
 def sized(p, sizes, stands):
@@ -259,6 +273,7 @@ def build(tracks, luma, srts, overrides, results=(), anchors=None, scenes=None, 
     for extra in (anchors or {}, ready or {}, overrides):
         places = [merge(p, extra.get("places", {}).get(p["id"], {})) for p in places]
     for p in places: sized(p, read(SIZES), read(STANDS))
+    buildings.begin([p for p in places if p["id"] not in out], scenes, site("terrain.json"))
     places = [chosen(p, (scenes or {}).get("places", {}).get(p["id"], {})) for p in places]
     for p in places:
         if p["id"] in out:  # known, but nothing of it is shown
@@ -273,11 +288,11 @@ def build(tracks, luma, srts, overrides, results=(), anchors=None, scenes=None, 
         line = stages[order[p["stage"]]]["coordinates"]
         return order[p["stage"]], min(range(len(line)), key=lambda i: metres(p["position"], line[i]))
     places.sort(key=along)
-    return {
+    return walls.lay(hubs.lay(buildings.lay({
         "format": "journey", "version": 1, "title": "Camino de Santiago", "stages": stages, "places": places,
         "paths": [{"id": "the-walk", "name": "The walk", "type": "guided", "stages": [s["id"] for s in stages],
                    "stops": [p["id"] for p in places if p["assets"]]}],
-    }
+    }, scenes, site("names.json"))))
 
 
 def older(before, fix):
@@ -303,7 +318,7 @@ def approved(scenes, studio=False):
     (compress.py), so only the studio needs to hear of it."""
     def own(k, v):
         if k != "scene": return v
-        v = {q: x for q, x in v.items() if q != "checked"}  # what the owner has looked at is his own note
+        v = {q: x for q, x in v.items() if q not in ("checked", "inside")}  # what the owner has looked at is his own note; the building stands beside the scene
         if studio or "clean" not in v: return v
         clean = {q: x for q, x in v.pop("clean").items() if q not in ("shapes", "loose")}
         return {**v, "clean": clean} if clean else v
@@ -406,12 +421,38 @@ def restand(old, new):
     return old
 
 
+def rooms(data, saved):
+    """Puts the buildings of the indoor scans into a journey that is there: outside or inside, `buildings`, `inside`, the order of the rooms, and how
+    they lie beside each other, and the walls of the rooms. Everything else in it stays, and what was saved in the studio wins. Changes data."""
+    needed(); first = starts(); own = read(os.path.join(ROOT, "pipeline", "overrides.json")).get("places", {}); lying = []
+    for p in data["places"]:
+        i, was = p["id"], (p.get("scene") or {}).get("setting")
+        says = next((s["setting"] for q in ((saved.get("places") or {}).get(i), own.get(i), {"scene": first.get(i)}) if (s := (q or {}).get("scene") or {}).get("setting")), None if i in first else "outdoor" if was == "indoor" else was)  # nobody but the studio says of a drone scan that it is indoors
+        if says != was:
+            print(f"{i}: {was or 'outdoor'} -> {says or 'outdoor'}"); p.setdefault("scene", {})["setting"] = says
+            if says is None: p["scene"].pop("setting")
+        # One that was in a room until now goes back to where it was scanned.
+        if "indoor" in (was, says): lying.append({**p, "scene": {**first.get(i, {}), "setting": says}})
+    buildings.begin(lying, saved, site("terrain.json"))
+    lie = {p["id"]: p["scene"] for p in lying}
+    for p in data["places"]:
+        if p["id"] not in lie: continue
+        p.setdefault("scene", {})
+        for k in ("shift", "limits"):
+            v = merge(copy.deepcopy(lie[p["id"]].get(k) or {}), ((own.get(p["id"]) or {}).get("scene") or {}).get(k) or {})
+            v = merge(v, (((saved.get("places") or {}).get(p["id"]) or {}).get("scene") or {}).get(k) or {})
+            if v: p["scene"][k] = keep(p["scene"].get(k), v)
+            else: p["scene"].pop(k, None)
+    return walls.lay(hubs.lay(buildings.lay(data, saved, site("names.json"))))
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("--footage", default=os.environ.get("CAMINO_FOOTAGE", os.path.join(os.path.expanduser("~"), "Videos", "Camino")))
     a.add_argument("--out", default=os.path.join(ROOT, "site", "public", "data", "journey.json"))
     a.add_argument("--parts", action="store_true", help="only the five simple parts (simple.json, and what was saved in the studio) go into the journey.json that is there")
     a.add_argument("--stands", action="store_true", help="only how the phone scans stand (stands.json, sizes.json) goes into the journey.json that is there; the rest of it stays")
+    a.add_argument("--rooms", action="store_true", help="only the buildings and rooms of the indoor scans (buildings.json, rooms.json, and what was answered in the studio) and the towns where paths meet (hubs.json) go into the journey.json that is there")
     a.add_argument("--names", action="store_true", help="only the names of the places (drone_names.json, phone_names.json) go into the journey.json that is there")
     a = a.parse_args()
     load = lambda p: json.load(open(p, encoding="utf8"))
@@ -422,13 +463,22 @@ def main():
             if p["assets"]: parts.lay(p, carry(q, (q.get("seat") or {}).get("offset"), p.get("transform", {}).get("offset")))
         with open(a.out, "w", encoding="utf8") as f: json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
         return print(sum("sphere" in p.get("scene", {}) for p in data["places"]), "places with their simple parts")
+    if a.rooms:
+        data = rooms(load(a.out), read(SAVED))
+        with open(a.out, "w", encoding="utf8") as f: json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        for b in data["buildings"]: print(f'{b["id"]}: {b.get("name") or "indoors, " + b.get("town", "?")}, {len(b["stops"])} scans')
+        for q in data["paths"]:
+            for v in q.get("visits", []): print(f'{q["id"]}, {v.get("name") or v["hub"]}: after {v.get("after")}, {", ".join(v.get("stops", [])) or "no stops"}')
+        print("with walls:", ", ".join(p["id"] for p in data["places"] if p.get("room")) or "none")
+        return
     if a.names:
-        data = load(a.out)
+        needed(SPELLINGS); data = load(a.out)
         for p in data["places"]:
             new = {**NAMES, **SPELLED}.get(p["id"], p["name"])
             if new != p["name"]: print(f'{p["id"]}: {p["name"]} -> {new}'); p["name"] = new
         with open(a.out, "w", encoding="utf8") as f: json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
         return
+    needed(SPELLINGS, OWN)
     over = os.path.join(ROOT, "pipeline", "overrides.json")
     scenes = SAVED
     anchors = os.path.join(ROOT, "pipeline", "anchors.json")  # made by anchor_scans.py
@@ -446,7 +496,7 @@ def main():
         for s in p["assets"]:
             if s["source"] == "luma" and not again(p["id"]) and not os.path.exists(os.path.join(ROOT, "public", s["url"])):
                 raise SystemExit(f"missing file: {s['url']}")
-    if a.stands: data = restand(load(a.out), data)
+    if a.stands: data = rooms(restand(load(a.out), data), read(SAVED))
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     json.dump(data, open(a.out, "w", encoding="utf8"), ensure_ascii=False, separators=(",", ":"))
     print(len(data["stages"]), "stages,", len(data["places"]), "places,", os.path.getsize(a.out) // 1024, "KB")

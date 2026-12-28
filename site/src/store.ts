@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { World } from './journey'
+import type { VisitNode, World } from './journey'
 
 export type Mode = 'overview' | 'path' | 'free' | 'place'
 
@@ -14,6 +14,10 @@ interface State {
   km: number
   time: number
   lat: number
+  /** The town where paths meet that the walk is in. */
+  visit?: VisitNode
+  /** There, and the path of the day is over: no clock and no pace. */
+  rests?: boolean
   active?: string
   /** That scan has left the picture, or has not come into it yet: its name waits. */
   unseen?: boolean
@@ -25,7 +29,7 @@ interface State {
   zoom: number
   stagesOpen: boolean
   /** The day being announced. A new object for every showing. */
-  title?: { stage: number; /** When somebody went to this day: it is shown for its time, whatever stands there. */ asked?: number; /** The day begins beside a scan: smaller and sooner gone. */ brief?: boolean; /** The walk has come to the city it leads to. */ arrival?: boolean }
+  title?: { stage: number; /** When somebody went to this day: it is shown for its time, whatever stands there. */ asked?: number; /** The day begins beside a scan: smaller and sooner gone. */ brief?: boolean; /** The walk has come to the city it leads to. */ arrival?: boolean; /** Not a day begins but this chapter, see Visit. */ visit?: VisitNode }
   /** After the last scan: 1 while the camera rises, 2 once the whole route is in the picture. */
   ending: 0 | 1 | 2
   /** A short message that goes away by itself. */

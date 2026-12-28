@@ -9,7 +9,7 @@ Made by `node tests/handles-table.mjs` from `site/src/studio/handles/table.ts`. 
 | Where it stands | Height | `scene.shift.up` | 0 m, its ground laid on the land | an arrow upwards in the middle; drag it up or down |
 | Where it stands | Size | `scene.shift.size` | 1, its real size (phone scans) | a figure of 1.75 m beside the middle, to compare with |
 | How it is shown | Soft edge | `scene.clean.soft` | 15 % of the circle | the inner ring; drag it |
-| How it is shown | Kind of place | `scene.setting` | outdoor; indoor for the phone scans taken inside | nothing to place in space; the sky and land around it change |
+| Where was this? | Where was this? | `scene.setting` | outdoor; indoor for the phone scans taken inside | nothing to place in space; the sky and land around it change |
 | How it is shown | Hide blurs larger than | `scene.clean.largest` | 3.6 m | a ball of that size in the middle; drag its edge |
 | How it is shown | Remove grey haze | `scene.clean.haze` | 0 | no place in space; seen in the splat itself |
 | Closer view | Closer view, computer | `view.azimuth`, `view.pitch`, `view.distance`, `view.focus`, `view.fixed` | from the directions that were filmed | a small camera with a picture frame; drag the camera, its height, or what it looks at; press the eye to look through |

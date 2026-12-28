@@ -17,6 +17,7 @@ import { type Ctx, ctx, metres, round, viewOf } from './look'
 import { Clean, Shape } from '../clean/Clean'
 import { useClean } from '../clean/live'
 import { Five } from './Five'
+import { Where } from './Where'
 import { isPart } from './parts'
 import { ready } from './ready'
 import * as run from './run'
@@ -51,13 +52,14 @@ export function Settings({ p }: { p: PlaceNode }) {
     count(p.id)
     if (is().of === p.id) return
     put({ of: p.id, tips: [], about: undefined })
-    void ready(p.id, p.transform, p.s - (p.scene?.come?.stop ?? 0)).then((r) => { if (is().of === p.id) { put({ tips: r.tips, about: r.about }); stir() } })
+    void ready(p.id, p.transform, p.pass - (p.scene?.come?.stop ?? 0)).then((r) => { if (is().of === p.id) { put({ tips: r.tips, about: r.about }); stir() } })
   }, [p])
   if (!c) return <p className='soft'>Getting the place ready…</p>
   const rare = rarely(c).length
   return (
     <div className='settings'>
       <Five c={c} />
+      <Where key={p.id} c={c} />
       <section className={`spare${rest ? ' open' : ''}`}>
       <h3><button aria-expanded={rest} onClick={() => { put({ rest: !rest }); if (rest && !isPart(key)) open() }}><span>More</span><small>{rare ? `${rare} changed` : 'hardly ever needed'}</small></button></h3>
       {rest && <>
@@ -299,7 +301,7 @@ function Known() {
 }
 
 /** What was changed under "More". The water is one of the five, also where its flow and waves are set. */
-const rarely = (c: Ctx) => lines(c).filter((i) => i.group !== 'simple' && !i.apart && !i.paths.includes('scene.water') && changed(i, c))
+const rarely = (c: Ctx) => lines(c).filter((i) => i.group !== 'simple' && i.group !== 'where' && !i.apart && !i.paths.includes('scene.water') && changed(i, c))
 function BackAll({ c }: { c: Ctx }) {
   const [sure, ask] = useState(false)
   useEffect(() => ask(false), [c])

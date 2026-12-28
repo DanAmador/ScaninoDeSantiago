@@ -301,7 +301,7 @@ function Facts({ world, p, item }: { world: World; p: PlaceNode; item: Item }) {
   useEffect(() => {
     let over = false
     setKnown(undefined)
-    void ready(p.id, p.transform, p.s).then((r) => !over && setKnown(r.about))
+    void ready(p.id, p.transform, p.pass).then((r) => !over && setKnown(r.about))
     return () => void (over = true)
   }, [p])
   return (
